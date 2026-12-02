@@ -1,9 +1,12 @@
+import { normalizeClientBlockMethods, validateClientBlockMethods } from '../../../mokelay-editor/src/utils/clientBlockMethods.mjs'
+import ts from 'typescript'
 import { access, mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   collectClientBlockDocs,
+  validateMethodExposure,
   parseClientBlockDocComment,
 } from '../../scripts/import-block-component-docs.mjs'
 
@@ -497,5 +500,39 @@ describe('client block document persistence', () => {
 
     expect(source).not.toContain('clientBlockDocs.generated')
     expect(source).toContain('--write-editor-cache has been removed')
+  })
+})
+
+
+describe('method dictionary contract', () => {
+  const method = { name: 'setValue', label: '设置值', description: '更新值', params: [
+    { name: 'value', label: '值', description: '需要保存的值', type: 'unknown', optional: false, editor: { type: 'MActionValueEditor', data: {} } }
+  ], returns: 'void', async: false, exposed: true, actionCallable: true }
+
+  it('rejects incomplete fields, duplicate parameters and unknown editors', () => {
+    expect(() => validateClientBlockMethods([method], 'Demo')).not.toThrow()
+    for (const key of ['name', 'label', 'description', 'type', 'editor']) {
+      const param = { ...method.params[0] }; delete param[key]
+      expect(() => validateClientBlockMethods([{ ...method, params: [param] }], 'Demo')).toThrow()
+    }
+    expect(() => validateClientBlockMethods([{ ...method, params: [...method.params, ...method.params] }], 'Demo')).toThrow(/duplicate/)
+    expect(() => validateClientBlockMethods([{ ...method, params: [{ ...method.params[0], editor: { type: 'Missing', data: {} } }] }], 'Demo')).toThrow(/editor/)
+    expect(normalizeClientBlockMethods([{ name: 'legacy', params: 'value: string' }])[0].params).toBeNull()
+  })
+
+  it('checks runtime exposed methods and aliases in both directions', () => {
+    const source = ts.createSourceFile('Demo.ts', 'defineExpose({ setValue, getValue: readValue })', ts.ScriptTarget.Latest, true)
+    expect(() => validateMethodExposure([method], 'Demo', source)).toThrow(/getValue/)
+    expect(() => validateMethodExposure([method, { ...method, name: 'getValue' }], 'Demo', source)).not.toThrow()
+    expect(() => validateMethodExposure([method, { ...method, name: 'getValue' }, { ...method, name: 'missing' }], 'Demo', source)).toThrow(/missing/)
+  })
+
+  it('keeps normalized IDE method metadata and generated document parameter rows consistent', async () => {
+    const docs = await collectClientBlockDocs()
+    for (const doc of docs.filter(doc => !doc.raw_meta.manual)) {
+      expect(normalizeClientBlockMethods(doc.method_schema)).toEqual(doc.method_schema)
+      expect(doc.raw_meta.methodParameters).toEqual(doc.method_schema.flatMap(method => method.params.map(param => ({ method: method.name, methodLabel: method.label, ...param, editorType: param.editor.type }))))
+    }
+    expect(docs.find(doc => doc.block_type === 'MForm').method_schema.find(method => method.name === 'setValues').params[0].editor.type).toBe('MActionFormValuesEditor')
   })
 })

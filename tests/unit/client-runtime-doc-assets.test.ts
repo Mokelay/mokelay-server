@@ -121,3 +121,20 @@ describe('client Action and Processor documentation assets', () => {
     expect(columns.map((column) => column.fieldVariable)).not.toContain('source_file')
   })
 })
+
+it('syncs exactly the generated Action inputs and creation defaults, all with registered editors', async () => {
+  // @ts-expect-error Shared build-time parser is plain JavaScript.
+  const { collectActionMetadata } = await import('../../../mokelay-components/scripts/action-metadata.mjs')
+  const metadata = await collectActionMetadata()
+  const { actions } = await collectClientRuntimeDocs()
+  const registry = await readFile(resolve('../mokelay-editor/src/actions/editorRegistry.ts'), 'utf8')
+  for (const doc of metadata) {
+    const synced = actions.find((action: { action_name: string }) => action.action_name === doc.actionName)
+    expect(synced.input_schema).toEqual(doc.inputs)
+    expect(synced.raw_meta.defaultConfig).toEqual(doc.defaultConfig)
+    for (const field of doc.inputs) expect(registry).toContain(`${field.editor.type}:`)
+  }
+  const page = await readJsonAsset<{ blocks: Array<{ id: string, data?: { columns?: { fieldVariable: string }[] } }> }>('mokelay/pages/client_action_doc_detail.json')
+  const columns = page.blocks.find(block => block.id === 'client-action-detail-inputs')!.data!.columns!
+  expect(columns.map(column => column.fieldVariable)).toEqual(expect.arrayContaining(['key', 'displayName', 'description', 'editor.type']))
+})

@@ -5,6 +5,7 @@ import dotenv from 'dotenv'
 import mysql from 'mysql2/promise'
 import postgres from 'postgres'
 import ts from 'typescript'
+import { parseActionMetadata, validateActionMetadata } from '../../mokelay-components/scripts/action-metadata.mjs'
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url))
 const serverRoot = path.resolve(scriptDir, '..')
@@ -71,6 +72,7 @@ function cleanJsDoc(rawComment) {
 }
 
 function parseDocComment(rawComment, tag, filePath) {
+  if (tag === '@clientActionDoc') return parseActionMetadata(rawComment)
   const cleaned = cleanJsDoc(rawComment)
   const tagIndex = cleaned.indexOf(tag)
   if (tagIndex < 0) {
@@ -250,6 +252,7 @@ function normalizedSourceRefs(doc, sourceFile, reason) {
 }
 
 function normalizeActionDoc(doc, entry, sourceFile, registryFile) {
+  validateActionMetadata(doc)
   validateDoc(doc, actionRequiredFields, entry.name, '@clientActionDoc')
   if (doc.sourcePackage !== 'mokelay-components') {
     throw new Error(`${entry.name} @clientActionDoc.sourcePackage must be mokelay-components.`)
@@ -278,7 +281,7 @@ function normalizeActionDoc(doc, entry, sourceFile, registryFile) {
     runtime_schema: doc.runtime,
     examples: doc.examples,
     source_refs: normalizedSourceRefs(doc, sourceFile, 'registered client action'),
-    raw_meta: { registryFile: workspaceRelative(registryFile), sourcePackage: doc.sourcePackage, version: doc.version },
+    raw_meta: { registryFile: workspaceRelative(registryFile), sourcePackage: doc.sourcePackage, version: doc.version, defaultConfig: doc.defaultConfig },
   }
 }
 

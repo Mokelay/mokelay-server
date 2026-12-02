@@ -1,3 +1,4 @@
+import { validateClientBlockMethods, methodEditorNames } from '../../mokelay-editor/src/utils/clientBlockMethods.mjs'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -549,6 +550,34 @@ function validateEvents(events, blockType) {
   }
 }
 
+function exposedMethods(sourceFile) {
+  const names = new Set()
+  const visit = node => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'defineExpose') {
+      const object = node.arguments[0]
+      if (object && ts.isObjectLiteralExpression(object)) {
+        for (const property of object.properties) {
+          if (property.name && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) names.add(property.name.text)
+        }
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sourceFile)
+  return names
+}
+
+export function validateMethodExposure(methods, blockType, sourceFile, runtime = true) {
+  const exposed = exposedMethods(sourceFile)
+  const declared = new Set(methods.filter(method => runtime ? method.actionCallable : method.exposed).map(method => method.name))
+  for (const name of exposed) {
+    if (!declared.has(name)) throw new Error(`${blockType}.${name}: exposed method is missing its dictionary declaration`)
+  }
+  for (const name of declared) {
+    if (!exposed.has(name)) throw new Error(`${blockType}.${name}: declared method is not exposed by its component`)
+  }
+}
+
 function validateDocAgainstRegistry(doc, entry) {
   if (!isRecord(doc)) {
     throw new Error(`${entry.blockType} @clientBlockDoc must be a JSON object.`)
@@ -655,6 +684,9 @@ function normalizeDoc(entry, doc, tool, registryFile, index) {
     examples: doc.examples,
     source_refs: sourceRefs,
     raw_meta: {
+      methodParameters: doc.methods.flatMap(method => method.params.map(param => ({
+        method: method.name, methodLabel: method.label, ...param, editorType: param.editor.type,
+      }))),
       version: doc.version,
       editorBlock,
       managedBy: 'import-block-component-docs.mjs',
@@ -745,6 +777,8 @@ export async function collectClientBlockDocs(options = {}) {
     }
 
     validateDocAgainstRegistry(rawDoc.doc, completeEntry)
+    validateClientBlockMethods(rawDoc.doc.methods, entry.blockType, [...methodEditorNames, ...entries.map(item => item.blockType)])
+    validateMethodExposure(rawDoc.doc.methods, entry.blockType, (runtimeComponent ?? editorComponent).sourceFile, Boolean(runtimeComponent))
     const doc = normalizeDoc(completeEntry, rawDoc.doc, rawDoc.tool, registryFile, index)
 
     if (seenUuids.has(doc.uuid)) {

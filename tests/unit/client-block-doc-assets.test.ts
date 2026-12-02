@@ -424,7 +424,11 @@ describe('client block document assets', () => {
     ]))
     expect(methodsTable?.data?.columns as Array<Record<string, unknown>> | undefined).toEqual(expect.arrayContaining([
       expect.objectContaining({ columnName: '名称', fieldVariable: 'label' }),
+      expect.objectContaining({ columnName: '说明', fieldVariable: 'description' }),
     ]))
+    const parameters = page.blocks?.find(block => block.id === 'block-doc-detail-method-parameters-table')
+    expect(parameters?.data?.rows).toMatchObject({ variable: 'dataSources.doc.doc.raw_meta.methodParameters' })
+    expect(parameters?.data?.columns).toEqual(expect.arrayContaining(['method', 'name', 'label', 'type', 'description', 'editorType'].map(fieldVariable => expect.objectContaining({ fieldVariable }))))
     expect(jsonConfigGrid).toMatchObject({
       type: 'MLayoutGrid',
       data: {
