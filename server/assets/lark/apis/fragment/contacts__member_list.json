@@ -1,0 +1,716 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__member_list",
+  "fragment": true,
+  "params": [
+    {
+      "key": "department_id"
+    },
+    {
+      "key": "include_descendants"
+    },
+    {
+      "key": "q"
+    },
+    {
+      "key": "limit"
+    },
+    {
+      "key": "cursor"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "department_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "uuid"
+      },
+      "include_descendants": {
+        "type": "boolean"
+      },
+      "q": {
+        "type": "string",
+        "maxLength": 100
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "cursor": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 1024
+      }
+    },
+    "required": [
+      "department_id",
+      "include_descendants",
+      "q",
+      "limit",
+      "cursor"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_security_change",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "visibility"
+    },
+    {
+      "uuid": "visibility",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__visible_members",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "departments"
+    },
+    {
+      "uuid": "departments",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__contacts_visible_departments",
+        "params": {
+          "ids": {
+            "template": "{{blocks.visibility.outputs.result.ids}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "selection"
+    },
+    {
+      "uuid": "selection",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__contacts_directory_selection",
+        "params": {
+          "id": {
+            "template": "{{params.department_id}}"
+          },
+          "include_descendants": {
+            "template": "{{params.include_descendants}}"
+          },
+          "visibility": {
+            "template": "{{blocks.visibility.outputs.result}}"
+          },
+          "visible_departments": {
+            "template": "{{blocks.departments.outputs.result.ids}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "rows"
+    },
+    {
+      "uuid": "rows",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__contacts_card_candidates",
+        "params": {
+          "selection": {
+            "template": "{{blocks.selection.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "visible"
+    },
+    {
+      "uuid": "visible",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.rows.outputs.result.rows}}"
+        },
+        "fragmentUuid": "contacts__card_candidate_visible",
+        "params": {
+          "row": {
+            "template": "{{iteration.item}}"
+          },
+          "visibility": {
+            "template": "{{blocks.visibility.outputs.result}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "visible_done",
+          "value": "done",
+          "nextBlock": "consistency"
+        }
+      ]
+    },
+    {
+      "uuid": "consistency",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__card_policy_consistency",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "prepared"
+    },
+    {
+      "uuid": "prepared",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__contacts_card_prepare",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "context"
+    },
+    {
+      "uuid": "context",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__context_get",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "cards"
+    },
+    {
+      "uuid": "cards",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.visible.outputs.results}}",
+          "processors": [
+            {
+              "processor": "array_filter",
+              "param": {
+                "type": "object",
+                "properties": {
+                  "visible": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "visible"
+                ]
+              }
+            },
+            {
+              "processor": "array_map",
+              "param": "/row"
+            }
+          ]
+        },
+        "fragmentUuid": "contacts__card_public",
+        "params": {
+          "row": {
+            "template": "{{iteration.item}}"
+          },
+          "prepared": {
+            "template": "{{blocks.prepared.outputs.result}}"
+          },
+          "visibility": {
+            "template": "{{blocks.visibility.outputs.result}}"
+          },
+          "visible_departments": {
+            "template": "{{blocks.departments.outputs.result.ids}}"
+          },
+          "context": {
+            "template": "{{blocks.context.outputs.result.data}}"
+          },
+          "selection": {
+            "template": "{{blocks.selection.outputs.result}}"
+          },
+          "q": {
+            "template": "{{params.q}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "cards_done",
+          "value": "done",
+          "nextBlock": "entries"
+        }
+      ]
+    },
+    {
+      "uuid": "entries",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.cards.outputs.results}}",
+          "processors": [
+            {
+              "processor": "array_filter",
+              "param": {
+                "type": "object",
+                "properties": {
+                  "matched": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "matched"
+                ]
+              }
+            },
+            {
+              "processor": "array_sort",
+              "param": {
+                "keys": [
+                  {
+                    "pointer": "/sort_order",
+                    "type": "number"
+                  },
+                  {
+                    "pointer": "/name",
+                    "type": "string"
+                  },
+                  {
+                    "pointer": "/public_id",
+                    "type": "string"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "fragmentUuid": "contacts__card_entry",
+        "params": {
+          "row": {
+            "template": "{{iteration.item}}"
+          },
+          "index": {
+            "template": "{{iteration.index}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "entries_done",
+          "value": "done",
+          "nextBlock": "digest"
+        }
+      ]
+    },
+    {
+      "uuid": "digest",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__request_digest",
+        "params": {
+          "request": {
+            "department_id": {
+              "template": "{{params.department_id}}"
+            },
+            "include_descendants": {
+              "template": "{{params.include_descendants}}"
+            },
+            "q": {
+              "template": "{{params.q}}"
+            },
+            "policy_version": {
+              "template": "{{blocks.context.outputs.result.data.policy_version}}"
+            },
+            "rows": {
+              "template": "{{blocks.entries.outputs.results}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "cursor"
+    },
+    {
+      "uuid": "cursor",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__page_cursor",
+        "params": {
+          "cursor": {
+            "template": "{{params.cursor}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          },
+          "operation": "contacts.memberList",
+          "filter_hash": {
+            "template": "{{blocks.digest.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "position"
+    },
+    {
+      "uuid": "position",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__card_cursor_position",
+        "params": {
+          "last_id": {
+            "template": "{{blocks.cursor.outputs.result.last_id}}"
+          },
+          "rows": {
+            "template": "{{blocks.entries.outputs.results}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "page"
+    },
+    {
+      "uuid": "page",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__card_page",
+        "params": {
+          "rows": {
+            "template": "{{blocks.entries.outputs.results}}"
+          },
+          "start": {
+            "template": "{{blocks.position.outputs.result.position}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "next"
+    },
+    {
+      "uuid": "next",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__page_next_priority_cursor",
+        "params": {
+          "rows": {
+            "template": "{{blocks.page.outputs.result.rows}}"
+          },
+          "total": {
+            "template": "{{blocks.page.outputs.result.remaining.length}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          },
+          "operation": "contacts.memberList",
+          "filter_hash": {
+            "template": "{{blocks.digest.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "items": {
+      "template": "{{blocks.page.outputs.result.rows}}",
+      "processors": [
+        {
+          "processor": "array_map",
+          "param": "/data"
+        }
+      ]
+    },
+    "next_cursor": {
+      "template": "{{blocks.next.outputs.result.cursor}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "identity": {
+              "type": "object",
+              "properties": {
+                "tenant_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "来源租户公开ID",
+                  "example": "10000000-0000-4000-8000-000000000001"
+                },
+                "member_id": {
+                  "type": "string",
+                  "maxLength": 100,
+                  "description": "来源租户内不透明成员公开ID",
+                  "example": "member-a1"
+                }
+              },
+              "additionalProperties": false,
+              "description": "",
+              "required": [
+                "tenant_id",
+                "member_id"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "授权组织姓名",
+              "example": "示例文本"
+            },
+            "display_name": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "本人备注优先的显示名",
+              "example": "示例文本"
+            },
+            "organization": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "对外可见组织名",
+              "example": "示例文本"
+            },
+            "avatar_url": {
+              "type": "string",
+              "maxLength": 700,
+              "description": "授权同源头像URL或空串",
+              "example": ""
+            },
+            "external": {
+              "type": "boolean",
+              "description": "是否外部成员",
+              "default": false,
+              "example": false
+            },
+            "departments": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 4096,
+                "description": "仅可见部门路径",
+                "example": "示例文本"
+              },
+              "maxItems": 100,
+              "description": ""
+            },
+            "job_title": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "授权职务",
+              "example": "示例文本"
+            },
+            "work_email": {
+              "type": "string",
+              "maxLength": 320,
+              "description": "授权邮箱",
+              "example": "demo@example.test"
+            },
+            "phone_display": {
+              "type": "string",
+              "maxLength": 40,
+              "description": "仅遮罩或授权显示值",
+              "example": "+86 138****0000"
+            },
+            "field_modes": {
+              "type": "object",
+              "properties": {
+                "work_email": {
+                  "type": "string",
+                  "enum": [
+                    "visible",
+                    "masked",
+                    "hidden"
+                  ],
+                  "description": "字段返回模式",
+                  "example": "visible"
+                },
+                "phone_display": {
+                  "type": "string",
+                  "enum": [
+                    "visible",
+                    "masked",
+                    "hidden"
+                  ],
+                  "description": "字段返回模式",
+                  "example": "visible"
+                },
+                "departments": {
+                  "type": "string",
+                  "enum": [
+                    "visible",
+                    "masked",
+                    "hidden"
+                  ],
+                  "description": "字段返回模式",
+                  "example": "visible"
+                }
+              },
+              "additionalProperties": false,
+              "description": "",
+              "required": [
+                "work_email",
+                "phone_display",
+                "departments"
+              ]
+            },
+            "capabilities": {
+              "type": "object",
+              "properties": {
+                "can_message": {
+                  "type": "boolean",
+                  "description": "可发消息",
+                  "default": false,
+                  "example": false
+                },
+                "can_call": {
+                  "type": "boolean",
+                  "description": "音视频适配器可用且允许",
+                  "default": false,
+                  "example": false
+                },
+                "can_okr": {
+                  "type": "boolean",
+                  "description": "OKR适配器可用",
+                  "default": false,
+                  "example": false
+                },
+                "can_request": {
+                  "type": "boolean",
+                  "description": "可申请联系",
+                  "default": false,
+                  "example": false
+                },
+                "can_star": {
+                  "type": "boolean",
+                  "description": "可星标",
+                  "default": false,
+                  "example": false
+                },
+                "can_manage": {
+                  "type": "boolean",
+                  "description": "有管理权限",
+                  "default": false,
+                  "example": false
+                }
+              },
+              "additionalProperties": false,
+              "description": "",
+              "required": [
+                "can_message",
+                "can_call",
+                "can_okr",
+                "can_request",
+                "can_star",
+                "can_manage"
+              ]
+            },
+            "relationship_version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647,
+              "description": "有效外部联系pair版本，解除联系时回传",
+              "example": 1
+            },
+            "discovery_proof": {
+              "type": "string",
+              "maxLength": 2048,
+              "description": "精确发现响应专用；签名绑定调用者、目标、渠道与5分钟截止；不含标识明文",
+              "example": "demo-proof"
+            }
+          },
+          "additionalProperties": false,
+          "description": "",
+          "required": [
+            "identity",
+            "name",
+            "display_name",
+            "organization",
+            "external",
+            "capabilities",
+            "field_modes"
+          ]
+        },
+        "maxItems": 100
+      },
+      "next_cursor": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 1024
+      }
+    },
+    "required": [
+      "items",
+      "next_cursor"
+    ],
+    "additionalProperties": false
+  }
+}

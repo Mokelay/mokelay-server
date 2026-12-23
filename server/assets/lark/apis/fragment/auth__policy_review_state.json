@@ -1,0 +1,349 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__policy_review_state",
+  "fragment": true,
+  "params": [
+    "policy_id",
+    "version_id",
+    "actor_id",
+    "permission"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "policy_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "version_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "actor_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "permission": {
+        "enum": [
+          "auth.policy.write",
+          "auth.policy.publish"
+        ]
+      }
+    },
+    "required": [
+      "policy_id",
+      "version_id",
+      "actor_id",
+      "permission"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "policy"
+    },
+    {
+      "uuid": "policy",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.security_policy",
+        "fields": [
+          "id",
+          "public_id",
+          "kind",
+          "status",
+          "active_version_id",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.policy_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": [
+              "login",
+              "password",
+              "mfa",
+              "session",
+              "device"
+            ],
+            "conditionType": "IN"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.policy.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "version"
+    },
+    {
+      "uuid": "version",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.security_policy_version",
+        "fields": [
+          "id",
+          "public_id",
+          "policy_id",
+          "version",
+          "schema_version",
+          "rules",
+          "rules_hash",
+          "published_at",
+          "published_by_id",
+          "authoring_bindings",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "policy_id",
+            "fieldValue": {
+              "template": "{{blocks.policy.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.version_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "version_exists"
+    },
+    {
+      "uuid": "version_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.version.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "bindings"
+    },
+    {
+      "uuid": "bindings",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__policy_public_bindings",
+        "params": {
+          "version_id": {
+            "template": "{{blocks.version.outputs.data.id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "authoring"
+    },
+    {
+      "uuid": "authoring",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__policy_authoring_bindings",
+        "params": {
+          "version": {
+            "template": "{{blocks.version.outputs.data}}"
+          },
+          "bindings": {
+            "template": "{{blocks.bindings.outputs.result.bindings}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "active"
+    },
+    {
+      "uuid": "active",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__policy_active_authoring",
+        "params": {
+          "version_id": {
+            "template": "{{blocks.policy.outputs.data.active_version_id}}"
+          },
+          "fallback": {
+            "template": "{{blocks.authoring.outputs.result.bindings}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "combined"
+    },
+    {
+      "uuid": "combined",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__policy_combined_bindings",
+        "params": {
+          "first": {
+            "template": "{{blocks.active.outputs.result.bindings}}"
+          },
+          "second": {
+            "template": "{{blocks.authoring.outputs.result.bindings}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "permission"
+    },
+    {
+      "uuid": "permission",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__policy_authority",
+        "params": {
+          "actor_id": {
+            "template": "{{params.actor_id}}"
+          },
+          "permission": {
+            "template": "{{params.permission}}"
+          },
+          "bindings": {
+            "template": "{{blocks.combined.outputs.result.bindings}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "allowed"
+    },
+    {
+      "uuid": "allowed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.permission.outputs.result.allowed}}"
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "policy": {
+      "template": "{{blocks.policy.outputs.data}}"
+    },
+    "version": {
+      "template": "{{blocks.version.outputs.data}}"
+    },
+    "bindings": {
+      "template": "{{blocks.bindings.outputs.result.bindings}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "policy": {
+        "type": "object"
+      },
+      "version": {
+        "type": "object"
+      },
+      "bindings": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "subject_kind": {
+              "type": "string",
+              "description": "作用层级",
+              "enum": [
+                "tenant",
+                "department",
+                "group",
+                "member"
+              ],
+              "example": "tenant"
+            },
+            "subject_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "既有组织公开 ID",
+                "minLength": 1,
+                "maxLength": 100,
+                "example": "member-qa"
+              },
+              "description": "空数组仅允许 tenant；其他层级至少一项",
+              "maxItems": 100
+            },
+            "include_descendants": {
+              "type": "boolean",
+              "description": "仅部门可包含后代",
+              "example": true
+            }
+          },
+          "required": [
+            "subject_kind",
+            "subject_ids",
+            "include_descendants"
+          ],
+          "additionalProperties": false,
+          "description": ""
+        },
+        "maxItems": 100
+      }
+    },
+    "required": [
+      "policy",
+      "version",
+      "bindings"
+    ],
+    "additionalProperties": false
+  }
+}

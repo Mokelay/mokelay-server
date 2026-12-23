@@ -1,0 +1,382 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__visibility_put",
+  "fragment": true,
+  "params": [
+    "input",
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "viewer_scope_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "target_scope_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "enum": [
+              "visibility",
+              "external"
+            ]
+          },
+          "effect": {
+            "enum": [
+              "allow",
+              "deny"
+            ]
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "rule_id",
+          "viewer_scope_id",
+          "kind",
+          "effect",
+          "expected_version"
+        ],
+        "additionalProperties": false,
+        "anyOf": [
+          {
+            "properties": {
+              "kind": {
+                "const": "visibility"
+              }
+            },
+            "required": [
+              "target_scope_id"
+            ]
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "external"
+              },
+              "effect": {
+                "const": "deny"
+              }
+            },
+            "not": {
+              "required": [
+                "target_scope_id"
+              ]
+            }
+          }
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "input",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_security_change",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "guard"
+    },
+    {
+      "uuid": "guard",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__require_policy_permission",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "permission"
+    },
+    {
+      "uuid": "permission",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__contact_policy_permission_id",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "scopes"
+    },
+    {
+      "uuid": "scopes",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__visibility_input_scopes",
+        "params": {
+          "input": {
+            "template": "{{params.input}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "access"
+    },
+    {
+      "uuid": "access",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__visibility_scopes",
+        "params": {
+          "viewer_id": {
+            "template": "{{blocks.scopes.outputs.result.viewer_id}}"
+          },
+          "target_id": {
+            "template": "{{blocks.scopes.outputs.result.target_id}}"
+          },
+          "permission_id": {
+            "template": "{{blocks.permission.outputs.result.id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "existing"
+    },
+    {
+      "uuid": "existing",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__visibility_existing",
+        "params": {
+          "id": {
+            "template": "{{params.input.rule_id}}"
+          },
+          "permission_id": {
+            "template": "{{blocks.permission.outputs.result.id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "digest"
+    },
+    {
+      "uuid": "digest",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__request_digest",
+        "params": {
+          "request": {
+            "template": "{{params.input}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__idempotency_begin",
+        "params": {
+          "operation": "visibilityRulePut",
+          "target": {
+            "template": "{{params.input.rule_id}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "hash": {
+            "template": "{{blocks.digest.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "apply"
+        }
+      ]
+    },
+    {
+      "uuid": "apply",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__visibility_put_apply",
+        "params": {
+          "input": {
+            "template": "{{params.input}}"
+          },
+          "existing": {
+            "template": "{{blocks.existing.outputs.result.row}}"
+          },
+          "ids": {
+            "template": "{{blocks.access.outputs.result}}"
+          },
+          "scopes": {
+            "template": "{{blocks.scopes.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__idempotency_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "operation": "visibilityRulePut",
+          "target": {
+            "template": "{{params.input.rule_id}}"
+          },
+          "hash": {
+            "template": "{{blocks.digest.outputs.result.hash}}"
+          },
+          "result_ref": {
+            "template": "{{params.input.rule_id}}"
+          },
+          "data": {
+            "template": "{{blocks.apply.outputs.result.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "replay_yes": {
+      "template": "{{blocks.receipt.outputs.result.data}}"
+    },
+    "finish": {
+      "template": "{{blocks.apply.outputs.result.data}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "规则ID",
+        "example": "10000000-0000-4000-8000-000000000001"
+      },
+      "viewer_scope_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "主体范围",
+        "example": "10000000-0000-4000-8000-000000000001"
+      },
+      "target_scope_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "目标范围，仅visibility必填",
+        "example": "10000000-0000-4000-8000-000000000001"
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "visibility",
+          "external"
+        ],
+        "description": "用途",
+        "example": "visibility"
+      },
+      "effect": {
+        "type": "string",
+        "enum": [
+          "allow",
+          "deny"
+        ],
+        "description": "效果，external仅deny",
+        "example": "allow"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647,
+        "description": "版本",
+        "example": 1
+      }
+    },
+    "additionalProperties": false,
+    "description": "",
+    "required": [
+      "id",
+      "viewer_scope_id",
+      "kind",
+      "effect",
+      "version"
+    ]
+  }
+}

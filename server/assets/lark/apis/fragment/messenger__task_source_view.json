@@ -1,0 +1,220 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__task_source_view",
+  "fragment": true,
+  "params": [
+    "message_pk"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "message_pk": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      }
+    },
+    "required": [
+      "message_pk"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "message_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "message_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "message"
+    },
+    {
+      "uuid": "message",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_message",
+        "fields": [
+          "public_id",
+          "conversation_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.message_pk}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "message_found"
+    },
+    {
+      "uuid": "message_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.message.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "conversation"
+    },
+    {
+      "uuid": "conversation",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_conversation",
+        "fields": [
+          "public_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.message.outputs.data.conversation_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "conversation_found"
+    },
+    {
+      "uuid": "conversation_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.conversation.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "context"
+    },
+    {
+      "uuid": "context",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__conversation_read_lock",
+        "params": {
+          "conversation_id": {
+            "template": "{{blocks.conversation.outputs.data.public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "visible"
+    },
+    {
+      "uuid": "visible",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__message_visibility",
+        "params": {
+          "message_id": {
+            "template": "{{blocks.message.outputs.data.public_id}}"
+          },
+          "conversation_id": {
+            "template": "{{blocks.context.outputs.result.conversation.id}}"
+          },
+          "actor_id": {
+            "template": "{{blocks.context.outputs.result.actor.id}}"
+          },
+          "history_from_seq": {
+            "template": "{{blocks.context.outputs.result.epoch.history_from_seq}}"
+          },
+          "retention_days": {
+            "template": "{{blocks.context.outputs.result.policy.retention_days}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.visible.outputs.result.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "active"
+              }
+            }
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0,
+    "mode": "savepoint"
+  },
+  "response": {
+    "message_id": {
+      "template": "{{blocks.message.outputs.data.public_id}}"
+    }
+  }
+}

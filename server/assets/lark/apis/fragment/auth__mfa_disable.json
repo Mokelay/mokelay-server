@@ -1,0 +1,268 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__mfa_disable",
+  "fragment": true,
+  "params": [
+    "proof",
+    "key",
+    "context_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "proof": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "grant_secret": {
+            "type": "string",
+            "minLength": 43,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "grant_id",
+          "grant_secret"
+        ],
+        "additionalProperties": false
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      },
+      "context_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "proof",
+      "key",
+      "context_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "cookie"
+    },
+    {
+      "uuid": "cookie",
+      "functionName": "readCookie",
+      "inputs": {
+        "name": {
+          "template": "__Host-auth_{{params.context_id}}"
+        }
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "cookie_present"
+    },
+    {
+      "uuid": "cookie_present",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.cookie.outputs.value}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "UNAUTHENTICATED"
+      },
+      "outputs": [],
+      "nextBlock": "cookie_format"
+    },
+    {
+      "uuid": "cookie_format",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.cookie.outputs.value}}",
+          "processors": [
+            {
+              "processor": "regex",
+              "param": [
+                "^[A-Za-z0-9_-]{43}$",
+                "test"
+              ]
+            }
+          ]
+        },
+        "code": "UNAUTHENTICATED"
+      },
+      "outputs": [],
+      "nextBlock": "route"
+    },
+    {
+      "uuid": "route",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__grant_route",
+        "params": {
+          "grant_id": {
+            "template": "{{params.proof.grant_id}}"
+          },
+          "token_hash": {
+            "template": "{{params.proof.grant_secret}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "command"
+    },
+    {
+      "uuid": "command",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__mfa_disable_tenant",
+        "params": {
+          "proof": {
+            "template": "{{params.proof}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "context_id": {
+            "template": "{{params.context_id}}"
+          },
+          "tenant_id": {
+            "template": "{{blocks.route.outputs.result.tenantId}}"
+          },
+          "token_hash": {
+            "template": "{{blocks.cookie.outputs.value}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        },
+        "routing": {
+          "fragmentUuid": "auth__grant_route",
+          "params": {
+            "grant_id": {
+              "template": "{{params.proof.grant_id}}"
+            },
+            "token_hash": {
+              "template": "{{params.proof.grant_secret}}",
+              "processors": [
+                {
+                  "processor": "digest",
+                  "param": "hex"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clear"
+    },
+    {
+      "uuid": "clear",
+      "functionName": "setCookie",
+      "inputs": {
+        "name": {
+          "template": "__Host-auth_{{params.context_id}}"
+        },
+        "value": "",
+        "maxAge": 0
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "response": {
+    "result": {
+      "template": "{{blocks.command.outputs.result.result}}"
+    },
+    "resource_id": {
+      "template": "{{blocks.command.outputs.result.resource_id}}"
+    },
+    "next_action": {
+      "template": "{{blocks.command.outputs.result.next_action}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "result": {
+        "type": "string",
+        "description": "幂等结果",
+        "enum": [
+          "completed",
+          "already_completed",
+          "accepted"
+        ],
+        "example": "completed"
+      },
+      "resource_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid",
+            "description": "公开随机 ID",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "公开随机 ID",
+        "example": null
+      },
+      "next_action": {
+        "anyOf": [
+          {
+            "type": "string",
+            "description": "后续动作",
+            "enum": [
+              "ENTER_OTP",
+              "SELECT_ACCOUNT",
+              "CREATE_OR_JOIN",
+              "SET_PASSWORD",
+              "ENROLL_MFA",
+              "VERIFY_MFA",
+              "WAIT_APPROVAL",
+              "ACK_RECOVERY_CODES",
+              "COMPLETE",
+              "BLOCKED"
+            ],
+            "example": "ENTER_OTP"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "后续动作",
+        "example": null
+      }
+    },
+    "required": [
+      "result",
+      "resource_id",
+      "next_action"
+    ],
+    "additionalProperties": false,
+    "description": ""
+  }
+}

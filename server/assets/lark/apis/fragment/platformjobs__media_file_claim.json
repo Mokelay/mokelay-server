@@ -1,0 +1,310 @@
+{
+  "schemaVersion": 2,
+  "module": "platformjobs",
+  "uuid": "platformjobs__media_file_claim",
+  "fragment": true,
+  "params": [
+    "tenant_id",
+    "payload",
+    "claim"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "tenant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "payload": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "upload_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scan_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "object_id",
+          "upload_id",
+          "scan_version",
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "claim": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lease_token": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lease_until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "job_id",
+          "lease_token",
+          "lease_until",
+          "at"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "tenant_id",
+      "payload",
+      "claim"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "job"
+    },
+    {
+      "uuid": "job",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.platform_job",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "kind",
+          "payload",
+          "lease_token",
+          "lease_until",
+          "state"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.claim.job_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "messenger.media",
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "job_found"
+    },
+    {
+      "uuid": "job_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.job.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "running"
+    },
+    {
+      "uuid": "running",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.job.outputs.data.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "running"
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "token"
+    },
+    {
+      "uuid": "token",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.job.outputs.data.lease_token}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.claim.lease_token}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "payload"
+    },
+    {
+      "uuid": "payload",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.job.outputs.data.payload}}",
+          "processors": [
+            "canonical_json",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.payload}}",
+                  "processors": [
+                    "canonical_json"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__database_time",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.job.outputs.data.lease_until}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.result.at}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "job_id": {
+      "template": "{{blocks.job.outputs.data.public_id}}"
+    },
+    "lease_token": {
+      "template": "{{blocks.job.outputs.data.lease_token}}"
+    },
+    "lease_until": {
+      "template": "{{blocks.job.outputs.data.lease_until}}",
+      "processors": [
+        "datetime_normalize"
+      ]
+    },
+    "at": {
+      "template": "{{blocks.clock.outputs.result.at}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "job_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "lease_token": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "lease_until": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "job_id",
+      "lease_token",
+      "lease_until",
+      "at"
+    ],
+    "additionalProperties": false
+  }
+}

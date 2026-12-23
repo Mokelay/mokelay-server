@@ -1,0 +1,485 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__assignment_create_apply",
+  "fragment": true,
+  "params": [
+    "input",
+    "role",
+    "public_role",
+    "member"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "role_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "公开随机UUID，不暴露数据库自增主键"
+          },
+          "member_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "Organization.member.public_id"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "step_up_grant": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "授予super角色时必填的二次验证凭据",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "role_id",
+          "member_id"
+        ]
+      },
+      "role": {
+        "type": "object"
+      },
+      "public_role": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "公开随机UUID，不暴露数据库自增主键"
+          },
+          "code": {
+            "type": "string",
+            "description": "角色编码",
+            "maxLength": 100,
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "description": "角色名称",
+            "maxLength": 200,
+            "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "super",
+              "system",
+              "custom"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "permission_code": {
+                  "type": "string",
+                  "description": "权限编码",
+                  "maxLength": 160,
+                  "minLength": 1
+                },
+                "scope_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "公开随机UUID，不暴露数据库自增主键"
+                }
+              },
+              "required": [
+                "permission_code",
+                "scope_id"
+              ]
+            },
+            "maxItems": 200
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "kind",
+          "enabled",
+          "grants",
+          "version"
+        ]
+      },
+      "member": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "input",
+      "role",
+      "public_role",
+      "member"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "expiry"
+    },
+    {
+      "uuid": "expiry",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__organization_nullable_time",
+        "params": {
+          "value": {
+            "template": "{{params.input.expires_at}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  null,
+                  "missing"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "future"
+    },
+    {
+      "uuid": "future",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__assignment_expiry",
+        "params": {
+          "value": {
+            "template": "{{blocks.expiry.outputs.result.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "previous"
+    },
+    {
+      "uuid": "previous",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.admin_assignment",
+        "fields": [
+          "id",
+          "public_id",
+          "role_id",
+          "member_id",
+          "expires_at",
+          "revoked_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "role_id",
+            "fieldValue": {
+              "template": "{{params.role.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{params.member.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "retire"
+    },
+    {
+      "uuid": "retire",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__assignment_retire",
+        "params": {
+          "row": {
+            "template": "{{blocks.previous.outputs.data}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": {}
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "proof"
+    },
+    {
+      "uuid": "proof",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__assignment_proof",
+        "params": {
+          "role": {
+            "template": "{{params.public_role}}"
+          },
+          "input": {
+            "template": "{{params.input}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "uuid"
+    },
+    {
+      "uuid": "uuid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "write"
+    },
+    {
+      "uuid": "write",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.admin_assignment",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "role_id": {
+            "template": "{{params.role.id}}"
+          },
+          "member_id": {
+            "template": "{{params.member.id}}"
+          },
+          "granted_by_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "expires_at": {
+            "template": "{{blocks.expiry.outputs.result.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "row",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.admin_assignment",
+        "fields": [
+          "id",
+          "public_id",
+          "role_id",
+          "member_id",
+          "expires_at",
+          "revoked_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{blocks.uuid.outputs.value}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "public"
+    },
+    {
+      "uuid": "public",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__assignment_public",
+        "params": {
+          "row": {
+            "template": "{{blocks.row.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_management",
+        "params": {
+          "action": "organization.assignment.create",
+          "kind": "admin_assignment",
+          "id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "changes": {
+            "template": "{{blocks.public.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_management",
+        "params": {
+          "event": "organization.assignment.changed",
+          "kind": "admin_assignment",
+          "id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "payload": {
+            "template": "{{blocks.public.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "template": "{{blocks.public.outputs.result}}"
+  },
+  "resultSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "公开随机UUID，不暴露数据库自增主键"
+      },
+      "role_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "公开随机UUID，不暴露数据库自增主键"
+      },
+      "role_code": {
+        "type": "string",
+        "description": "角色编码",
+        "maxLength": 100,
+        "minLength": 1
+      },
+      "member_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "description": "Organization.member.public_id"
+      },
+      "expires_at": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "revoked_at": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "id",
+      "role_id",
+      "role_code",
+      "member_id",
+      "expires_at",
+      "revoked_at",
+      "version"
+    ]
+  }
+}

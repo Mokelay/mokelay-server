@@ -1,0 +1,260 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__booking_replay",
+  "fragment": true,
+  "params": [
+    "id",
+    "occurrence",
+    "room_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "occurrence": {
+        "type": "object"
+      },
+      "room_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "id",
+      "occurrence",
+      "room_id"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "room_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "occurrence_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "not_reserved",
+          "pending_approval",
+          "confirmed",
+          "conflict",
+          "rejected",
+          "released",
+          "invalidated"
+        ]
+      },
+      "reason": {
+        "type": "string",
+        "maxLength": 300
+      },
+      "schedule_version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "room_id",
+      "occurrence_id",
+      "state",
+      "reason",
+      "schedule_version",
+      "version"
+    ]
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "future"
+    },
+    {
+      "uuid": "future",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.occurrence.public_id}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "future_yes",
+          "value": true,
+          "nextBlock": "room"
+        },
+        {
+          "uuid": "future_no",
+          "value": false,
+          "nextBlock": "record"
+        }
+      ]
+    },
+    {
+      "uuid": "record",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__booking_lookup",
+        "params": {
+          "id": {
+            "template": "{{params.id}}"
+          },
+          "occurrence": {
+            "template": "{{params.occurrence}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "room",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_room",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "timezone",
+          "enabled",
+          "approval_required",
+          "horizon_days"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.room_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "room_present"
+    },
+    {
+      "uuid": "room_present",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.room.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "ROOM_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "record": {
+      "id": {
+        "template": "{{blocks.record.outputs.result.id}}"
+      },
+      "room_id": {
+        "template": "{{blocks.record.outputs.result.room_id}}"
+      },
+      "occurrence_id": {
+        "template": "{{blocks.record.outputs.result.occurrence_id}}"
+      },
+      "state": {
+        "template": "{{blocks.record.outputs.result.state}}"
+      },
+      "reason": {
+        "template": "{{blocks.record.outputs.result.reason}}"
+      },
+      "schedule_version": {
+        "template": "{{blocks.record.outputs.result.schedule_version}}"
+      },
+      "version": {
+        "template": "{{blocks.record.outputs.result.version}}"
+      }
+    },
+    "room_present": {
+      "id": {
+        "template": "{{params.occurrence.public_id}}"
+      },
+      "room_id": {
+        "template": "{{blocks.room.outputs.data.public_id}}"
+      },
+      "occurrence_id": {
+        "template": "{{params.occurrence.public_id}}"
+      },
+      "state": "not_reserved",
+      "schedule_version": {
+        "template": "{{params.occurrence.schedule_version}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      },
+      "version": {
+        "template": "{{params.occurrence.row_version}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      },
+      "reason": "OUTSIDE_WINDOW"
+    }
+  }
+}

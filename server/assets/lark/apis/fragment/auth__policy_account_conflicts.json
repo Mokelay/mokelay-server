@@ -1,0 +1,285 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__policy_account_conflicts",
+  "fragment": true,
+  "params": [
+    "account_id",
+    "available",
+    "rules"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "account_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "available": {
+        "type": "boolean"
+      },
+      "rules": {
+        "type": "object",
+        "properties": {
+          "allowed_methods": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 5,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "description": "认证方式",
+              "enum": [
+                "password",
+                "phone_otp",
+                "email_otp",
+                "sso",
+                "qr"
+              ],
+              "example": "password"
+            },
+            "description": "同层冲突取交集，空集拒绝发布",
+            "example": [
+              "password",
+              "phone_otp"
+            ]
+          },
+          "member_mfa": {
+            "type": "string",
+            "description": "普通成员 MFA 要求",
+            "enum": [
+              "optional",
+              "password_channel",
+              "password_totp"
+            ],
+            "example": "optional"
+          },
+          "web_absolute_seconds": {
+            "type": "integer",
+            "description": "普通 Web 绝对寿命",
+            "minimum": 60,
+            "maximum": 2592000,
+            "example": 43200
+          },
+          "web_idle_seconds": {
+            "type": "integer",
+            "description": "普通 Web 闲置寿命",
+            "minimum": 60,
+            "maximum": 604800,
+            "example": 1800
+          },
+          "remember_absolute_seconds": {
+            "type": "integer",
+            "description": "记住登录绝对寿命",
+            "minimum": 60,
+            "maximum": 2592000,
+            "example": 2592000
+          },
+          "remember_idle_seconds": {
+            "type": "integer",
+            "description": "记住登录闲置寿命",
+            "minimum": 60,
+            "maximum": 604800,
+            "example": 604800
+          },
+          "admin_absolute_seconds": {
+            "type": "integer",
+            "description": "后台绝对寿命",
+            "minimum": 60,
+            "maximum": 28800,
+            "example": 28800
+          },
+          "admin_idle_seconds": {
+            "type": "integer",
+            "description": "后台闲置寿命",
+            "minimum": 60,
+            "maximum": 1800,
+            "example": 1800
+          },
+          "max_browser_sessions": {
+            "type": "integer",
+            "description": "浏览器会话上限",
+            "minimum": 1,
+            "maximum": 5,
+            "example": 5
+          },
+          "sso_only": {
+            "type": "boolean",
+            "description": "P1 支持；P0 必须 false",
+            "example": false
+          },
+          "identity_provider_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "allowed_methods",
+          "member_mfa",
+          "web_absolute_seconds",
+          "web_idle_seconds",
+          "remember_absolute_seconds",
+          "remember_idle_seconds",
+          "admin_absolute_seconds",
+          "admin_idle_seconds",
+          "max_browser_sessions",
+          "sso_only",
+          "identity_provider_ids"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "account_id",
+      "available",
+      "rules"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "nonempty"
+    },
+    {
+      "uuid": "nonempty",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.rules.allowed_methods.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "strict",
+                "value": 0
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "nonempty_yes",
+          "value": true,
+          "nextBlock": "path"
+        },
+        {
+          "uuid": "nonempty_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "path",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.available}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "path_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "path_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "responses": {
+    "nonempty_no": {
+      "conflicts": [
+        {
+          "code": "EMPTY_ALLOWED_METHODS",
+          "subject_id": {
+            "template": "{{params.account_id}}"
+          },
+          "message": "有效认证方式交集为空。"
+        }
+      ]
+    },
+    "path_no": {
+      "conflicts": [
+        {
+          "code": "NO_AUTH_PATH",
+          "subject_id": {
+            "template": "{{params.account_id}}"
+          },
+          "message": "没有可用的独立认证路径。"
+        }
+      ]
+    },
+    "path_yes": {
+      "conflicts": []
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "conflicts": {
+        "type": "array",
+        "maxItems": 2,
+        "items": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "description": "冲突码",
+              "minLength": 1,
+              "maxLength": 100,
+              "example": "NO_AUTH_PATH"
+            },
+            "subject_id": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "description": "受影响对象公开 ID",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "example": "合成测试说明"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "受影响对象公开 ID",
+              "example": null
+            },
+            "message": {
+              "type": "string",
+              "description": "脱敏说明",
+              "minLength": 1,
+              "maxLength": 500,
+              "example": "合成测试说明"
+            }
+          },
+          "required": [
+            "code",
+            "subject_id",
+            "message"
+          ],
+          "additionalProperties": false,
+          "description": ""
+        }
+      }
+    },
+    "required": [
+      "conflicts"
+    ],
+    "additionalProperties": false
+  }
+}

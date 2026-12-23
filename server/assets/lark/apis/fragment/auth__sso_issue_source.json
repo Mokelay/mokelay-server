@@ -1,0 +1,374 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__sso_issue_source",
+  "fragment": true,
+  "params": [
+    "flow",
+    "account_id",
+    "auth_version"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "flow": {
+        "type": "object"
+      },
+      "account_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "auth_version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "flow",
+      "account_id",
+      "auth_version"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "method"
+    },
+    {
+      "uuid": "method",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.flow.first_factor_method}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "method_oidc",
+          "value": "oidc",
+          "nextBlock": "proof"
+        },
+        {
+          "uuid": "method_saml",
+          "value": "saml",
+          "nextBlock": "proof"
+        },
+        {
+          "uuid": "method_qr",
+          "value": "qr",
+          "nextBlock": "qr"
+        },
+        {
+          "uuid": "method_default",
+          "type": "DEFAULT",
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "proof",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow_account",
+        "fields": [
+          "sso_transaction_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "flow_id",
+            "fieldValue": {
+              "template": "{{params.flow.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "target_account_id",
+            "fieldValue": {
+              "template": "{{params.account_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "proof_method",
+            "fieldValue": {
+              "template": "{{params.flow.first_factor_method}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "proved"
+    },
+    {
+      "uuid": "proved",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.proof.outputs.data.sso_transaction_id}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "PROOF_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "source"
+    },
+    {
+      "uuid": "source",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__sso_source",
+        "params": {
+          "transaction_id": {
+            "template": "{{blocks.proof.outputs.data.sso_transaction_id}}"
+          },
+          "account_id": {
+            "template": "{{params.account_id}}"
+          },
+          "auth_version": {
+            "template": "{{params.auth_version}}"
+          },
+          "active_flow": true
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "consume"
+    },
+    {
+      "uuid": "consume",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.sso_auth_transaction",
+        "fields": {
+          "status": "consumed",
+          "consumed_at": {
+            "template": "{{now}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.source.outputs.result.transaction_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": "verified",
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "qr",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.qr_login_challenge",
+        "fields": [
+          "authorizing_session_public_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "flow_id",
+            "fieldValue": {
+              "template": "{{params.flow.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "target_account_id",
+            "fieldValue": {
+              "template": "{{params.account_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": "consumed",
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "qr_exists"
+    },
+    {
+      "uuid": "qr_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.qr.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "PROOF_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "qr_session"
+    },
+    {
+      "uuid": "qr_session",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.login_session",
+        "fields": [
+          "sso_transaction_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{blocks.qr.outputs.data.authorizing_session_public_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_account_id",
+            "fieldValue": {
+              "template": "{{params.account_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "qr_session_exists"
+    },
+    {
+      "uuid": "qr_session_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.qr_session.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "PROOF_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "qr_sso"
+    },
+    {
+      "uuid": "qr_sso",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.qr_session.outputs.data.sso_transaction_id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "qr_sso_yes",
+          "value": true,
+          "nextBlock": "qr_source"
+        },
+        {
+          "uuid": "qr_sso_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "qr_source",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__sso_source",
+        "params": {
+          "transaction_id": {
+            "template": "{{blocks.qr_session.outputs.data.sso_transaction_id}}"
+          },
+          "account_id": {
+            "template": "{{params.account_id}}"
+          },
+          "auth_version": {
+            "template": "{{params.auth_version}}"
+          },
+          "active_flow": false
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "method_default": {
+      "transaction_id": null
+    },
+    "consume": {
+      "transaction_id": {
+        "template": "{{blocks.source.outputs.result.transaction_id}}"
+      }
+    },
+    "qr_sso_no": {
+      "transaction_id": null
+    },
+    "qr_source": {
+      "transaction_id": {
+        "template": "{{blocks.qr_source.outputs.result.transaction_id}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "transaction_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "transaction_id"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,1248 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__otp_send",
+  "fragment": true,
+  "params": [
+    "flow_id",
+    "identifier",
+    "purpose",
+    "consent_ids",
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "flow_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "identifier": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "phone",
+              "email"
+            ]
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 320
+          },
+          "masked": {
+            "type": "string",
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "kind",
+          "issuer",
+          "value",
+          "masked"
+        ],
+        "additionalProperties": false
+      },
+      "purpose": {
+        "enum": [
+          "login",
+          "register",
+          "join",
+          "reset",
+          "change_binding",
+          "mfa_enroll",
+          "recovery_contact"
+        ]
+      },
+      "consent_ids": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "maxItems": 100,
+        "uniqueItems": true
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "flow_id",
+      "identifier",
+      "purpose",
+      "consent_ids",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "browser"
+    },
+    {
+      "uuid": "browser",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_browser",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "flow"
+    },
+    {
+      "uuid": "flow",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow",
+        "fields": [
+          "id",
+          "public_id",
+          "intent",
+          "state",
+          "expires_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.flow_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "browser_session_id",
+            "fieldValue": {
+              "template": "{{browser.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "visible"
+    },
+    {
+      "uuid": "visible",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FLOW_NOT_VISIBLE"
+      },
+      "outputs": [],
+      "nextBlock": "idem"
+    },
+    {
+      "uuid": "idem",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_begin",
+        "params": {
+          "scope": {
+            "template": "auth.otp.send:{{browser.publicId}}:{{params.flow_id}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "requestHash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.idem.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "replayed"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "clock"
+        }
+      ]
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "fresh"
+    },
+    {
+      "uuid": "fresh",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.value}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FLOW_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.flow.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": [
+              "completed",
+              "cancelled",
+              "blocked",
+              "expired"
+            ],
+            "conditionType": "NOTIN"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "active"
+    },
+    {
+      "uuid": "active",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.live.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "INVALID_FLOW_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "purpose"
+    },
+    {
+      "uuid": "purpose",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__otp_purpose",
+        "params": {
+          "intent": {
+            "template": "{{blocks.flow.outputs.data.intent}}"
+          },
+          "purpose": {
+            "template": "{{params.purpose}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "intent"
+    },
+    {
+      "uuid": "intent",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.flow.outputs.data.intent}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "intent_register",
+          "value": "register",
+          "nextBlock": "phone"
+        },
+        {
+          "uuid": "intent_join",
+          "value": "join",
+          "nextBlock": "consents"
+        },
+        {
+          "uuid": "intent_default",
+          "type": "DEFAULT",
+          "nextBlock": "hash"
+        }
+      ]
+    },
+    {
+      "uuid": "phone",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.identifier.kind}}",
+          "processors": [
+            {
+              "processor": "equals",
+              "param": "phone"
+            }
+          ]
+        },
+        "code": "UNSUPPORTED_REGION"
+      },
+      "outputs": [],
+      "nextBlock": "region"
+    },
+    {
+      "uuid": "region",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.identifier.value}}",
+          "processors": [
+            {
+              "processor": "regex",
+              "param": [
+                "^\\+861[3-9][0-9]{9}$",
+                "test"
+              ]
+            }
+          ]
+        },
+        "code": "UNSUPPORTED_REGION"
+      },
+      "outputs": [],
+      "nextBlock": "consents"
+    },
+    {
+      "uuid": "consents",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": [
+          "terms",
+          "privacy"
+        ],
+        "fragmentUuid": "auth__require_send_consent",
+        "params": {
+          "flow_id": {
+            "template": "{{blocks.flow.outputs.data.id}}"
+          },
+          "purpose": {
+            "template": "{{params.purpose}}"
+          },
+          "consent_ids": {
+            "template": "{{params.consent_ids}}"
+          },
+          "code": {
+            "template": "{{iteration.item}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "consents_done",
+          "value": "done",
+          "nextBlock": "hash"
+        }
+      ]
+    },
+    {
+      "uuid": "hash",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "hmac",
+        "credentialRef": "lark.auth.lookup",
+        "data": {
+          "template": "auth.identifier.v1:{{params.identifier.kind}}:{{params.identifier.issuer}}:{{params.identifier.value}}"
+        }
+      },
+      "outputs": [
+        "value",
+        "valid"
+      ],
+      "nextBlock": "encrypted_identifier"
+    },
+    {
+      "uuid": "encrypted_identifier",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "encrypt",
+        "credentialRef": "lark.auth.identifier",
+        "data": {
+          "template": "{{params.identifier.value}}"
+        },
+        "aad": {
+          "template": "auth.identifier.v1:{{blocks.hash.outputs.value}}"
+        }
+      },
+      "outputs": [
+        "value",
+        "valid"
+      ],
+      "nextBlock": "insert_identifier"
+    },
+    {
+      "uuid": "insert_identifier",
+      "functionName": "upsert",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.login_identifier",
+        "idField": "normalized_hmac",
+        "conflictFields": [
+          "kind",
+          "issuer",
+          "normalized_hmac"
+        ],
+        "conflictAction": "doNothing",
+        "fields": {
+          "kind": {
+            "template": "{{params.identifier.kind}}"
+          },
+          "issuer": {
+            "template": "{{params.identifier.issuer}}"
+          },
+          "normalized_hmac": {
+            "template": "{{blocks.hash.outputs.value}}"
+          },
+          "ciphertext": {
+            "template": "{{blocks.encrypted_identifier.outputs.value}}",
+            "processors": [
+              {
+                "processor": "binary_codec",
+                "param": {
+                  "from": "utf8",
+                  "to": "bytes"
+                }
+              }
+            ]
+          },
+          "key_ref": "lark.auth.identifier"
+        }
+      },
+      "outputs": [
+        "uuid",
+        "skipped"
+      ],
+      "nextBlock": "identifier"
+    },
+    {
+      "uuid": "identifier",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.login_identifier",
+        "fields": [
+          "id",
+          "status"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": {
+              "template": "{{params.identifier.kind}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "issuer",
+            "fieldValue": {
+              "template": "{{params.identifier.issuer}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "normalized_hmac",
+            "fieldValue": {
+              "template": "{{blocks.hash.outputs.value}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "identifier_active"
+    },
+    {
+      "uuid": "identifier_active",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.identifier.outputs.data.status}}",
+          "processors": [
+            {
+              "processor": "equals",
+              "param": "active"
+            }
+          ]
+        },
+        "code": "INVALID_VERIFICATION"
+      },
+      "outputs": [],
+      "nextBlock": "locked_clock"
+    },
+    {
+      "uuid": "locked_clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "last"
+    },
+    {
+      "uuid": "last",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_challenge",
+        "fields": [
+          "resend_after"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "identifier_id",
+            "fieldValue": {
+              "template": "{{blocks.identifier.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "DESC"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "last_exists"
+    },
+    {
+      "uuid": "last_exists",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.last.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "last_exists_yes",
+          "value": true,
+          "nextBlock": "resend"
+        },
+        {
+          "uuid": "last_exists_no",
+          "value": false,
+          "nextBlock": "hour"
+        }
+      ]
+    },
+    {
+      "uuid": "resend",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.last.outputs.data.resend_after}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.locked_clock.outputs.value}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "RESEND_TOO_EARLY",
+        "details": {
+          "retry_at": {
+            "template": "{{blocks.last.outputs.data.resend_after}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": 0
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [],
+      "nextBlock": "hour"
+    },
+    {
+      "uuid": "hour",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__send_limit",
+        "params": {
+          "dimension": "identifier",
+          "key_hash": {
+            "template": "{{blocks.hash.outputs.value}}"
+          },
+          "seconds": 3600,
+          "limit": 5,
+          "hard": true
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "day"
+    },
+    {
+      "uuid": "day",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__send_limit",
+        "params": {
+          "dimension": "identifier",
+          "key_hash": {
+            "template": "{{blocks.hash.outputs.value}}"
+          },
+          "seconds": 86400,
+          "limit": 20,
+          "hard": true
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "source_hash"
+    },
+    {
+      "uuid": "source_hash",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "hmac",
+        "credentialRef": "lark.auth.lookup",
+        "data": {
+          "template": "auth.source.v1:{{requestSource.ip}}"
+        }
+      },
+      "outputs": [
+        "value",
+        "valid"
+      ],
+      "nextBlock": "ip"
+    },
+    {
+      "uuid": "ip",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__send_limit",
+        "params": {
+          "dimension": "ip",
+          "key_hash": {
+            "template": "{{blocks.source_hash.outputs.value}}"
+          },
+          "seconds": 3600,
+          "limit": 100,
+          "hard": false
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "risk"
+    },
+    {
+      "uuid": "risk",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.ip.outputs.result.softRisk}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "risk_yes",
+          "value": true,
+          "nextBlock": "risk_event"
+        },
+        {
+          "uuid": "risk_no",
+          "value": false,
+          "nextBlock": "challenge_id"
+        }
+      ]
+    },
+    {
+      "uuid": "risk_event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_auth_event",
+        "params": {
+          "event_type": "flow.risk.source",
+          "intent": {
+            "template": "{{blocks.flow.outputs.data.intent}}"
+          },
+          "outcome": "pending",
+          "flow_public_id": {
+            "template": "{{params.flow_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "challenge_id"
+    },
+    {
+      "uuid": "challenge_id",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "otp"
+    },
+    {
+      "uuid": "otp",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "short",
+        "alphabet": "0123456789",
+        "length": 6,
+        "lowerCase": false
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "code_hash"
+    },
+    {
+      "uuid": "code_hash",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "hmac",
+        "credentialRef": "lark.auth.otp",
+        "data": {
+          "template": "auth.otp.v1:{{blocks.challenge_id.outputs.value}}:{{params.purpose}}:{{blocks.otp.outputs.value}}"
+        }
+      },
+      "outputs": [
+        "value",
+        "valid"
+      ],
+      "nextBlock": "challenge"
+    },
+    {
+      "uuid": "challenge",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_challenge",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.challenge_id.outputs.value}}"
+          },
+          "flow_id": {
+            "template": "{{blocks.flow.outputs.data.id}}"
+          },
+          "identifier_id": {
+            "template": "{{blocks.identifier.outputs.data.id}}"
+          },
+          "purpose": {
+            "template": "{{params.purpose}}"
+          },
+          "code_digest": {
+            "template": "{{blocks.code_hash.outputs.value}}"
+          },
+          "key_ref": "lark.auth.otp",
+          "resend_after": {
+            "template": "{{blocks.locked_clock.outputs.value}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": 60
+              }
+            ]
+          },
+          "expires_at": {
+            "template": "{{blocks.locked_clock.outputs.value}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": 300
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "challenge_row"
+    },
+    {
+      "uuid": "challenge_row",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_challenge",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{blocks.challenge_id.outputs.value}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "payload"
+    },
+    {
+      "uuid": "payload",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__otp_payload",
+        "params": {
+          "identifier": {
+            "template": "{{params.identifier}}"
+          },
+          "code": {
+            "template": "{{blocks.otp.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "delivery_payload"
+    },
+    {
+      "uuid": "delivery_payload",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "encrypt",
+        "credentialRef": "lark.auth.delivery",
+        "data": {
+          "template": "{{blocks.payload.outputs.result.message}}",
+          "processors": [
+            "canonical_json"
+          ]
+        },
+        "aad": {
+          "template": "auth.delivery.v1:{{blocks.event.outputs.value}}"
+        }
+      },
+      "outputs": [
+        "value",
+        "valid"
+      ],
+      "nextBlock": "delivery_id"
+    },
+    {
+      "uuid": "delivery_id",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "delivery"
+    },
+    {
+      "uuid": "delivery",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_delivery",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.delivery_id.outputs.value}}"
+          },
+          "event_key": {
+            "template": "{{blocks.event.outputs.value}}"
+          },
+          "flow_id": {
+            "template": "{{blocks.flow.outputs.data.id}}"
+          },
+          "challenge_id": {
+            "template": "{{blocks.challenge_row.outputs.data.id}}"
+          },
+          "recipient_id": {
+            "template": "{{blocks.identifier.outputs.data.id}}"
+          },
+          "kind": "otp",
+          "payload_ciphertext": {
+            "template": "{{blocks.delivery_payload.outputs.value}}",
+            "processors": [
+              {
+                "processor": "binary_codec",
+                "param": {
+                  "from": "utf8",
+                  "to": "bytes"
+                }
+              }
+            ]
+          },
+          "key_ref": "lark.auth.delivery",
+          "provider": "registered",
+          "available_at": {
+            "template": "{{blocks.locked_clock.outputs.value}}"
+          },
+          "expires_at": {
+            "template": "{{blocks.locked_clock.outputs.value}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": 300
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "enqueue"
+    },
+    {
+      "uuid": "enqueue",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__enqueue_auth_delivery",
+        "params": {
+          "event_key": {
+            "template": "{{blocks.event.outputs.value}}"
+          },
+          "delivery_id": {
+            "template": "{{blocks.delivery_id.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_auth_event",
+        "params": {
+          "event_type": "otp.requested",
+          "intent": {
+            "template": "{{blocks.flow.outputs.data.intent}}"
+          },
+          "outcome": "pending",
+          "flow_public_id": {
+            "template": "{{params.flow_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_finish",
+        "params": {
+          "scope": {
+            "template": "auth.otp.send:{{browser.publicId}}:{{params.flow_id}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "result": "challenge",
+          "resource": {
+            "template": "{{blocks.challenge_id.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "status"
+    },
+    {
+      "uuid": "status",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__otp_status",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "challenge_id": {
+            "template": "{{blocks.challenge_id.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "replayed",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__otp_status",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "challenge_id": {
+            "template": "{{blocks.idem.outputs.result.resource}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 3
+  },
+  "responses": {
+    "status": {
+      "challenge_id": {
+        "template": "{{blocks.status.outputs.result.challenge_id}}"
+      },
+      "status": {
+        "template": "{{blocks.status.outputs.result.status}}"
+      },
+      "masked_destination": {
+        "template": "{{blocks.status.outputs.result.masked_destination}}"
+      },
+      "expires_at": {
+        "template": "{{blocks.status.outputs.result.expires_at}}"
+      },
+      "resend_after": {
+        "template": "{{blocks.status.outputs.result.resend_after}}"
+      },
+      "remaining_attempts": {
+        "template": "{{blocks.status.outputs.result.remaining_attempts}}"
+      },
+      "sent_at": {
+        "template": "{{blocks.status.outputs.result.sent_at}}"
+      }
+    },
+    "replayed": {
+      "challenge_id": {
+        "template": "{{blocks.replayed.outputs.result.challenge_id}}"
+      },
+      "status": {
+        "template": "{{blocks.replayed.outputs.result.status}}"
+      },
+      "masked_destination": {
+        "template": "{{blocks.replayed.outputs.result.masked_destination}}"
+      },
+      "expires_at": {
+        "template": "{{blocks.replayed.outputs.result.expires_at}}"
+      },
+      "resend_after": {
+        "template": "{{blocks.replayed.outputs.result.resend_after}}"
+      },
+      "remaining_attempts": {
+        "template": "{{blocks.replayed.outputs.result.remaining_attempts}}"
+      },
+      "sent_at": {
+        "template": "{{blocks.replayed.outputs.result.sent_at}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "challenge_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "公开随机 ID",
+        "example": "00000000-0000-4000-8000-000000000001"
+      },
+      "status": {
+        "type": "string",
+        "description": "投递/验证状态",
+        "enum": [
+          "pending",
+          "sent",
+          "consumed",
+          "superseded",
+          "expired",
+          "failed",
+          "exhausted"
+        ],
+        "example": "pending"
+      },
+      "masked_destination": {
+        "type": "string",
+        "description": "脱敏收件渠道",
+        "minLength": 1,
+        "maxLength": 160,
+        "example": "q***@example.com"
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "UTC 时间",
+        "example": "2026-11-18T10:00:00Z"
+      },
+      "resend_after": {
+        "type": "string",
+        "format": "date-time",
+        "description": "UTC 时间",
+        "example": "2026-11-18T10:00:00Z"
+      },
+      "remaining_attempts": {
+        "type": "integer",
+        "description": "剩余错误次数",
+        "minimum": 0,
+        "maximum": 5,
+        "example": 5
+      },
+      "sent_at": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "date-time",
+            "description": "仅 sent 后非空；UI 据此显示成功倒计时",
+            "example": "2026-11-18T10:00:00Z"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "仅 sent 后非空；UI 据此显示成功倒计时",
+        "example": null
+      }
+    },
+    "required": [
+      "challenge_id",
+      "status",
+      "masked_destination",
+      "expires_at",
+      "resend_after",
+      "remaining_attempts",
+      "sent_at"
+    ],
+    "additionalProperties": false,
+    "description": ""
+  }
+}

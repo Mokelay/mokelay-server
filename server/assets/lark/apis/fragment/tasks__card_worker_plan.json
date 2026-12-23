@@ -1,0 +1,662 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__card_worker_plan",
+  "fragment": true,
+  "params": [
+    "payload"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "delivery_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "event_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "task_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "actor_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "bot_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "task_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "generation": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "delivery_id",
+          "event_id",
+          "task_id",
+          "conversation_id",
+          "actor_id",
+          "bot_id",
+          "task_version",
+          "generation"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "state": {
+        "enum": [
+          "stale",
+          "accepted",
+          "cancelled",
+          "dispatch"
+        ]
+      },
+      "member_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "state",
+      "member_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "claim"
+    },
+    {
+      "uuid": "claim",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__task_card_lease",
+        "params": {
+          "payload": {
+            "template": "{{params.payload}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "delivery"
+    },
+    {
+      "uuid": "delivery",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_card_delivery",
+        "fields": [
+          "id",
+          "task_id",
+          "conversation_id",
+          "row_version",
+          "attempts",
+          "state"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.delivery_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_key",
+            "fieldValue": {
+              "template": "{{params.payload.event_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "delivery_found"
+    },
+    {
+      "uuid": "delivery_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.delivery.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "CARD_JOB_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "pending"
+    },
+    {
+      "uuid": "pending",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.delivery.outputs.data.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "pending"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "pending_yes",
+          "value": true,
+          "nextBlock": "generation"
+        },
+        {
+          "uuid": "pending_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "generation",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.delivery.outputs.data.row_version}}",
+          "processors": [
+            {
+              "processor": "integer_add",
+              "param": 0
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.payload.generation}}",
+                  "processors": [
+                    {
+                      "processor": "integer_add",
+                      "param": 0
+                    },
+                    {
+                      "processor": "integer_add",
+                      "param": {
+                        "template": "{{blocks.delivery.outputs.data.attempts}}",
+                        "processors": [
+                          {
+                            "processor": "integer_add",
+                            "param": 0
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "generation_yes",
+          "value": true,
+          "nextBlock": "seen"
+        },
+        {
+          "uuid": "generation_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "seen",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__task_card_seen",
+        "params": {
+          "event_id": {
+            "template": "{{params.payload.event_id}}"
+          },
+          "conversation_pk": {
+            "template": "{{blocks.delivery.outputs.data.conversation_id}}"
+          },
+          "bot_id": {
+            "template": "{{params.payload.bot_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "sent"
+    },
+    {
+      "uuid": "sent",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.seen.outputs.result.id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "sent_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "sent_no",
+          "value": false,
+          "nextBlock": "task"
+        }
+      ]
+    },
+    {
+      "uuid": "task",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_item",
+        "fields": [
+          "id",
+          "creator_member_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.delivery.outputs.data.task_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.task_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "deleted_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "active"
+    },
+    {
+      "uuid": "active",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.task.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "active_yes",
+          "value": true,
+          "nextBlock": "activity"
+        },
+        {
+          "uuid": "active_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "activity",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_activity",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "task_id",
+            "fieldValue": {
+              "template": "{{blocks.task.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_key",
+            "fieldValue": {
+              "template": "{{params.payload.delivery_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "actor_member_id",
+            "fieldValue": {
+              "template": "{{params.payload.actor_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "actor_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "activity_found"
+    },
+    {
+      "uuid": "activity_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.activity.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "CARD_JOB_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "actor"
+    },
+    {
+      "uuid": "actor",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__task_card_actor",
+        "params": {
+          "member_id": {
+            "template": "{{params.payload.actor_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "valid"
+    },
+    {
+      "uuid": "valid",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.actor.outputs.result.id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "valid_yes",
+          "value": true,
+          "nextBlock": "permission"
+        },
+        {
+          "uuid": "valid_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "permission",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__card_worker_permission",
+        "params": {
+          "task": {
+            "template": "{{blocks.task.outputs.data}}"
+          },
+          "actor_id": {
+            "template": "{{params.payload.actor_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "edit"
+    },
+    {
+      "uuid": "edit",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.permission.outputs.result.allowed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "edit_yes",
+          "value": true,
+          "nextBlock": "speak"
+        },
+        {
+          "uuid": "edit_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "speak",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__task_card_actor",
+        "params": {
+          "payload": {
+            "template": "{{params.payload}}"
+          },
+          "conversation_pk": {
+            "template": "{{blocks.delivery.outputs.data.conversation_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "allowed"
+    },
+    {
+      "uuid": "allowed",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.speak.outputs.result.allowed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "allowed_yes",
+          "value": true,
+          "nextBlock": "bot"
+        },
+        {
+          "uuid": "allowed_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "bot",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__task_card_actor",
+        "params": {
+          "member_id": {
+            "template": "{{params.payload.bot_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "configured"
+    },
+    {
+      "uuid": "configured",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.bot.outputs.result.id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "configured_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "configured_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "pending_no": {
+      "state": "stale",
+      "member_id": null
+    },
+    "generation_no": {
+      "state": "stale",
+      "member_id": null
+    },
+    "sent_yes": {
+      "state": "accepted",
+      "member_id": null
+    },
+    "active_no": {
+      "state": "cancelled",
+      "member_id": null
+    },
+    "valid_no": {
+      "state": "cancelled",
+      "member_id": null
+    },
+    "edit_no": {
+      "state": "cancelled",
+      "member_id": null
+    },
+    "allowed_no": {
+      "state": "cancelled",
+      "member_id": null
+    },
+    "configured_no": {
+      "state": "cancelled",
+      "member_id": null
+    },
+    "configured_yes": {
+      "state": "dispatch",
+      "member_id": {
+        "template": "{{blocks.bot.outputs.result.id}}"
+      }
+    }
+  }
+}

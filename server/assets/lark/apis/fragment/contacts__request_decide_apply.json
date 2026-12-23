@@ -1,0 +1,696 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__request_decide_apply",
+  "fragment": true,
+  "params": [
+    "row",
+    "pair",
+    "facts",
+    "version",
+    "decision"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "row": {
+        "type": "object"
+      },
+      "pair": {
+        "type": "object"
+      },
+      "facts": {
+        "type": "object"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      },
+      "decision": {
+        "type": "string",
+        "enum": [
+          "accept",
+          "reject"
+        ]
+      }
+    },
+    "required": [
+      "row",
+      "pair",
+      "facts",
+      "version",
+      "decision"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "pending"
+    },
+    {
+      "uuid": "pending",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.row.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "pending"
+              }
+            }
+          ]
+        },
+        "code": "REQUEST_CLOSED"
+      },
+      "outputs": [],
+      "nextBlock": "pending_pair"
+    },
+    {
+      "uuid": "pending_pair",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.pair.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "pending"
+              }
+            }
+          ]
+        },
+        "code": "REQUEST_CLOSED"
+      },
+      "outputs": [],
+      "nextBlock": "version"
+    },
+    {
+      "uuid": "version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.row.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "integer",
+                "value": {
+                  "template": "{{params.version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "request_budget"
+    },
+    {
+      "uuid": "request_budget",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.row.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "integer",
+                "value": "2147483647"
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "pair_budget"
+    },
+    {
+      "uuid": "pair_budget",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.pair.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "integer",
+                "value": "2147483647"
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "parties"
+    },
+    {
+      "uuid": "parties",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__decision_parties",
+        "params": {
+          "id": {
+            "template": "{{params.row.public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "states"
+    },
+    {
+      "uuid": "states",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__decision_states",
+        "params": {
+          "decision": {
+            "template": "{{params.decision}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "request"
+    },
+    {
+      "uuid": "request",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_request",
+        "fields": {
+          "state": {
+            "template": "{{blocks.states.outputs.result.request}}"
+          },
+          "decided_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.row.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "pending",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.row.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": 1
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "request_changed"
+    },
+    {
+      "uuid": "request_changed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.request.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "accept"
+    },
+    {
+      "uuid": "accept",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.decision}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "accept"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "accept_yes",
+          "value": true,
+          "nextBlock": "connect"
+        },
+        {
+          "uuid": "accept_no",
+          "value": false,
+          "nextBlock": "reject"
+        }
+      ]
+    },
+    {
+      "uuid": "connect",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_pair",
+        "fields": {
+          "state": "connected",
+          "connected_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          },
+          "removed_at": null,
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.pair.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "pending",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.pair.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": 1
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "connected"
+    },
+    {
+      "uuid": "connected",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.connect.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "projections"
+    },
+    {
+      "uuid": "projections",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__accept_projections",
+        "params": {
+          "row": {
+            "template": "{{params.row}}"
+          },
+          "parties": {
+            "template": "{{blocks.parties.outputs.result}}"
+          },
+          "clock": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "reject",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_pair",
+        "fields": {
+          "state": "none",
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.pair.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "pending",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.pair.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": 1
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "rejected"
+    },
+    {
+      "uuid": "rejected",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.reject.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "current",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_request",
+        "fields": [
+          "id",
+          "public_id",
+          "pair_id",
+          "sender_tenant_id",
+          "sender_member_id",
+          "state",
+          "message",
+          "row_version",
+          "created_at",
+          "decided_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.row.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "public"
+    },
+    {
+      "uuid": "public",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__request_public",
+        "params": {
+          "row": {
+            "template": "{{blocks.current.outputs.data}}"
+          },
+          "facts": {
+            "template": "{{params.facts}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_management",
+        "params": {
+          "action": "contacts.request.decide",
+          "kind": "contact_request",
+          "id": {
+            "template": "{{params.row.public_id}}"
+          },
+          "changes": {
+            "from_version": {
+              "template": "{{params.row.row_version}}"
+            },
+            "to_version": {
+              "template": "{{blocks.current.outputs.data.row_version}}"
+            },
+            "state": {
+              "template": "{{blocks.states.outputs.result.request}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_management",
+        "params": {
+          "event": "contacts.request.decided",
+          "kind": "contact_request",
+          "id": {
+            "template": "{{params.row.public_id}}"
+          },
+          "payload": {
+            "request_id": {
+              "template": "{{params.row.public_id}}"
+            },
+            "pair_id": {
+              "template": "{{params.pair.public_id}}"
+            },
+            "version": {
+              "template": "{{blocks.current.outputs.data.row_version}}"
+            },
+            "state": {
+              "template": "{{blocks.states.outputs.result.request}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "template": "{{blocks.public.outputs.result.data}}"
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "申请公开ID",
+        "example": "10000000-0000-4000-8000-000000000001"
+      },
+      "sender": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "来源租户公开ID",
+            "example": "10000000-0000-4000-8000-000000000001"
+          },
+          "member_id": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "来源租户内不透明成员公开ID",
+            "example": "member-a1"
+          }
+        },
+        "additionalProperties": false,
+        "description": "",
+        "required": [
+          "tenant_id",
+          "member_id"
+        ]
+      },
+      "target": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "来源租户公开ID",
+            "example": "10000000-0000-4000-8000-000000000001"
+          },
+          "member_id": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "来源租户内不透明成员公开ID",
+            "example": "member-a1"
+          }
+        },
+        "additionalProperties": false,
+        "description": "",
+        "required": [
+          "tenant_id",
+          "member_id"
+        ]
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "accepted",
+          "rejected",
+          "withdrawn",
+          "invalidated"
+        ],
+        "description": "申请状态",
+        "example": "pending"
+      },
+      "message": {
+        "type": "string",
+        "maxLength": 200,
+        "description": "验证信息",
+        "example": ""
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647,
+        "description": "状态版本",
+        "example": 1
+      },
+      "created_at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "发起时间",
+        "example": "2026-11-20T08:00:00Z"
+      },
+      "decided_at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "终态时间，pending省略",
+        "example": "2026-11-20T08:00:00Z"
+      }
+    },
+    "additionalProperties": false,
+    "description": "",
+    "required": [
+      "id",
+      "sender",
+      "target",
+      "state",
+      "version",
+      "created_at"
+    ]
+  }
+}

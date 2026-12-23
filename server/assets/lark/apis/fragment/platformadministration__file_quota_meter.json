@@ -1,0 +1,575 @@
+{
+  "schemaVersion": 2,
+  "module": "platformadministration",
+  "uuid": "platformadministration__file_quota_meter",
+  "fragment": true,
+  "params": [
+    "rule_id",
+    {
+      "key": "exclude_object_id"
+    },
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "rule_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "exclude_object_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "uuid"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "rule_id",
+      "exclude_object_id",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "rule"
+    },
+    {
+      "uuid": "rule",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.quota_rule",
+        "fields": [
+          "id",
+          "tenant_id",
+          "scope_id",
+          "member_id",
+          "quota_code",
+          "period",
+          "limit_value",
+          "enforcement",
+          "priority",
+          "enabled",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.rule_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.rule.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "pool"
+    },
+    {
+      "uuid": "pool",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformadministration__file_quota_pool",
+        "params": {
+          "rule": {
+            "template": "{{blocks.rule.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "window"
+    },
+    {
+      "uuid": "window",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformadministration__quota_window",
+        "params": {
+          "now": {
+            "template": "{{params.at}}"
+          },
+          "period": {
+            "template": "{{blocks.rule.outputs.data.period}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "orphan_held"
+    },
+    {
+      "uuid": "orphan_held",
+      "functionName": "aggregate",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.quota_reservation",
+        "metrics": [
+          {
+            "operation": "count",
+            "field": "id",
+            "as": "value"
+          }
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{blocks.rule.outputs.data.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "stored_object_id",
+            "fieldValue": null,
+            "conditionType": "NOTNULL"
+          },
+          {
+            "group": false,
+            "fieldName": "quota_code_snapshot",
+            "fieldValue": {
+              "template": "{{blocks.rule.outputs.data.quota_code}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": "held",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "expires_at",
+            "fieldValue": {
+              "template": "{{params.at}}"
+            },
+            "conditionType": "GT"
+          }
+        ],
+        "maxGroups": 1,
+        "exists": [
+          {
+            "table": "feishu_admin.file_upload",
+            "localFields": [
+              "tenant_id",
+              "stored_object_id"
+            ],
+            "foreignFields": [
+              "tenant_id",
+              "stored_object_id"
+            ],
+            "negate": true
+          }
+        ]
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "linked"
+    },
+    {
+      "uuid": "linked",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.orphan_held.outputs.datas[0].value}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "integer",
+                "value": "0"
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "legacy"
+    },
+    {
+      "uuid": "legacy",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformadministration__file_quota_meter_legacy",
+        "params": {
+          "rule": {
+            "template": "{{blocks.rule.outputs.data}}"
+          },
+          "member_ids": {
+            "template": "{{blocks.pool.outputs.result.member_ids}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          },
+          "window_start": {
+            "template": "{{blocks.window.outputs.result.window_start}}"
+          },
+          "exclude_object_id": {
+            "template": "{{params.exclude_object_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "storage"
+    },
+    {
+      "uuid": "storage",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.rule.outputs.data.quota_code}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "storage.bytes"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "storage_yes",
+          "value": true,
+          "nextBlock": "storage_meter"
+        },
+        {
+          "uuid": "storage_no",
+          "value": false,
+          "nextBlock": "docs_upload"
+        }
+      ]
+    },
+    {
+      "uuid": "storage_meter",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformadministration__file_quota_meter_storage",
+        "params": {
+          "rule": {
+            "template": "{{blocks.rule.outputs.data}}"
+          },
+          "member_ids": {
+            "template": "{{blocks.pool.outputs.result.member_ids}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          },
+          "window_start": {
+            "template": "{{blocks.window.outputs.result.window_start}}"
+          },
+          "exclude_object_id": {
+            "template": "{{params.exclude_object_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "docs_upload",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformadministration__file_quota_meter_upload",
+        "params": {
+          "rule": {
+            "template": "{{blocks.rule.outputs.data}}"
+          },
+          "member_ids": {
+            "template": "{{blocks.pool.outputs.result.member_ids}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          },
+          "window_start": {
+            "template": "{{blocks.window.outputs.result.window_start}}"
+          },
+          "exclude_object_id": {
+            "template": "{{params.exclude_object_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "docs_reference"
+    },
+    {
+      "uuid": "docs_reference",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformadministration__file_quota_meter_reference",
+        "params": {
+          "rule": {
+            "template": "{{blocks.rule.outputs.data}}"
+          },
+          "member_ids": {
+            "template": "{{blocks.pool.outputs.result.member_ids}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          },
+          "window_start": {
+            "template": "{{blocks.window.outputs.result.window_start}}"
+          },
+          "exclude_object_id": {
+            "template": "{{params.exclude_object_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "docs_resource"
+    },
+    {
+      "uuid": "docs_resource",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformadministration__file_quota_meter_resource",
+        "params": {
+          "rule": {
+            "template": "{{blocks.rule.outputs.data}}"
+          },
+          "member_ids": {
+            "template": "{{blocks.pool.outputs.result.member_ids}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          },
+          "window_start": {
+            "template": "{{blocks.window.outputs.result.window_start}}"
+          },
+          "exclude_object_id": {
+            "template": "{{params.exclude_object_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "docs_history"
+    },
+    {
+      "uuid": "docs_history",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformadministration__file_quota_meter_history",
+        "params": {
+          "rule": {
+            "template": "{{blocks.rule.outputs.data}}"
+          },
+          "member_ids": {
+            "template": "{{blocks.pool.outputs.result.member_ids}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          },
+          "window_start": {
+            "template": "{{blocks.window.outputs.result.window_start}}"
+          },
+          "exclude_object_id": {
+            "template": "{{params.exclude_object_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "storage_meter": {
+      "used_bytes": {
+        "template": "{{blocks.storage_meter.outputs.result.used_bytes}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": {
+              "representation": "int64",
+              "addend": {
+                "template": "{{blocks.legacy.outputs.result.used_bytes}}"
+              }
+            }
+          }
+        ]
+      },
+      "held_bytes": {
+        "template": "{{blocks.storage_meter.outputs.result.held_bytes}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": {
+              "representation": "int64",
+              "addend": {
+                "template": "{{blocks.legacy.outputs.result.held_bytes}}"
+              }
+            }
+          }
+        ]
+      },
+      "window_start": {
+        "template": "{{blocks.window.outputs.result.window_start}}"
+      }
+    },
+    "docs_history": {
+      "used_bytes": {
+        "template": "{{blocks.docs_upload.outputs.result.used_bytes}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": {
+              "representation": "int64",
+              "addend": {
+                "template": "{{blocks.docs_reference.outputs.result.used_bytes}}"
+              }
+            }
+          },
+          {
+            "processor": "integer_add",
+            "param": {
+              "representation": "int64",
+              "addend": {
+                "template": "{{blocks.docs_resource.outputs.result.used_bytes}}"
+              }
+            }
+          },
+          {
+            "processor": "integer_add",
+            "param": {
+              "representation": "int64",
+              "addend": {
+                "template": "{{blocks.docs_history.outputs.result.used_bytes}}"
+              }
+            }
+          },
+          {
+            "processor": "integer_add",
+            "param": {
+              "representation": "int64",
+              "addend": {
+                "template": "{{blocks.legacy.outputs.result.used_bytes}}"
+              }
+            }
+          }
+        ]
+      },
+      "held_bytes": {
+        "template": "{{blocks.docs_upload.outputs.result.held_bytes}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": {
+              "representation": "int64",
+              "addend": {
+                "template": "{{blocks.docs_reference.outputs.result.held_bytes}}"
+              }
+            }
+          },
+          {
+            "processor": "integer_add",
+            "param": {
+              "representation": "int64",
+              "addend": {
+                "template": "{{blocks.docs_resource.outputs.result.held_bytes}}"
+              }
+            }
+          },
+          {
+            "processor": "integer_add",
+            "param": {
+              "representation": "int64",
+              "addend": {
+                "template": "{{blocks.docs_history.outputs.result.held_bytes}}"
+              }
+            }
+          },
+          {
+            "processor": "integer_add",
+            "param": {
+              "representation": "int64",
+              "addend": {
+                "template": "{{blocks.legacy.outputs.result.held_bytes}}"
+              }
+            }
+          }
+        ]
+      },
+      "window_start": {
+        "template": "{{blocks.window.outputs.result.window_start}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "used_bytes": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,17})$"
+      },
+      "held_bytes": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,17})$"
+      },
+      "window_start": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "used_bytes",
+      "held_bytes",
+      "window_start"
+    ],
+    "additionalProperties": false
+  }
+}

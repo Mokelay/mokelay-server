@@ -1,0 +1,375 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__sso_mapped_account",
+  "fragment": true,
+  "params": [
+    "provider",
+    "proof"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "provider": {
+        "type": "object"
+      },
+      "proof": {
+        "type": "object",
+        "properties": {
+          "issuer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "authTime": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "amr": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          "acr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100
+          },
+          "assertionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
+        "required": [
+          "issuer",
+          "subject",
+          "authTime",
+          "expiresAt",
+          "amr",
+          "acr"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "provider",
+      "proof"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "binding"
+    },
+    {
+      "uuid": "binding",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.member_federated_identity",
+        "fields": [
+          "id",
+          "tenant_id",
+          "tenant_account_id",
+          "member_id",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "provider_id",
+            "fieldValue": {
+              "template": "{{params.provider.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "subject",
+            "fieldValue": {
+              "template": "{{params.proof.subject}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "bound"
+    },
+    {
+      "uuid": "bound",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.binding.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FEDERATED_ACCOUNT_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "account"
+    },
+    {
+      "uuid": "account",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "member_id",
+          "auth_version",
+          "status"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.binding.outputs.data.tenant_account_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{blocks.binding.outputs.data.member_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.account.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FEDERATED_ACCOUNT_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "active"
+    },
+    {
+      "uuid": "active",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.account.outputs.data.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "active"
+              }
+            }
+          ]
+        },
+        "code": "ACCOUNT_RESTRICTED"
+      },
+      "outputs": [],
+      "nextBlock": "facts"
+    },
+    {
+      "uuid": "facts",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__account_facts",
+        "params": {
+          "tenant_id": {
+            "template": "{{blocks.account.outputs.data.tenant_id}}"
+          },
+          "member_id": {
+            "template": "{{blocks.account.outputs.data.member_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.facts.outputs.result.tenant.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "active"
+              }
+            }
+          ]
+        },
+        "code": "ACCOUNT_RESTRICTED"
+      },
+      "outputs": [],
+      "nextBlock": "member"
+    },
+    {
+      "uuid": "member",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.facts.outputs.result.member.account_status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "active"
+              }
+            }
+          ]
+        },
+        "code": "ACCOUNT_RESTRICTED"
+      },
+      "outputs": [],
+      "nextBlock": "deleted"
+    },
+    {
+      "uuid": "deleted",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.facts.outputs.result.member.deleted_at}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "ACCOUNT_RESTRICTED"
+      },
+      "outputs": [],
+      "nextBlock": "employment"
+    },
+    {
+      "uuid": "employment",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.facts.outputs.result.member.employment_status}}",
+          "processors": [
+            {
+              "processor": "regex",
+              "param": [
+                "^(active|leave|prehire)$",
+                "test"
+              ]
+            }
+          ]
+        },
+        "code": "ACCOUNT_RESTRICTED"
+      },
+      "outputs": [],
+      "nextBlock": "scope"
+    },
+    {
+      "uuid": "scope",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__provider_member_allowed",
+        "params": {
+          "scope_id": {
+            "template": "{{params.provider.scope_id}}"
+          },
+          "member_id": {
+            "template": "{{blocks.account.outputs.data.member_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "allowed"
+    },
+    {
+      "uuid": "allowed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.scope.outputs.result.matched}}"
+        },
+        "code": "ACCOUNT_OUTSIDE_PROOF"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "binding": {
+      "template": "{{blocks.binding.outputs.data}}"
+    },
+    "account": {
+      "template": "{{blocks.account.outputs.data}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "binding": {
+        "type": "object"
+      },
+      "account": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "binding",
+      "account"
+    ],
+    "additionalProperties": false
+  }
+}

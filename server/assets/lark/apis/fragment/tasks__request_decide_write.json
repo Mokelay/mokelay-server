@@ -1,0 +1,386 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__request_decide_write",
+  "fragment": true,
+  "params": [
+    "access",
+    "request_id",
+    "request",
+    "decision",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "access": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "tenant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "public_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "enum": [
+              "task",
+              "list"
+            ]
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "owner": {
+            "type": "boolean"
+          },
+          "owner_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "id",
+          "tenant_id",
+          "public_id",
+          "kind",
+          "version",
+          "owner",
+          "owner_member_id"
+        ],
+        "additionalProperties": false
+      },
+      "request_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "request": {
+        "type": "object"
+      },
+      "decision": {
+        "enum": [
+          "approved",
+          "rejected"
+        ]
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "access",
+      "request_id",
+      "request",
+      "decision",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "owner"
+    },
+    {
+      "uuid": "owner",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.access.owner}}"
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "request"
+    },
+    {
+      "uuid": "request",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_access_request",
+        "fields": {
+          "state": {
+            "template": "{{params.decision}}"
+          },
+          "decided_at": {
+            "template": "{{params.at}}"
+          },
+          "updated_at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "list_id",
+            "fieldValue": {
+              "template": "{{params.access.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.request_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "pending",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.request.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": "1"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "request_one"
+    },
+    {
+      "uuid": "request_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.request.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "allow"
+    },
+    {
+      "uuid": "allow",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.decision}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "approved"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "allow_yes",
+          "value": true,
+          "nextBlock": "grant"
+        },
+        {
+          "uuid": "allow_no",
+          "value": false,
+          "nextBlock": "record"
+        }
+      ]
+    },
+    {
+      "uuid": "grant",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__grant_save",
+        "params": {
+          "access": {
+            "template": "{{params.access}}"
+          },
+          "party": {
+            "subject_kind": "member",
+            "conversation_id": null,
+            "tenant_id": {
+              "template": "{{params.request.requester_tenant_id}}"
+            },
+            "member_id": {
+              "template": "{{params.request.requester_member_id}}"
+            }
+          },
+          "role": {
+            "template": "{{params.request.requested_role}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "advance"
+    },
+    {
+      "uuid": "advance",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__grant_advance",
+        "params": {
+          "access": {
+            "template": "{{params.access}}"
+          },
+          "action": "accessRequestDecide",
+          "at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "uuid"
+    },
+    {
+      "uuid": "record",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__grant_record",
+        "params": {
+          "access": {
+            "template": "{{params.access}}"
+          },
+          "action": "accessRequestDecide",
+          "version": {
+            "template": "{{params.request.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "uuid"
+    },
+    {
+      "uuid": "uuid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "notice"
+    },
+    {
+      "uuid": "notice",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_notification",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "tenant_id": {
+            "template": "{{subject.tenantId}}"
+          },
+          "list_id": {
+            "template": "{{params.access.id}}"
+          },
+          "recipient_tenant_id": {
+            "template": "{{params.request.requester_tenant_id}}"
+          },
+          "recipient_member_id": {
+            "template": "{{params.request.requester_member_id}}"
+          },
+          "kind": "access_decision",
+          "event_key": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      }
+    },
+    "required": [
+      "id",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "id": {
+      "template": "{{params.request_id}}"
+    },
+    "version": {
+      "template": "{{params.request.row_version}}",
+      "processors": [
+        {
+          "processor": "integer_add",
+          "param": 1
+        }
+      ]
+    }
+  }
+}

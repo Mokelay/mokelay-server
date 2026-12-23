@@ -1,0 +1,732 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__reaction_delete",
+  "fragment": true,
+  "params": [
+    "body",
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "body": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "emoji": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^(?:\\p{Extended_Pictographic}\\uFE0F?\\p{Emoji_Modifier}?(?:\\u200D\\p{Extended_Pictographic}\\uFE0F?\\p{Emoji_Modifier}?){0,7}|\\p{Regional_Indicator}{2}|[0-9#*]\\uFE0F?\\u20E3)$"
+          }
+        },
+        "required": [
+          "message_id",
+          "emoji"
+        ],
+        "additionalProperties": false
+      },
+      "key": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "body",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      },
+      "replayed": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "id",
+      "version",
+      "replayed"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "target"
+    },
+    {
+      "uuid": "target",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_message",
+        "fields": [
+          "id",
+          "conversation_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.body.message_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "target_present"
+    },
+    {
+      "uuid": "target_present",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.target.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "conversation"
+    },
+    {
+      "uuid": "conversation",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_conversation",
+        "fields": [
+          "public_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.target.outputs.data.conversation_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "conversation_present"
+    },
+    {
+      "uuid": "conversation_present",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.conversation.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "facts"
+    },
+    {
+      "uuid": "facts",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__personal_write_lock",
+        "params": {
+          "conversation_id": {
+            "template": "{{blocks.conversation.outputs.data.public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "visible"
+    },
+    {
+      "uuid": "visible",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__message_visibility",
+        "params": {
+          "message_id": {
+            "template": "{{params.body.message_id}}"
+          },
+          "conversation_id": {
+            "template": "{{blocks.facts.outputs.result.conversation.id}}"
+          },
+          "actor_id": {
+            "template": "{{blocks.facts.outputs.result.actor.id}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "history_from_seq": {
+            "template": "{{blocks.facts.outputs.result.actor.history_from_seq}}"
+          },
+          "retention_days": {
+            "template": "{{blocks.facts.outputs.result.policy.retention_days}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "same_message"
+    },
+    {
+      "uuid": "same_message",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.visible.outputs.result.message.id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.target.outputs.data.id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "committed"
+    },
+    {
+      "uuid": "committed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.visible.outputs.result.message.seq}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "integer",
+                "value": {
+                  "template": "{{blocks.facts.outputs.result.conversation.next_seq}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "available"
+    },
+    {
+      "uuid": "available",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.visible.outputs.result.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "active"
+              }
+            }
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "hash"
+    },
+    {
+      "uuid": "hash",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__mutation_request_hash",
+        "params": {
+          "request": {
+            "body": {
+              "template": "{{params.body}}"
+            },
+            "membership_version": {
+              "template": "{{blocks.facts.outputs.result.actor.membership_version}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__mutation_idempotency_begin",
+        "params": {
+          "operation": "reactionDelete",
+          "target_key": {
+            "template": "{{params.body.message_id}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "request_hash": {
+            "template": "{{blocks.hash.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "completed"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "relation"
+        }
+      ]
+    },
+    {
+      "uuid": "relation",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_reaction",
+        "fields": [
+          "id",
+          "row_version"
+        ],
+        "lock": "update",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{blocks.facts.outputs.result.conversation.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "participant_id",
+            "fieldValue": {
+              "template": "{{blocks.facts.outputs.result.actor.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "message_id",
+            "fieldValue": {
+              "template": "{{blocks.visible.outputs.result.message.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "emoji",
+            "fieldValue": {
+              "template": "{{params.body.emoji}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "same"
+    },
+    {
+      "uuid": "same",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.relation.outputs.data}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": false
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "same_yes",
+          "value": true,
+          "nextBlock": "noop"
+        },
+        {
+          "uuid": "same_no",
+          "value": false,
+          "nextBlock": "remove"
+        }
+      ]
+    },
+    {
+      "uuid": "noop",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__mutation_idempotency_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "request_hash": {
+            "template": "{{blocks.hash.outputs.result.hash}}"
+          },
+          "result": {
+            "kind": "mutation",
+            "value": {
+              "id": {
+                "template": "{{params.body.message_id}}"
+              },
+              "version": {
+                "template": "{{blocks.visible.outputs.result.message.row_version}}",
+                "processors": [
+                  {
+                    "processor": "integer_add",
+                    "param": 0
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "remove",
+      "functionName": "delete",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_reaction",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.relation.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{blocks.facts.outputs.result.conversation.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "participant_id",
+            "fieldValue": {
+              "template": "{{blocks.facts.outputs.result.actor.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "message_id",
+            "fieldValue": {
+              "template": "{{blocks.visible.outputs.result.message.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "emoji",
+            "fieldValue": {
+              "template": "{{params.body.emoji}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "remove_one"
+    },
+    {
+      "uuid": "remove_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.remove.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__append_event",
+        "params": {
+          "conversation_id": {
+            "template": "{{blocks.facts.outputs.result.conversation.id}}"
+          },
+          "event_type": "reaction.updated",
+          "resource_version": {
+            "template": "{{blocks.facts.outputs.result.conversation.next_event_seq}}"
+          },
+          "payload": {
+            "schema_version": 1,
+            "message_id": {
+              "template": "{{params.body.message_id}}"
+            }
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "messenger__private_event_owner",
+          "params": {
+            "conversation_id": {
+              "template": "{{blocks.facts.outputs.result.conversation.id}}"
+            },
+            "membership_version": {
+              "template": "{{blocks.facts.outputs.result.actor.membership_version}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit_id"
+    },
+    {
+      "uuid": "audit_id",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_audit",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.audit_id.outputs.value}}"
+          },
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "actor_member_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "conversation_id": {
+            "template": "{{blocks.facts.outputs.result.conversation.id}}"
+          },
+          "action": "reactionDelete",
+          "request_id": {
+            "template": "{{traceId}}"
+          },
+          "details": {
+            "resource_id": {
+              "template": "{{params.body.message_id}}"
+            },
+            "version": {
+              "template": "{{blocks.facts.outputs.result.conversation.next_event_seq}}"
+            }
+          },
+          "outcome": "success"
+        },
+        "idField": "public_id"
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__mutation_idempotency_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "request_hash": {
+            "template": "{{blocks.hash.outputs.result.hash}}"
+          },
+          "result": {
+            "kind": "mutation",
+            "value": {
+              "id": {
+                "template": "{{params.body.message_id}}"
+              },
+              "version": {
+                "template": "{{blocks.facts.outputs.result.conversation.next_event_seq}}",
+                "processors": [
+                  {
+                    "processor": "integer_add",
+                    "param": 0
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 3
+  },
+  "responses": {
+    "replay_yes": {
+      "id": {
+        "template": "{{blocks.receipt.outputs.result.result.value.id}}"
+      },
+      "version": {
+        "template": "{{blocks.receipt.outputs.result.result.value.version}}"
+      },
+      "replayed": true
+    },
+    "noop": {
+      "id": {
+        "template": "{{params.body.message_id}}"
+      },
+      "version": {
+        "template": "{{blocks.visible.outputs.result.message.row_version}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      },
+      "replayed": false
+    },
+    "finish": {
+      "id": {
+        "template": "{{params.body.message_id}}"
+      },
+      "version": {
+        "template": "{{blocks.facts.outputs.result.conversation.next_event_seq}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      },
+      "replayed": false
+    }
+  }
+}

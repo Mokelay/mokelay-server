@@ -1,0 +1,304 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__contacts_batch_group",
+  "fragment": true,
+  "params": [
+    "rule",
+    "member_ids"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "rule": {
+        "type": "object",
+        "properties": {
+          "target_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "effect": {
+            "enum": [
+              "include",
+              "exclude"
+            ]
+          }
+        },
+        "required": [
+          "target_id",
+          "effect"
+        ],
+        "additionalProperties": false
+      },
+      "member_ids": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "maxItems": 1000,
+        "uniqueItems": true,
+        "minItems": 1
+      }
+    },
+    "required": [
+      "rule",
+      "member_ids"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "group"
+    },
+    {
+      "uuid": "group",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.user_group",
+        "fields": [
+          "id",
+          "status",
+          "computed_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.rule.target_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.group.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "ready"
+    },
+    {
+      "uuid": "ready",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.group.outputs.data.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "value": "recomputing",
+                "type": "strict"
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "enabled"
+    },
+    {
+      "uuid": "enabled",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.group.outputs.data.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": "active",
+                "type": "strict"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "enabled_yes",
+          "value": true,
+          "nextBlock": "members"
+        },
+        {
+          "uuid": "enabled_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "members",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.user_group_member",
+        "fields": [
+          "member_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "group_id",
+            "fieldValue": {
+              "template": "{{params.rule.target_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "computed_version",
+            "fieldValue": {
+              "template": "{{blocks.group.outputs.data.computed_version}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{params.member_ids}}"
+            },
+            "conditionType": "IN"
+          }
+        ],
+        "page": 1,
+        "pageSize": 1000,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "members_limit"
+    },
+    {
+      "uuid": "members_limit",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.members.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "value": 1000,
+                "type": "strict"
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "target_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "effect": {
+        "enum": [
+          "include",
+          "exclude"
+        ]
+      },
+      "member_ids": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "maxItems": 1000,
+        "uniqueItems": true,
+        "minItems": 0
+      }
+    },
+    "required": [
+      "target_id",
+      "effect",
+      "member_ids"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "enabled_no": {
+      "target_id": {
+        "template": "{{params.rule.target_id}}"
+      },
+      "effect": {
+        "template": "{{params.rule.effect}}"
+      },
+      "member_ids": []
+    },
+    "members_limit": {
+      "target_id": {
+        "template": "{{params.rule.target_id}}"
+      },
+      "effect": {
+        "template": "{{params.rule.effect}}"
+      },
+      "member_ids": {
+        "template": "{{blocks.members.outputs.datas}}",
+        "processors": [
+          {
+            "processor": "array_map",
+            "param": "/member_id"
+          }
+        ]
+      }
+    }
+  }
+}

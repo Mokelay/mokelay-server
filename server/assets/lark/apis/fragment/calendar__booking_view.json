@@ -1,0 +1,268 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__booking_view",
+  "fragment": true,
+  "params": [
+    "event",
+    {
+      "key": "room"
+    },
+    "timezone",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "event": {
+        "type": "object"
+      },
+      "room": {
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "timezone": {
+        "type": "string"
+      },
+      "at": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "event",
+      "room",
+      "timezone",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "event_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "reserved_until": {
+        "type": "string",
+        "format": "date"
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "room_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "occurrence_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "not_reserved",
+                "pending_approval",
+                "confirmed",
+                "conflict",
+                "rejected",
+                "released",
+                "invalidated"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "schedule_version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "room_id",
+            "occurrence_id",
+            "state",
+            "reason",
+            "schedule_version",
+            "version"
+          ]
+        },
+        "maxItems": 200
+      },
+      "future_status": {
+        "type": "string",
+        "enum": [
+          "not_reserved"
+        ]
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "event_id",
+      "reserved_until",
+      "items",
+      "future_status"
+    ]
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "end"
+    },
+    {
+      "uuid": "end",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__booking_horizon",
+        "params": {
+          "day": {
+            "template": "{{params.at}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": {
+                  "format": "local_date",
+                  "timeZone": {
+                    "template": "{{params.timezone}}"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "items"
+    },
+    {
+      "uuid": "items",
+      "functionName": "list",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_occurrence",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "event_id",
+          "original_key",
+          "time_kind",
+          "timezone",
+          "start_at",
+          "end_at",
+          "start_date",
+          "end_date",
+          "state",
+          "schedule_version",
+          "snapshot_title",
+          "materialized_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_id",
+            "fieldValue": {
+              "template": "{{params.event.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "limit": 200,
+        "orderBy": [
+          {
+            "fieldName": "original_key",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "bookings"
+    },
+    {
+      "uuid": "bookings",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.items.outputs.datas}}"
+        },
+        "fragmentUuid": "calendar__booking_item",
+        "params": {
+          "occurrence": {
+            "template": "{{iteration.item}}"
+          },
+          "room": {
+            "template": "{{params.room}}"
+          }
+        },
+        "maxItems": 200
+      },
+      "nodes": [
+        {
+          "uuid": "bookings_done",
+          "value": "done",
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "event_id": {
+      "template": "{{params.event.public_id}}"
+    },
+    "reserved_until": {
+      "template": "{{blocks.end.outputs.result.until}}"
+    },
+    "future_status": "not_reserved",
+    "items": {
+      "template": "{{blocks.bookings.outputs.results}}",
+      "processors": [
+        {
+          "processor": "array_map",
+          "param": "/value"
+        },
+        {
+          "processor": "array_filter",
+          "param": {
+            "type": "object"
+          }
+        }
+      ]
+    }
+  }
+}

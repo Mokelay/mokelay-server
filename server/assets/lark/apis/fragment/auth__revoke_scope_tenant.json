@@ -1,0 +1,514 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__revoke_scope_tenant",
+  "fragment": true,
+  "params": [
+    "context_id",
+    "scope",
+    {
+      "key": "device_context_id"
+    },
+    "key",
+    "selected",
+    "rows",
+    "at",
+    "receipt_scope",
+    "request_hash"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "context_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "scope": {
+        "enum": [
+          "current_account",
+          "current_browser_all_accounts",
+          "current_account_all_devices",
+          "specific_device"
+        ]
+      },
+      "device_context_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "uuid"
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      },
+      "selected": {
+        "type": "object",
+        "properties": {
+          "context_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tenant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "account_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "session_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "token_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "context_id",
+          "tenant_id",
+          "account_id",
+          "session_id",
+          "token_hash"
+        ],
+        "additionalProperties": false
+      },
+      "rows": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 30,
+        "items": {
+          "type": "object",
+          "properties": {
+            "context_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "tenant_id": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "account_id": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "session_id": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "token_hash": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "context_id",
+            "tenant_id",
+            "account_id",
+            "session_id",
+            "token_hash"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "receipt_scope": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "request_hash": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      }
+    },
+    "required": [
+      "context_id",
+      "scope",
+      "device_context_id",
+      "key",
+      "selected",
+      "rows",
+      "at",
+      "receipt_scope",
+      "request_hash"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "selected_session"
+    },
+    {
+      "uuid": "selected_session",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.login_session",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "tenant_account_id",
+          "member_id",
+          "browser_session_id",
+          "generation",
+          "auth_version",
+          "auth_method",
+          "auth_level",
+          "auth_time",
+          "mfa_at",
+          "remember_me",
+          "last_active_at",
+          "absolute_expires_at",
+          "idle_expires_at",
+          "expires_at",
+          "revoked_at",
+          "revoked_reason",
+          "token_family_id",
+          "token_hash",
+          "created_at",
+          "sso_transaction_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.selected.session_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "browser_session_id",
+            "fieldValue": {
+              "template": "{{browser.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "token_hash",
+            "fieldValue": {
+              "template": "{{params.selected.token_hash}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "selected_exists"
+    },
+    {
+      "uuid": "selected_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.selected_session.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "UNAUTHENTICATED"
+      },
+      "outputs": [],
+      "nextBlock": "policy"
+    },
+    {
+      "uuid": "policy",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__session_policy",
+        "params": {
+          "session": {
+            "template": "{{blocks.selected_session.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "scope"
+    },
+    {
+      "uuid": "scope",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.scope}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "scope_current_account",
+          "value": "current_account",
+          "nextBlock": "current"
+        },
+        {
+          "uuid": "scope_current_account_all_devices",
+          "value": "current_account_all_devices",
+          "nextBlock": "devices"
+        },
+        {
+          "uuid": "scope_specific_device",
+          "value": "specific_device",
+          "nextBlock": "specific"
+        },
+        {
+          "uuid": "scope_default",
+          "type": "DEFAULT",
+          "nextBlock": "invalid"
+        }
+      ]
+    },
+    {
+      "uuid": "current",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__revoke_record",
+        "params": {
+          "session": {
+            "template": "{{blocks.selected_session.outputs.data}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          },
+          "account_public_id": {
+            "template": "{{blocks.policy.outputs.result.account_public_id}}"
+          },
+          "receipt_scope": {
+            "template": "{{params.receipt_scope}}"
+          },
+          "request_hash": {
+            "template": "{{params.request_hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "devices",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.login_session",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_account_id",
+            "fieldValue": {
+              "template": "{{params.selected.account_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "devices_bounded"
+    },
+    {
+      "uuid": "devices_bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.devices.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "all_devices"
+    },
+    {
+      "uuid": "all_devices",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.devices.outputs.datas}}"
+        },
+        "fragmentUuid": "auth__revoke_owned_session",
+        "params": {
+          "session_id": {
+            "template": "{{iteration.item.id}}"
+          },
+          "account_id": {
+            "template": "{{params.selected.account_id}}"
+          },
+          "account_public_id": {
+            "template": "{{blocks.policy.outputs.result.account_public_id}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          },
+          "receipt_scope": {
+            "template": "{{params.receipt_scope}}"
+          },
+          "request_hash": {
+            "template": "{{params.request_hash}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "all_devices_done",
+          "value": "done",
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "specific",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.login_session",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.device_context_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_account_id",
+            "fieldValue": {
+              "template": "{{params.selected.account_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "specific_visible"
+    },
+    {
+      "uuid": "specific_visible",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.specific.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "SESSION_NOT_VISIBLE"
+      },
+      "outputs": [],
+      "nextBlock": "specific_revoke"
+    },
+    {
+      "uuid": "specific_revoke",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__revoke_owned_session",
+        "params": {
+          "session_id": {
+            "template": "{{blocks.specific.outputs.data.id}}"
+          },
+          "account_id": {
+            "template": "{{params.selected.account_id}}"
+          },
+          "account_public_id": {
+            "template": "{{blocks.policy.outputs.result.account_public_id}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          },
+          "receipt_scope": {
+            "template": "{{params.receipt_scope}}"
+          },
+          "request_hash": {
+            "template": "{{params.request_hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "invalid",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "INVALID_REVOKE_SCOPE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "revoked": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "revoked": {
+        "const": true
+      }
+    },
+    "required": [
+      "revoked"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,511 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__delivery_receipt",
+  "fragment": true,
+  "params": [
+    "provider",
+    "event_id",
+    "message_id",
+    "event_time",
+    "outcome"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "provider": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "event_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 255
+      },
+      "message_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 255
+      },
+      "event_time": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "outcome": {
+        "enum": [
+          "accepted",
+          "delivered",
+          "failed"
+        ]
+      }
+    },
+    "required": [
+      "provider",
+      "event_id",
+      "message_id",
+      "event_time",
+      "outcome"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "provider"
+    },
+    {
+      "uuid": "provider",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.provider}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{service.provider}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "INVALID_SERVICE_SIGNATURE"
+      },
+      "outputs": [],
+      "nextBlock": "past"
+    },
+    {
+      "uuid": "past",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.event_time}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ge",
+                "type": "datetime",
+                "value": {
+                  "template": "{{now}}",
+                  "processors": [
+                    {
+                      "processor": "datetime_normalize",
+                      "param": -86400
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "INVALID_EVENT_TIME"
+      },
+      "outputs": [],
+      "nextBlock": "future"
+    },
+    {
+      "uuid": "future",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.event_time}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "datetime",
+                "value": {
+                  "template": "{{now}}",
+                  "processors": [
+                    {
+                      "processor": "datetime_normalize",
+                      "param": 300
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "INVALID_EVENT_TIME"
+      },
+      "outputs": [],
+      "nextBlock": "candidate"
+    },
+    {
+      "uuid": "candidate",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_delivery",
+        "fields": [
+          "public_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "provider",
+            "fieldValue": {
+              "template": "{{params.provider}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "provider_message_id",
+            "fieldValue": {
+              "template": "{{params.message_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "mapped"
+    },
+    {
+      "uuid": "mapped",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.candidate.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "UNKNOWN_PROVIDER_MESSAGE"
+      },
+      "outputs": [],
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__delivery_service_lock",
+        "params": {
+          "delivery_id": {
+            "template": "{{blocks.candidate.outputs.data.public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "same_message"
+    },
+    {
+      "uuid": "same_message",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.lock.outputs.result.delivery.provider_message_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.message_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "UNKNOWN_PROVIDER_MESSAGE"
+      },
+      "outputs": [],
+      "nextBlock": "hash"
+    },
+    {
+      "uuid": "hash",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__delivery_receipt_hash",
+        "params": {
+          "provider": {
+            "template": "{{params.provider}}"
+          },
+          "event_id": {
+            "template": "{{params.event_id}}"
+          },
+          "message_id": {
+            "template": "{{params.message_id}}"
+          },
+          "event_time": {
+            "template": "{{params.event_time}}",
+            "processors": [
+              "datetime_normalize"
+            ]
+          },
+          "outcome": {
+            "template": "{{params.outcome}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "reserve"
+    },
+    {
+      "uuid": "reserve",
+      "functionName": "upsert",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_delivery_receipt",
+        "idField": "event_id",
+        "conflictFields": [
+          "provider",
+          "event_id"
+        ],
+        "conflictAction": "doNothing",
+        "fields": {
+          "provider": {
+            "template": "{{params.provider}}"
+          },
+          "event_id": {
+            "template": "{{params.event_id}}"
+          },
+          "delivery_id": {
+            "template": "{{blocks.lock.outputs.result.delivery.id}}"
+          },
+          "outcome": {
+            "template": "{{params.outcome}}"
+          },
+          "event_time": {
+            "template": "{{params.event_time}}"
+          },
+          "request_hash": {
+            "template": "{{blocks.hash.outputs.result.hash}}"
+          },
+          "result_payload": {
+            "result": "completed",
+            "resource_id": {
+              "template": "{{blocks.lock.outputs.result.delivery.public_id}}"
+            },
+            "next_action": null
+          },
+          "received_at": {
+            "template": "{{now}}"
+          }
+        }
+      },
+      "outputs": [
+        "skipped"
+      ],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_delivery_receipt",
+        "fields": [
+          "request_hash",
+          "result_payload"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "provider",
+            "fieldValue": {
+              "template": "{{params.provider}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_id",
+            "fieldValue": {
+              "template": "{{params.event_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "same"
+    },
+    {
+      "uuid": "same",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.receipt.outputs.data.request_hash}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.hash.outputs.result.hash}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "IDEMPOTENCY_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.reserve.outputs.skipped}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "apply"
+        }
+      ]
+    },
+    {
+      "uuid": "apply",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__delivery_apply_receipt",
+        "params": {
+          "delivery": {
+            "template": "{{blocks.lock.outputs.result.delivery}}"
+          },
+          "has_payload": {
+            "template": "{{blocks.lock.outputs.result.has_payload}}"
+          },
+          "outcome": {
+            "template": "{{params.outcome}}"
+          },
+          "event_time": {
+            "template": "{{params.event_time}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__delivery_event",
+        "params": {
+          "delivery": {
+            "template": "{{blocks.lock.outputs.result.delivery}}"
+          },
+          "event_type": "delivery.receipt",
+          "reason_digest": null
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "result": {
+      "template": "{{blocks.receipt.outputs.data.result_payload.result}}"
+    },
+    "resource_id": {
+      "template": "{{blocks.receipt.outputs.data.result_payload.resource_id}}"
+    },
+    "next_action": {
+      "template": "{{blocks.receipt.outputs.data.result_payload.next_action}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "result": {
+        "type": "string",
+        "description": "幂等结果",
+        "enum": [
+          "completed",
+          "already_completed",
+          "accepted"
+        ],
+        "example": "completed"
+      },
+      "resource_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid",
+            "description": "公开随机 ID",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "公开随机 ID",
+        "example": null
+      },
+      "next_action": {
+        "anyOf": [
+          {
+            "type": "string",
+            "description": "后续动作",
+            "enum": [
+              "ENTER_OTP",
+              "SELECT_ACCOUNT",
+              "CREATE_OR_JOIN",
+              "SET_PASSWORD",
+              "ENROLL_MFA",
+              "VERIFY_MFA",
+              "WAIT_APPROVAL",
+              "ACK_RECOVERY_CODES",
+              "COMPLETE",
+              "BLOCKED"
+            ],
+            "example": "ENTER_OTP"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "后续动作",
+        "example": null
+      }
+    },
+    "required": [
+      "result",
+      "resource_id",
+      "next_action"
+    ],
+    "additionalProperties": false,
+    "description": ""
+  }
+}

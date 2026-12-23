@@ -1,0 +1,208 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__sso_vault_create",
+  "fragment": true,
+  "params": [
+    "transaction",
+    "secret"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "transaction": {
+        "type": "object"
+      },
+      "secret": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          },
+          "nonce": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          },
+          "verifier": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          }
+        },
+        "required": [
+          "state",
+          "nonce",
+          "verifier"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "transaction",
+      "secret"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "vault"
+    },
+    {
+      "uuid": "vault",
+      "functionName": "httpRequest",
+      "inputs": {
+        "targetRef": "lark.auth.ssoVaultCreate",
+        "idempotencyKey": {
+          "template": "{{params.transaction.public_id}}"
+        },
+        "body": {
+          "reference": {
+            "template": "{{params.transaction.pkce_verifier_ref}}"
+          },
+          "tenant_id": {
+            "template": "{{params.transaction.tenant_id}}"
+          },
+          "secret": {
+            "template": "{{params.secret}}"
+          },
+          "expires_at": {
+            "template": "{{params.transaction.expires_at}}",
+            "processors": [
+              "datetime_normalize"
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "status",
+        "data",
+        "errorCode"
+      ],
+      "nextBlock": "status"
+    },
+    {
+      "uuid": "status",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.vault.outputs.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 201
+              }
+            }
+          ]
+        },
+        "code": "VAULT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "network"
+    },
+    {
+      "uuid": "network",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.vault.outputs.errorCode}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "VAULT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "shape"
+    },
+    {
+      "uuid": "shape",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__sso_vault_response",
+        "params": {
+          "data": {
+            "template": "{{blocks.vault.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "reference"
+    },
+    {
+      "uuid": "reference",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.shape.outputs.result.created.reference}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.transaction.pkce_verifier_ref}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VAULT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.shape.outputs.result.created.tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.transaction.tenant_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VAULT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "response": {
+    "created": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "created": {
+        "const": true
+      }
+    },
+    "required": [
+      "created"
+    ],
+    "additionalProperties": false
+  }
+}

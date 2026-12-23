@@ -1,0 +1,339 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__import_update_row",
+  "fragment": true,
+  "params": [
+    "values",
+    "custom_fields",
+    "department",
+    "member"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "values": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "employee_no": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "display_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "primary_department_code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "work_email": {
+            "type": "string",
+            "maxLength": 320
+          },
+          "job_title_code": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "job_level_code": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "custom_fields": {
+            "type": "string",
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "employee_no",
+          "display_name",
+          "primary_department_code"
+        ]
+      },
+      "custom_fields": {
+        "type": "array"
+      },
+      "department": {
+        "type": "object"
+      },
+      "member": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "values",
+      "custom_fields",
+      "department",
+      "member"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "scope"
+    },
+    {
+      "uuid": "scope",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__require_managed_member",
+        "params": {
+          "id": {
+            "template": "{{params.member.public_id}}"
+          },
+          "permission": "organization.member.manage"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "employed"
+    },
+    {
+      "uuid": "employed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.member.employment_status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": "departed"
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION_FAILED"
+      },
+      "outputs": [],
+      "nextBlock": "input"
+    },
+    {
+      "uuid": "apply",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__member_update_apply",
+        "params": {
+          "input": {
+            "template": "{{blocks.input.outputs.result.input}}"
+          },
+          "version": {
+            "template": "{{params.member.row_version}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "updated"
+    },
+    {
+      "uuid": "updated",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.member",
+        "fields": [
+          "id",
+          "public_id",
+          "employee_no",
+          "display_name",
+          "alias",
+          "account_status",
+          "employment_status",
+          "work_email",
+          "work_city",
+          "job_title_id",
+          "job_level_id",
+          "deleted_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.member.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "level_provided"
+    },
+    {
+      "uuid": "resolved_level",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__member_dictionary_resolve",
+        "params": {
+          "dictionary": "job_level",
+          "code": {
+            "template": "{{params.values.job_level_code}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": null
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "move"
+    },
+    {
+      "uuid": "move",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__member_batch_item",
+        "params": {
+          "member": {
+            "template": "{{blocks.updated.outputs.data}}"
+          },
+          "input": {
+            "member_ids": [
+              {
+                "template": "{{params.member.public_id}}"
+              }
+            ],
+            "primary_department_id": {
+              "template": "{{params.department.public_id}}"
+            }
+          },
+          "department_id": {
+            "template": "{{params.department.id}}"
+          },
+          "level_id": {
+            "template": "{{blocks.resolved_level.outputs.result.id}}"
+          },
+          "level_provided": true,
+          "global": false
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "input",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__import_update_input",
+        "params": {
+          "values": {
+            "template": "{{params.values}}"
+          },
+          "custom_fields": {
+            "template": "{{params.custom_fields}}"
+          },
+          "member": {
+            "template": "{{params.member}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "apply"
+    },
+    {
+      "uuid": "level_provided",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.values.job_level_code}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                false,
+                "missing"
+              ]
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "value": false
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "level_provided_yes",
+          "value": true,
+          "nextBlock": "resolved_level"
+        },
+        {
+          "uuid": "level_provided_no",
+          "value": false,
+          "nextBlock": "move_preserved"
+        }
+      ]
+    },
+    {
+      "uuid": "move_preserved",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__member_batch_item",
+        "params": {
+          "member": {
+            "template": "{{blocks.updated.outputs.data}}"
+          },
+          "input": {
+            "member_ids": [
+              {
+                "template": "{{params.member.public_id}}"
+              }
+            ],
+            "primary_department_id": {
+              "template": "{{params.department.public_id}}"
+            }
+          },
+          "department_id": {
+            "template": "{{params.department.id}}"
+          },
+          "level_id": {
+            "template": "{{params.member.job_level_id}}"
+          },
+          "level_provided": false,
+          "global": false
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "status": "succeeded",
+    "member_id": {
+      "template": "{{params.member.public_id}}"
+    }
+  }
+}

@@ -1,0 +1,180 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__retention_route",
+  "fragment": true,
+  "params": [
+    "tenant_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "tenant_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "tenant_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "mtls"
+    },
+    {
+      "uuid": "mtls",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{service.authentication}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "mtls"
+              }
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "authorized"
+    },
+    {
+      "uuid": "authorized",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{service.binding}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "messenger.retention.run"
+              }
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "route"
+    },
+    {
+      "uuid": "route",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.resolve_tenant_route",
+        "mode": "read",
+        "args": [
+          {
+            "template": "{{params.tenant_id}}"
+          }
+        ],
+        "fields": [
+          "tenant_id",
+          "public_id",
+          "status"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "route_exists"
+    },
+    {
+      "uuid": "route_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.route.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "exact"
+    },
+    {
+      "uuid": "exact",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.route.outputs.data.public_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{params.tenant_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "active"
+    },
+    {
+      "uuid": "active",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.route.outputs.data.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "active"
+              }
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "tenantId": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      }
+    },
+    "required": [
+      "tenantId"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "tenantId": {
+      "template": "{{blocks.route.outputs.data.tenant_id}}"
+    }
+  }
+}

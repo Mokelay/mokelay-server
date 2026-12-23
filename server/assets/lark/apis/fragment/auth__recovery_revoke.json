@@ -1,0 +1,263 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__recovery_revoke",
+  "fragment": true,
+  "params": [
+    "account_id",
+    "at",
+    "grant_id",
+    "flow_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "account_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "grant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "flow_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "account_id",
+      "at",
+      "grant_id",
+      "flow_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "sessions"
+    },
+    {
+      "uuid": "sessions",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__revoke_account_sessions",
+        "params": {
+          "account_id": {
+            "template": "{{params.account_id}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          },
+          "reason": "admin_account_locked"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "grants"
+    },
+    {
+      "uuid": "grants",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_grant",
+        "fields": {
+          "revoked_at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "target_account_id",
+            "fieldValue": {
+              "template": "{{params.account_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.grant_id}}"
+            },
+            "conditionType": "NEQ"
+          },
+          {
+            "group": false,
+            "fieldName": "consumed_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "flows"
+    },
+    {
+      "uuid": "flows",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "target_account_id",
+            "fieldValue": {
+              "template": "{{params.account_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": [
+              "started",
+              "channel_verified",
+              "account_selected",
+              "factor_required",
+              "ready"
+            ],
+            "conditionType": "IN"
+          }
+        ],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "flows_bounded"
+    },
+    {
+      "uuid": "flows_bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flows.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "cancel"
+    },
+    {
+      "uuid": "cancel",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.flows.outputs.datas}}"
+        },
+        "fragmentUuid": "auth__restrict_flow",
+        "params": {
+          "id": {
+            "template": "{{iteration.item.id}}"
+          },
+          "command_flow_id": {
+            "template": "{{params.flow_id}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "cancel_done",
+          "value": "done",
+          "nextBlock": "qr"
+        }
+      ]
+    },
+    {
+      "uuid": "qr",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.qr_login_challenge",
+        "fields": {
+          "status": "cancelled"
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "target_account_id",
+            "fieldValue": {
+              "template": "{{params.account_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": [
+              "issued",
+              "scanned",
+              "approved"
+            ],
+            "conditionType": "IN"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "revoked": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "revoked": {
+        "const": true
+      }
+    },
+    "required": [
+      "revoked"
+    ],
+    "additionalProperties": false
+  }
+}

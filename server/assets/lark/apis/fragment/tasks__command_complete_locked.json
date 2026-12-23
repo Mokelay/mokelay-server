@@ -1,0 +1,271 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__command_complete_locked",
+  "fragment": true,
+  "params": [
+    "task",
+    "actor",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "task": {
+        "type": "object"
+      },
+      "actor": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "tenant_id",
+          "member_id",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "task",
+      "actor",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "open"
+    },
+    {
+      "uuid": "open",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.task.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "open"
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.task.deleted_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": null
+              }
+            }
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "complete"
+    },
+    {
+      "uuid": "complete",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_item",
+        "fields": {
+          "state": "completed",
+          "completed_at": {
+            "template": "{{params.at}}"
+          },
+          "row_version": {
+            "template": "{{params.task.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "updated_at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.task.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.task.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "complete_one"
+    },
+    {
+      "uuid": "complete_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.complete.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "cancel_reminders"
+    },
+    {
+      "uuid": "repeat",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__command_repeat_after_complete",
+        "params": {
+          "task": {
+            "template": "{{params.task}}"
+          },
+          "actor": {
+            "template": "{{params.actor}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__command_record",
+        "params": {
+          "task_id": {
+            "template": "{{params.task.id}}"
+          },
+          "list_id": null,
+          "public_id": {
+            "template": "{{params.task.public_id}}"
+          },
+          "actor": {
+            "template": "{{params.actor}}"
+          },
+          "action": "task.completed",
+          "changes": {
+            "version": {
+              "template": "{{params.task.row_version}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": {
+                    "representation": "int64",
+                    "addend": "1"
+                  }
+                }
+              ]
+            },
+            "next_task_id": {
+              "template": "{{blocks.repeat.outputs.result.next_task_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "cancel_reminders",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__command_cancel_task_reminders",
+        "params": {
+          "task_id": {
+            "template": "{{params.task.id}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "repeat"
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "completed": true,
+    "next_task_id": {
+      "template": "{{blocks.repeat.outputs.result.next_task_id}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object"
+  }
+}

@@ -1,0 +1,286 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__offboarding_list",
+  "fragment": true,
+  "params": [
+    "id",
+    "parties"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "parties": {
+        "type": "object",
+        "properties": {
+          "offboarding_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "transfer_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "from_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "to_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "actor_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "offboarding_id",
+          "transfer_id",
+          "from_member_id",
+          "to_member_id",
+          "actor_member_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "id",
+      "parties"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "list"
+    },
+    {
+      "uuid": "list",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_list",
+        "fields": [
+          "id",
+          "public_id",
+          "owner_member_id",
+          "acl_version",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.list.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "source"
+    },
+    {
+      "uuid": "source",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.list.outputs.data.owner_member_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.parties.from_member_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "write"
+    },
+    {
+      "uuid": "write",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_list",
+        "fields": {
+          "owner_member_id": {
+            "template": "{{params.parties.to_member_id}}"
+          },
+          "acl_version": {
+            "template": "{{blocks.list.outputs.data.acl_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "row_version": {
+            "template": "{{blocks.list.outputs.data.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.list.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.list.outputs.data.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "write_one"
+    },
+    {
+      "uuid": "write_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.write.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "activity"
+    },
+    {
+      "uuid": "activity",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__record_change",
+        "params": {
+          "task_id": null,
+          "list_id": {
+            "template": "{{params.id}}"
+          },
+          "public_id": {
+            "template": "{{blocks.list.outputs.data.public_id}}"
+          },
+          "actor": {
+            "tenant_id": {
+              "template": "{{identity.tenantId}}"
+            },
+            "member_id": {
+              "template": "{{params.parties.actor_member_id}}"
+            },
+            "reason": "organization.offboarding"
+          },
+          "action": "organization.offboarding",
+          "changes": {
+            "offboarding_id": {
+              "template": "{{params.parties.offboarding_id}}"
+            },
+            "from_member_id": {
+              "template": "{{params.parties.from_member_id}}"
+            },
+            "to_member_id": {
+              "template": "{{params.parties.to_member_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "changed": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "changed": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "changed"
+    ],
+    "additionalProperties": false
+  }
+}

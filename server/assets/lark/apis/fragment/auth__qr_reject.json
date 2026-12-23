@@ -1,0 +1,410 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__qr_reject",
+  "fragment": true,
+  "params": [
+    "challenge_id",
+    "scan_secret",
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "challenge_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "scan_secret": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "challenge_id",
+      "scan_secret",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "actor"
+    },
+    {
+      "uuid": "actor",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__qr_actor_state",
+        "params": {
+          "scan_secret": {
+            "template": "{{params.scan_secret}}"
+          },
+          "challenge_id": {
+            "template": "{{params.challenge_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "hash"
+    },
+    {
+      "uuid": "hash",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__invitation_request_hash",
+        "params": {
+          "request": {
+            "challenge_id": {
+              "template": "{{params.challenge_id}}"
+            },
+            "scan_secret": {
+              "template": "{{params.scan_secret}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "idem"
+    },
+    {
+      "uuid": "idem",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_begin",
+        "params": {
+          "scope": {
+            "template": "auth.qr.reject:{{identity.tenantId}}:{{identity.sessionPublicId}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "requestHash": {
+            "template": "{{blocks.hash.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.idem.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "result"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "fresh"
+        }
+      ]
+    },
+    {
+      "uuid": "fresh",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.actor.outputs.result.flow.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "started"
+              }
+            }
+          ]
+        },
+        "code": "INVALID_FLOW_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "cancelled"
+    },
+    {
+      "uuid": "cancelled",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.actor.outputs.result.qr.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "cancelled"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "cancelled_yes",
+          "value": true,
+          "nextBlock": "finish"
+        },
+        {
+          "uuid": "cancelled_no",
+          "value": false,
+          "nextBlock": "pending"
+        }
+      ]
+    },
+    {
+      "uuid": "pending",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.actor.outputs.result.qr.status}}",
+          "processors": [
+            {
+              "processor": "regex",
+              "param": [
+                "^(issued|scanned|approved)$",
+                "test"
+              ]
+            }
+          ]
+        },
+        "code": "QR_ALREADY_CONSUMED"
+      },
+      "outputs": [],
+      "nextBlock": "change"
+    },
+    {
+      "uuid": "change",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.qr_login_challenge",
+        "fields": {
+          "status": "cancelled"
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.actor.outputs.result.qr.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": [
+              "issued",
+              "scanned",
+              "approved"
+            ],
+            "conditionType": "IN"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "one"
+    },
+    {
+      "uuid": "one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.change.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_auth_event",
+        "params": {
+          "event_type": "qr.rejected",
+          "intent": {
+            "template": "{{blocks.actor.outputs.result.flow.intent}}"
+          },
+          "outcome": "success",
+          "flow_public_id": {
+            "template": "{{blocks.actor.outputs.result.flow.public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_finish",
+        "params": {
+          "scope": {
+            "template": "auth.qr.reject:{{identity.tenantId}}:{{identity.sessionPublicId}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "result": "completed",
+          "resource": {
+            "template": "{{params.challenge_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "result"
+    },
+    {
+      "uuid": "result",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__qr_get",
+        "params": {
+          "challenge_id": {
+            "template": "{{params.challenge_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "public"
+    },
+    {
+      "uuid": "public",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__qr_public",
+        "params": {
+          "qr": {
+            "template": "{{blocks.result.outputs.result.qr}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "challenge_id": {
+      "template": "{{blocks.public.outputs.result.challenge_id}}"
+    },
+    "status": {
+      "template": "{{blocks.public.outputs.result.status}}"
+    },
+    "expires_at": {
+      "template": "{{blocks.public.outputs.result.expires_at}}"
+    },
+    "poll_after_seconds": {
+      "template": "{{blocks.public.outputs.result.poll_after_seconds}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "challenge_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "公开随机 ID",
+        "example": "00000000-0000-4000-8000-000000000001"
+      },
+      "status": {
+        "type": "string",
+        "description": "扫码状态",
+        "enum": [
+          "issued",
+          "scanned",
+          "approved",
+          "consumed",
+          "expired",
+          "cancelled"
+        ],
+        "example": "issued"
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "120 秒有效",
+        "example": "2026-11-18T10:00:00Z"
+      },
+      "poll_after_seconds": {
+        "type": "integer",
+        "description": "最短轮询间隔",
+        "minimum": 1,
+        "maximum": 10,
+        "example": 2
+      }
+    },
+    "required": [
+      "challenge_id",
+      "status",
+      "expires_at",
+      "poll_after_seconds"
+    ],
+    "additionalProperties": false,
+    "description": ""
+  }
+}

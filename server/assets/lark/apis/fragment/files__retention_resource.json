@@ -1,0 +1,403 @@
+{
+  "schemaVersion": 2,
+  "module": "files",
+  "uuid": "files__retention_resource",
+  "fragment": true,
+  "params": [
+    "public_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "public_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "public_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "probe"
+    },
+    {
+      "uuid": "probe",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.managed_resource",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.public_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "probe_exists"
+    },
+    {
+      "uuid": "probe_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.probe.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "before"
+    },
+    {
+      "uuid": "before",
+      "functionName": "treeQuery",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.managed_resource",
+        "idField": "id",
+        "parentField": "parent_resource_id",
+        "fields": [
+          "id",
+          "parent_resource_id"
+        ],
+        "startIds": [
+          {
+            "template": "{{blocks.probe.outputs.data.id}}"
+          }
+        ],
+        "direction": "descendants",
+        "maxDepth": 32,
+        "maxNodes": 100
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "objects"
+    },
+    {
+      "uuid": "objects",
+      "functionName": "list",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.stored_object",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "resource_id",
+            "fieldValue": {
+              "template": "{{blocks.before.outputs.datas}}",
+              "processors": [
+                {
+                  "processor": "array_map",
+                  "param": "/node/id"
+                }
+              ]
+            },
+            "conditionType": "IN"
+          }
+        ],
+        "limit": 101,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "object_locks"
+    },
+    {
+      "uuid": "object_locks",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.objects.outputs.datas}}",
+          "processors": [
+            {
+              "processor": "schema_check",
+              "param": {
+                "type": "array",
+                "maxItems": 100
+              }
+            }
+          ]
+        },
+        "fragmentUuid": "files__retention_object_lock",
+        "params": {
+          "id": {
+            "template": "{{iteration.item.id}}"
+          },
+          "resource_id": {
+            "template": "{{blocks.probe.outputs.data.id}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "object_locks_done",
+          "value": "done",
+          "nextBlock": "resources"
+        }
+      ]
+    },
+    {
+      "uuid": "resources",
+      "functionName": "list",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.managed_resource",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.before.outputs.datas}}",
+              "processors": [
+                {
+                  "processor": "array_map",
+                  "param": "/node/id"
+                }
+              ]
+            },
+            "conditionType": "IN"
+          }
+        ],
+        "limit": 101,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "resource_locks"
+    },
+    {
+      "uuid": "resource_locks",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.resources.outputs.datas}}",
+          "processors": [
+            {
+              "processor": "schema_check",
+              "param": {
+                "type": "array",
+                "maxItems": 100
+              }
+            }
+          ]
+        },
+        "fragmentUuid": "files__gc_resource_lock",
+        "params": {
+          "id": {
+            "template": "{{iteration.item.id}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "resource_locks_done",
+          "value": "done",
+          "nextBlock": "after"
+        }
+      ]
+    },
+    {
+      "uuid": "after",
+      "functionName": "treeQuery",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.managed_resource",
+        "idField": "id",
+        "parentField": "parent_resource_id",
+        "fields": [
+          "id",
+          "parent_resource_id"
+        ],
+        "startIds": [
+          {
+            "template": "{{blocks.probe.outputs.data.id}}"
+          }
+        ],
+        "direction": "descendants",
+        "maxDepth": 32,
+        "maxNodes": 100
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "stable"
+    },
+    {
+      "uuid": "stable",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.before.outputs.datas}}",
+          "processors": [
+            "canonical_json",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": {
+                  "template": "{{blocks.after.outputs.datas}}",
+                  "processors": [
+                    "canonical_json"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "resource"
+    },
+    {
+      "uuid": "resource",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.managed_resource",
+        "fields": [
+          "id",
+          "public_id",
+          "kind",
+          "status",
+          "purged_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.public_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.resource.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "status"
+    },
+    {
+      "uuid": "status",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.resource.outputs.data.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": "purged"
+              }
+            }
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "not_purged"
+    },
+    {
+      "uuid": "not_purged",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.resource.outputs.data.purged_at}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "row": {
+      "template": "{{blocks.resource.outputs.data}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "row": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "row"
+    ],
+    "additionalProperties": false
+  }
+}

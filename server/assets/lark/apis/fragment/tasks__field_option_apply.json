@@ -1,0 +1,608 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__field_option_apply",
+  "fragment": true,
+  "params": [
+    "row",
+    "command",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "row": {
+        "type": "object"
+      },
+      "command": {
+        "type": "object",
+        "properties": {
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "reject_if_used",
+              "clear",
+              "replace"
+            ]
+          },
+          "replacement_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "field_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "option_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "field_id",
+          "option_id",
+          "strategy"
+        ],
+        "oneOf": [
+          {
+            "properties": {
+              "strategy": {
+                "const": "replace"
+              }
+            },
+            "required": [
+              "replacement_id"
+            ]
+          },
+          {
+            "properties": {
+              "strategy": {
+                "enum": [
+                  "clear",
+                  "reject_if_used"
+                ]
+              }
+            },
+            "not": {
+              "required": [
+                "replacement_id"
+              ]
+            }
+          }
+        ]
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "row",
+      "command",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "single"
+    },
+    {
+      "uuid": "single",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.row.value.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "single"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "single_yes",
+          "value": true,
+          "nextBlock": "replace"
+        },
+        {
+          "uuid": "single_no",
+          "value": false,
+          "nextBlock": "map"
+        }
+      ]
+    },
+    {
+      "uuid": "replace",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.command.strategy}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "replace"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replace_yes",
+          "value": true,
+          "nextBlock": "rewrite"
+        },
+        {
+          "uuid": "replace_no",
+          "value": false,
+          "nextBlock": "remove"
+        }
+      ]
+    },
+    {
+      "uuid": "rewrite",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_field_value",
+        "fields": {
+          "value": {
+            "kind": "single",
+            "option_id": {
+              "template": "{{params.command.replacement_id}}"
+            }
+          },
+          "updated_at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.row.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "task_id",
+            "fieldValue": {
+              "template": "{{params.row.task_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "field_id",
+            "fieldValue": {
+              "template": "{{params.row.field_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.row.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": "1"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "rewrite_one"
+    },
+    {
+      "uuid": "rewrite_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.rewrite.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "bump"
+    },
+    {
+      "uuid": "map",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__field_option_remap",
+        "params": {
+          "command": {
+            "template": "{{params.command}}"
+          },
+          "ids": {
+            "template": "{{params.row.value.option_ids}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "more"
+    },
+    {
+      "uuid": "more",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.map.outputs.result.ids.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "integer",
+                "value": 0
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "more_yes",
+          "value": true,
+          "nextBlock": "multi"
+        },
+        {
+          "uuid": "more_no",
+          "value": false,
+          "nextBlock": "remove"
+        }
+      ]
+    },
+    {
+      "uuid": "multi",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_field_value",
+        "fields": {
+          "value": {
+            "kind": "multi",
+            "option_ids": {
+              "template": "{{blocks.map.outputs.result.ids}}"
+            }
+          },
+          "updated_at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.row.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "task_id",
+            "fieldValue": {
+              "template": "{{params.row.task_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "field_id",
+            "fieldValue": {
+              "template": "{{params.row.field_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.row.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": "1"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "multi_one"
+    },
+    {
+      "uuid": "multi_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.multi.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "bump"
+    },
+    {
+      "uuid": "remove",
+      "functionName": "delete",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_field_value",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.row.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "task_id",
+            "fieldValue": {
+              "template": "{{params.row.task_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "field_id",
+            "fieldValue": {
+              "template": "{{params.row.field_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.row.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "remove_one"
+    },
+    {
+      "uuid": "remove_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.remove.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "bump"
+    },
+    {
+      "uuid": "bump",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_item",
+        "fields": {
+          "updated_at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.row.task_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.row.task_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": "1"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "bump_one"
+    },
+    {
+      "uuid": "bump_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.bump.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__grant_record",
+        "params": {
+          "access": {
+            "tenant_id": {
+              "template": "{{subject.tenantId}}"
+            },
+            "id": {
+              "template": "{{params.row.task_id}}"
+            },
+            "public_id": {
+              "template": "{{params.row.task_public_id}}"
+            },
+            "kind": "task",
+            "version": {
+              "template": "{{params.row.task_version}}"
+            },
+            "owner": {
+              "template": "{{params.row.creator}}",
+              "processors": [
+                {
+                  "processor": "compare",
+                  "param": {
+                    "type": "strict",
+                    "operator": "eq",
+                    "value": {
+                      "template": "{{identity.memberId}}"
+                    }
+                  }
+                }
+              ]
+            },
+            "owner_member_id": {
+              "template": "{{params.row.creator}}"
+            }
+          },
+          "action": "fieldOptionRemove",
+          "version": {
+            "template": "{{params.row.task_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "updated": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "updated"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "updated": true
+  }
+}

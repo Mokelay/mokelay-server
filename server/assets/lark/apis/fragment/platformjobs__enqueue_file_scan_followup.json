@@ -1,0 +1,220 @@
+{
+  "schemaVersion": 2,
+  "module": "platformjobs",
+  "uuid": "platformjobs__enqueue_file_scan_followup",
+  "fragment": true,
+  "params": [
+    "tenant_id",
+    "object_id",
+    "scan_version",
+    "state",
+    "upload_id",
+    "sha256"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "tenant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "object_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "scan_version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "state": {
+        "enum": [
+          "ready",
+          "rejected",
+          "processing"
+        ]
+      },
+      "upload_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "sha256": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      }
+    },
+    "required": [
+      "tenant_id",
+      "object_id",
+      "scan_version",
+      "state",
+      "upload_id",
+      "sha256"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "rejected"
+    },
+    {
+      "uuid": "rejected",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "rejected"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "rejected_yes",
+          "value": true,
+          "nextBlock": "gc"
+        },
+        {
+          "uuid": "rejected_no",
+          "value": false,
+          "nextBlock": "processing"
+        }
+      ]
+    },
+    {
+      "uuid": "processing",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "processing"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "processing_yes",
+          "value": true,
+          "nextBlock": "media"
+        },
+        {
+          "uuid": "processing_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "gc",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.platform_job",
+        "idField": "public_id",
+        "fields": {
+          "tenant_id": {
+            "template": "{{params.tenant_id}}"
+          },
+          "kind": "files.gc",
+          "source_event_id": {
+            "template": "scan:{{params.object_id}}:{{params.scan_version}}"
+          },
+          "dedupe_key": {
+            "template": "scan:{{params.object_id}}:{{params.scan_version}}"
+          },
+          "payload": {
+            "object_id": {
+              "template": "{{params.object_id}}"
+            },
+            "scan_version": {
+              "template": "{{params.scan_version}}"
+            },
+            "candidate_key": null
+          },
+          "max_attempts": 10
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "media",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.platform_job",
+        "idField": "public_id",
+        "fields": {
+          "tenant_id": {
+            "template": "{{params.tenant_id}}"
+          },
+          "kind": "messenger.media",
+          "source_event_id": {
+            "template": "scan:{{params.object_id}}:{{params.scan_version}}"
+          },
+          "dedupe_key": {
+            "template": "scan:{{params.object_id}}:{{params.scan_version}}"
+          },
+          "payload": {
+            "object_id": {
+              "template": "{{params.object_id}}"
+            },
+            "upload_id": {
+              "template": "{{params.upload_id}}"
+            },
+            "scan_version": {
+              "template": "{{params.scan_version}}"
+            },
+            "sha256": {
+              "template": "{{params.sha256}}"
+            }
+          },
+          "max_attempts": 10
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "registered": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "registered": {
+        "const": true
+      }
+    },
+    "required": [
+      "registered"
+    ],
+    "additionalProperties": false
+  }
+}

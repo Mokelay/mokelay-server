@@ -1,0 +1,269 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__invitation_unbound_member",
+  "fragment": true,
+  "params": [
+    {
+      "key": "member_id"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "member_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "member_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "has"
+    },
+    {
+      "uuid": "has",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.member_id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "has_yes",
+          "value": true,
+          "nextBlock": "account"
+        },
+        {
+          "uuid": "has_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "account",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account",
+        "fields": [
+          "id",
+          "status",
+          "auth_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{params.member_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.account.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "exists_yes",
+          "value": true,
+          "nextBlock": "pending"
+        },
+        {
+          "uuid": "exists_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "pending",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.account.outputs.data.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "pending"
+              }
+            }
+          ]
+        },
+        "code": "MEMBER_OWNERSHIP_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "epoch"
+    },
+    {
+      "uuid": "epoch",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.account.outputs.data.auth_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "1"
+              }
+            }
+          ]
+        },
+        "code": "MEMBER_OWNERSHIP_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "bindings"
+    },
+    {
+      "uuid": "bindings",
+      "functionName": "count",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account_identifier",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_account_id",
+            "fieldValue": {
+              "template": "{{blocks.account.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ]
+      },
+      "outputs": [
+        "total"
+      ],
+      "nextBlock": "unbound"
+    },
+    {
+      "uuid": "unbound",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.bindings.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 0
+              }
+            }
+          ]
+        },
+        "code": "MEMBER_OWNERSHIP_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "credentials"
+    },
+    {
+      "uuid": "credentials",
+      "functionName": "count",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account_credential",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_account_id",
+            "fieldValue": {
+              "template": "{{blocks.account.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "total"
+      ],
+      "nextBlock": "unused"
+    },
+    {
+      "uuid": "unused",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.credentials.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 0
+              }
+            }
+          ]
+        },
+        "code": "MEMBER_OWNERSHIP_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "valid": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "valid": {
+        "const": true
+      }
+    },
+    "required": [
+      "valid"
+    ],
+    "additionalProperties": false
+  }
+}

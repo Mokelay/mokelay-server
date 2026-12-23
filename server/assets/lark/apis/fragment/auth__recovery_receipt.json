@@ -1,0 +1,184 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__recovery_receipt",
+  "fragment": true,
+  "params": [
+    "scope",
+    "key",
+    "request_hash"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "scope": {
+        "type": "string",
+        "maxLength": 128
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      },
+      "request_hash": {
+        "type": "string",
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "scope",
+      "key",
+      "request_hash"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "reserve"
+    },
+    {
+      "uuid": "reserve",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_begin",
+        "params": {
+          "scope": {
+            "template": "{{params.scope}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "requestHash": {
+            "template": "{{params.request_hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.reserve.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "row"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "row",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_idempotency",
+        "fields": [
+          "result_payload"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "scope_hash",
+            "fieldValue": {
+              "template": "{{params.scope}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "idempotency_key",
+            "fieldValue": {
+              "template": "{{params.key}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "row_exists"
+    },
+    {
+      "uuid": "row_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.row.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RECOVERY_STATE_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "payload_exists"
+    },
+    {
+      "uuid": "payload_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.row.outputs.data.result_payload}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RECOVERY_STATE_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "replay_no": {
+      "replay": false,
+      "payload": null
+    },
+    "payload_exists": {
+      "replay": true,
+      "payload": {
+        "template": "{{blocks.row.outputs.data.result_payload}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "replay": {
+        "type": "boolean"
+      },
+      "payload": {
+        "type": [
+          "object",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "replay",
+      "payload"
+    ],
+    "additionalProperties": false
+  }
+}

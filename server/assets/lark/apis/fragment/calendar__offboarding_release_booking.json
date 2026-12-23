@@ -1,0 +1,260 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__offboarding_release_booking",
+  "fragment": true,
+  "params": [
+    "row",
+    "event",
+    "at",
+    "parties"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "row": {
+        "type": "object"
+      },
+      "event": {
+        "type": "object"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "parties": {
+        "type": "object",
+        "properties": {
+          "offboarding_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "transfer_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "from_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "to_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "actor_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "offboarding_id",
+          "transfer_id",
+          "from_member_id",
+          "to_member_id",
+          "actor_member_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "row",
+      "event",
+      "at",
+      "parties"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "room"
+    },
+    {
+      "uuid": "room",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_room",
+        "fields": [
+          "id",
+          "public_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.row.room_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.room.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "release"
+    },
+    {
+      "uuid": "release",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_booking",
+        "fields": {
+          "state": "released",
+          "decided_at": {
+            "template": "{{params.at}}"
+          },
+          "failure_code": "OFFBOARDING_RELEASED",
+          "row_version": {
+            "template": "{{params.row.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "updated_at": {
+            "template": "{{now}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.row.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": [
+              "confirmed",
+              "pending_approval"
+            ],
+            "conditionType": "IN"
+          },
+          {
+            "group": false,
+            "fieldName": "end_at",
+            "fieldValue": {
+              "template": "{{params.at}}"
+            },
+            "conditionType": "GT"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.row.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "updated"
+    },
+    {
+      "uuid": "updated",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.release.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "activity"
+    },
+    {
+      "uuid": "activity",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__offboarding_activity",
+        "params": {
+          "parties": {
+            "template": "{{params.parties}}"
+          },
+          "calendar_id": {
+            "template": "{{params.event.calendar_id}}"
+          },
+          "event_id": {
+            "template": "{{params.event.id}}"
+          },
+          "action": "booking.offboarding.released",
+          "changes": {
+            "booking_id": {
+              "template": "{{params.row.public_id}}"
+            },
+            "room_id": {
+              "template": "{{blocks.room.outputs.data.public_id}}"
+            },
+            "previous_state": {
+              "template": "{{params.row.state}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "released": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "released": {
+        "const": true
+      }
+    },
+    "required": [
+      "released"
+    ],
+    "additionalProperties": false
+  }
+}

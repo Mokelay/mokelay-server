@@ -1,0 +1,656 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__recovery_submit",
+  "fragment": true,
+  "params": [
+    "flow_id",
+    "contact_challenge_id",
+    "problem_type",
+    "original_identifier",
+    {
+      "key": "tenant_hint"
+    },
+    "details",
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "flow_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "contact_challenge_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "problem_type": {
+        "enum": [
+          "no_channel",
+          "lost_mfa",
+          "account_locked",
+          "wrong_tenant",
+          "other"
+        ]
+      },
+      "original_identifier": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "phone",
+              "email"
+            ]
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 320
+          }
+        },
+        "required": [
+          "kind",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "tenant_hint": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 200
+      },
+      "details": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2000
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "flow_id",
+      "contact_challenge_id",
+      "problem_type",
+      "original_identifier",
+      "tenant_hint",
+      "details",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "browser"
+    },
+    {
+      "uuid": "browser",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_browser",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "hash"
+    },
+    {
+      "uuid": "hash",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__recovery_submission_hash",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "contact_challenge_id": {
+            "template": "{{params.contact_challenge_id}}"
+          },
+          "problem_type": {
+            "template": "{{params.problem_type}}"
+          },
+          "original_identifier": {
+            "template": "{{params.original_identifier}}"
+          },
+          "tenant_hint": {
+            "template": "{{params.tenant_hint}}"
+          },
+          "details": {
+            "template": "{{params.details}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "idem"
+    },
+    {
+      "uuid": "idem",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_begin",
+        "params": {
+          "scope": {
+            "template": "auth.recovery.submit:{{browser.publicId}}:{{params.flow_id}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "requestHash": {
+            "template": "{{blocks.hash.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.idem.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "unavailable"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "contact"
+        }
+      ]
+    },
+    {
+      "uuid": "unavailable",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "RECOVERY_LOOKUP_UNAVAILABLE",
+        "details": {
+          "request_id": {
+            "template": "{{blocks.idem.outputs.result.resource}}"
+          }
+        }
+      },
+      "outputs": [],
+      "nextBlock": "contact"
+    },
+    {
+      "uuid": "contact",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__recovery_contact",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "challenge_id": {
+            "template": "{{params.contact_challenge_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "used"
+    },
+    {
+      "uuid": "used",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.account_recovery_request",
+        "fields": [
+          "public_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "contact_challenge_id",
+            "fieldValue": {
+              "template": "{{blocks.contact.outputs.result.challenge_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "unused"
+    },
+    {
+      "uuid": "unused",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.used.outputs.data}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "CONTACT_NOT_VERIFIED"
+      },
+      "outputs": [],
+      "nextBlock": "uuid"
+    },
+    {
+      "uuid": "uuid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "secret"
+    },
+    {
+      "uuid": "secret",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "token",
+        "bytes": 32
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "lookup"
+    },
+    {
+      "uuid": "lookup",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "hmac",
+        "credentialRef": "lark.auth.lookup",
+        "data": {
+          "template": "auth.recovery.lookup.v1:{{blocks.uuid.outputs.value}}:{{blocks.secret.outputs.value}}"
+        }
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "details"
+    },
+    {
+      "uuid": "details",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__recovery_details",
+        "params": {
+          "original_identifier": {
+            "template": "{{params.original_identifier}}"
+          },
+          "tenant_hint": {
+            "template": "{{params.tenant_hint}}"
+          },
+          "details": {
+            "template": "{{params.details}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "encrypt"
+    },
+    {
+      "uuid": "encrypt",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "encrypt",
+        "credentialRef": "lark.auth.recovery.request",
+        "data": {
+          "template": "{{blocks.details.outputs.result.serialized}}"
+        },
+        "aad": {
+          "template": "auth.recovery.request.v1:{{blocks.uuid.outputs.value}}"
+        }
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "insert"
+    },
+    {
+      "uuid": "insert",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.account_recovery_request",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "flow_id": {
+            "template": "{{blocks.contact.outputs.result.flow.id}}"
+          },
+          "contact_challenge_id": {
+            "template": "{{blocks.contact.outputs.result.challenge_id}}"
+          },
+          "contact_identifier_id": {
+            "template": "{{blocks.contact.outputs.result.identifier_id}}"
+          },
+          "lookup_token_hash": {
+            "template": "{{blocks.lookup.outputs.value}}"
+          },
+          "problem_type": {
+            "template": "{{params.problem_type}}"
+          },
+          "submitted_details_ciphertext": {
+            "template": "{{blocks.encrypt.outputs.value}}",
+            "processors": [
+              {
+                "processor": "binary_codec",
+                "param": {
+                  "from": "utf8",
+                  "to": "bytes"
+                }
+              }
+            ]
+          },
+          "key_ref": "lark.auth.recovery.request",
+          "expires_at": {
+            "template": "{{now}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": 604800
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "flow"
+    },
+    {
+      "uuid": "flow",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow",
+        "fields": {
+          "next_action": "WAIT_APPROVAL"
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.contact.outputs.result.flow.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "queue"
+    },
+    {
+      "uuid": "queue",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__enqueue_recovery_case",
+        "params": {
+          "request_id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_auth_event",
+        "params": {
+          "event_type": "recovery.submitted",
+          "intent": "recovery",
+          "outcome": "pending",
+          "flow_public_id": {
+            "template": "{{params.flow_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_finish",
+        "params": {
+          "scope": {
+            "template": "auth.recovery.submit:{{browser.publicId}}:{{params.flow_id}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "result": "completed",
+          "resource": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "record"
+    },
+    {
+      "uuid": "record",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.account_recovery_request",
+        "fields": [
+          "id",
+          "public_id",
+          "flow_id",
+          "contact_identifier_id",
+          "contact_challenge_id",
+          "lookup_token_hash",
+          "status",
+          "target_tenant_id",
+          "target_account_id",
+          "allowed_action",
+          "required_reviews",
+          "evidence_ref",
+          "decision_summary",
+          "expires_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{blocks.uuid.outputs.value}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "public"
+    },
+    {
+      "uuid": "public",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__recovery_request_public",
+        "params": {
+          "record": {
+            "template": "{{blocks.record.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "request": {
+      "template": "{{blocks.public.outputs.result}}"
+    },
+    "lookup_secret": {
+      "template": "{{blocks.secret.outputs.value}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "request": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "公开随机 ID",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "status": {
+            "type": "string",
+            "description": "公开恢复状态",
+            "enum": [
+              "submitted",
+              "under_review",
+              "approved",
+              "rejected",
+              "fulfilled",
+              "expired"
+            ],
+            "example": "submitted"
+          },
+          "decision_summary": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "允许公开的进度说明",
+                "minLength": 1,
+                "maxLength": 500,
+                "example": "合成测试说明"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "允许公开的进度说明",
+            "example": null
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC 时间",
+            "example": "2026-11-18T10:00:00Z"
+          },
+          "allowed_action": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "审批允许动作",
+                "enum": [
+                  "reset_password",
+                  "replace_phone",
+                  "replace_email",
+                  "reset_mfa",
+                  "emergency_login"
+                ],
+                "example": "reset_password"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "审批允许动作",
+            "example": null
+          },
+          "row_version": {
+            "type": "integer",
+            "description": "提交前读取的 row_version，不匹配返回 409",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "example": 1
+          }
+        },
+        "required": [
+          "request_id",
+          "status",
+          "decision_summary",
+          "expires_at",
+          "allowed_action",
+          "row_version"
+        ],
+        "additionalProperties": false,
+        "description": ""
+      },
+      "lookup_secret": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{43}$"
+      }
+    },
+    "required": [
+      "request",
+      "lookup_secret"
+    ],
+    "additionalProperties": false
+  }
+}

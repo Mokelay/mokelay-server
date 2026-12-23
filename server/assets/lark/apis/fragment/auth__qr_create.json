@@ -1,0 +1,534 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__qr_create",
+  "fragment": true,
+  "params": [
+    "flow_id",
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "flow_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "flow_id",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "browser"
+    },
+    {
+      "uuid": "browser",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_browser",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "flow"
+    },
+    {
+      "uuid": "flow",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow",
+        "fields": [
+          "id",
+          "public_id",
+          "browser_session_id",
+          "intent",
+          "state",
+          "target_tenant_id",
+          "target_account_id",
+          "expires_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.flow_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "browser_session_id",
+            "fieldValue": {
+              "template": "{{browser.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "owned"
+    },
+    {
+      "uuid": "owned",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FLOW_NOT_VISIBLE"
+      },
+      "outputs": [],
+      "nextBlock": "config"
+    },
+    {
+      "uuid": "config",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__qr_configuration",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "configured"
+    },
+    {
+      "uuid": "configured",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.config.outputs.result.url}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "QR_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "hash"
+    },
+    {
+      "uuid": "hash",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__invitation_request_hash",
+        "params": {
+          "request": {
+            "flow_id": {
+              "template": "{{params.flow_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "idem"
+    },
+    {
+      "uuid": "idem",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_begin",
+        "params": {
+          "scope": {
+            "template": "auth.qr.create:{{browser.publicId}}:{{params.flow_id}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "requestHash": {
+            "template": "{{blocks.hash.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.idem.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "secret_unavailable"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "target"
+        }
+      ]
+    },
+    {
+      "uuid": "secret_unavailable",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "QR_SECRET_UNAVAILABLE",
+        "details": {
+          "challenge_id": {
+            "template": "{{blocks.idem.outputs.result.resource}}"
+          }
+        }
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "target",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__qr_target_flow",
+        "params": {
+          "id": {
+            "template": "{{blocks.flow.outputs.data.id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "fresh"
+    },
+    {
+      "uuid": "fresh",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.target.outputs.result.flow.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "started"
+              }
+            }
+          ]
+        },
+        "code": "INVALID_FLOW_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "unselected"
+    },
+    {
+      "uuid": "unselected",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.target.outputs.result.flow.target_account_id}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "INVALID_FLOW_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "expiry"
+    },
+    {
+      "uuid": "expiry",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__qr_expiry",
+        "params": {
+          "at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          },
+          "flow_expires_at": {
+            "template": "{{blocks.target.outputs.result.flow.expires_at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "cancel_old"
+    },
+    {
+      "uuid": "cancel_old",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.qr_login_challenge",
+        "fields": {
+          "status": "cancelled"
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "flow_id",
+            "fieldValue": {
+              "template": "{{blocks.flow.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": [
+              "issued",
+              "scanned",
+              "approved"
+            ],
+            "conditionType": "IN"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "secret"
+    },
+    {
+      "uuid": "secret",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "token",
+        "bytes": 32,
+        "encoding": "base64url"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "create"
+    },
+    {
+      "uuid": "create",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.qr_login_challenge",
+        "idField": "public_id",
+        "fields": {
+          "flow_id": {
+            "template": "{{blocks.flow.outputs.data.id}}"
+          },
+          "scan_secret_hash": {
+            "template": "{{blocks.secret.outputs.value}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "expires_at": {
+            "template": "{{blocks.expiry.outputs.result.expires_at}}"
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_auth_event",
+        "params": {
+          "event_type": "qr.created",
+          "intent": {
+            "template": "{{blocks.flow.outputs.data.intent}}"
+          },
+          "outcome": "success",
+          "flow_public_id": {
+            "template": "{{params.flow_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_finish",
+        "params": {
+          "scope": {
+            "template": "auth.qr.create:{{browser.publicId}}:{{params.flow_id}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "result": "completed",
+          "resource": {
+            "template": "{{blocks.create.outputs.uuid}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "qr"
+    },
+    {
+      "uuid": "qr",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__qr_get",
+        "params": {
+          "challenge_id": {
+            "template": "{{blocks.create.outputs.uuid}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "public"
+    },
+    {
+      "uuid": "public",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__qr_public",
+        "params": {
+          "qr": {
+            "template": "{{blocks.qr.outputs.result.qr}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "challenge": {
+      "template": "{{blocks.public.outputs.result}}"
+    },
+    "scan_payload": {
+      "template": "{{blocks.config.outputs.result.url}}#{{blocks.secret.outputs.value}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "challenge": {
+        "type": "object",
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "公开随机 ID",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "status": {
+            "type": "string",
+            "description": "扫码状态",
+            "enum": [
+              "issued",
+              "scanned",
+              "approved",
+              "consumed",
+              "expired",
+              "cancelled"
+            ],
+            "example": "issued"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "120 秒有效",
+            "example": "2026-11-18T10:00:00Z"
+          },
+          "poll_after_seconds": {
+            "type": "integer",
+            "description": "最短轮询间隔",
+            "minimum": 1,
+            "maximum": 10,
+            "example": 2
+          }
+        },
+        "required": [
+          "challenge_id",
+          "status",
+          "expires_at",
+          "poll_after_seconds"
+        ],
+        "additionalProperties": false,
+        "description": ""
+      },
+      "scan_payload": {
+        "type": "string",
+        "format": "uri",
+        "maxLength": 1200
+      }
+    },
+    "required": [
+      "challenge",
+      "scan_payload"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -376,6 +376,8 @@ function createMokelayOrchestrationHandler(
   const loadApiJson = options.loadApiJson
 
   return createCoreMokelayOrchestrationHandler({
+    authorizeDebug: () => true,
+    publicConfig: { get MOKELAY_APIS_R2_PREFIX() { return process.env.MOKELAY_APIS_R2_PREFIX } },
     ...options,
     blockDefinitions: {
       ...serverBlockDefinitions,
@@ -2172,8 +2174,11 @@ describe('mokelay orchestration API', () => {
       apis: expect.arrayContaining([
         expect.objectContaining({ uuid: 'provision_new_user', fragment: true }),
         expect.objectContaining({ uuid: 'reimbursement_write', fragment: true }),
+        expect.objectContaining({ uuid: 'auth__bootstrap', fragment: true }),
+        expect.objectContaining({ uuid: 'auth__agreements', fragment: true }),
+        expect.objectContaining({ uuid: 'auth__agreement_version', fragment: true }),
       ]),
-      count: 2,
+      count: 2 + JSON.parse(await readFile('server/assets/lark/manifest.json', 'utf8')).assets.filter((asset: { kind: string }) => asset.kind === 'fragment').length,
     })
     expect(fragmentRead.api).toMatchObject({ uuid: 'provision_new_user', fragment: true })
     await expectMokelayError(rootReadResponse, 'API_JSON_NOT_FOUND')

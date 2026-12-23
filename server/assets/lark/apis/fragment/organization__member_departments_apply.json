@@ -1,0 +1,559 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__member_departments_apply",
+  "fragment": true,
+  "params": [
+    "input",
+    {
+      "key": "version"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "departments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "department_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "公开随机UUID，不暴露数据库自增主键"
+                },
+                "is_primary": {
+                  "type": "boolean"
+                },
+                "sort_order": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "department_id",
+                "is_primary",
+                "sort_order"
+              ]
+            },
+            "maxItems": 20,
+            "minItems": 1
+          },
+          "member_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "Organization.member.public_id"
+          }
+        },
+        "required": [
+          "departments",
+          "member_id"
+        ]
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "input",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "target"
+    },
+    {
+      "uuid": "target",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__require_managed_member",
+        "params": {
+          "id": {
+            "template": "{{params.input.member_id}}"
+          },
+          "permission": "organization.member.manage"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "cas"
+    },
+    {
+      "uuid": "cas",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.target.outputs.result.row.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "set"
+    },
+    {
+      "uuid": "set",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__member_departments_set",
+        "params": {
+          "member": {
+            "template": "{{blocks.target.outputs.result.row}}"
+          },
+          "departments": {
+            "template": "{{params.input.departments}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "write"
+    },
+    {
+      "uuid": "write",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.member",
+        "fields": {
+          "updated_at": {
+            "template": "{{now}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.target.outputs.result.row.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "changed"
+    },
+    {
+      "uuid": "changed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.write.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "result"
+    },
+    {
+      "uuid": "result",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.member",
+        "fields": [
+          "id",
+          "public_id",
+          "employee_no",
+          "display_name",
+          "alias",
+          "account_status",
+          "employment_status",
+          "work_email",
+          "work_city",
+          "job_title_id",
+          "job_level_id",
+          "deleted_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.input.member_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "deleted_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "lifecycle"
+    },
+    {
+      "uuid": "lifecycle",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__member_lifecycle_record",
+        "params": {
+          "member_id": {
+            "template": "{{blocks.result.outputs.data.id}}"
+          },
+          "kind": "transfer",
+          "detail": {
+            "departments": {
+              "template": "{{params.input.departments}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "public"
+    },
+    {
+      "uuid": "public",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__member_public",
+        "params": {
+          "row": {
+            "template": "{{blocks.result.outputs.data}}"
+          },
+          "scene": "api"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_management",
+        "params": {
+          "action": "organization.member.departments_updated",
+          "kind": "member",
+          "id": {
+            "template": "{{blocks.result.outputs.data.public_id}}"
+          },
+          "changes": {
+            "version": {
+              "template": "{{blocks.result.outputs.data.row_version}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": 0
+                }
+              ]
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_management",
+        "params": {
+          "event": "organization.member.changed",
+          "kind": "member",
+          "id": {
+            "template": "{{blocks.result.outputs.data.public_id}}"
+          },
+          "payload": {
+            "member_id": {
+              "template": "{{blocks.result.outputs.data.public_id}}"
+            },
+            "reason": "departments_updated",
+            "version": {
+              "template": "{{blocks.result.outputs.data.row_version}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": 0
+                }
+              ]
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "template": "{{blocks.public.outputs.result}}"
+  },
+  "resultSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "description": "Organization.member.public_id"
+      },
+      "employee_no": {
+        "anyOf": [
+          {
+            "type": "string",
+            "description": "工号",
+            "maxLength": 100
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "display_name": {
+        "type": "string",
+        "description": "姓名",
+        "maxLength": 200,
+        "minLength": 1
+      },
+      "alias": {
+        "anyOf": [
+          {
+            "type": "string",
+            "description": "别名",
+            "maxLength": 200
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "account_status": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "active",
+          "frozen",
+          "disabled"
+        ]
+      },
+      "employment_status": {
+        "type": "string",
+        "enum": [
+          "prehire",
+          "active",
+          "leave",
+          "departed"
+        ]
+      },
+      "work_email": {
+        "anyOf": [
+          {
+            "type": "string",
+            "description": "工作邮箱",
+            "maxLength": 320
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "work_city": {
+        "anyOf": [
+          {
+            "type": "string",
+            "description": "工作城市",
+            "maxLength": 100
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "job_title_code": {
+        "anyOf": [
+          {
+            "type": "string",
+            "description": "职务编码",
+            "maxLength": 64
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "job_level_code": {
+        "anyOf": [
+          {
+            "type": "string",
+            "description": "职级编码",
+            "maxLength": 64
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "departments": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "department_id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "公开随机UUID，不暴露数据库自增主键"
+            },
+            "is_primary": {
+              "type": "boolean"
+            },
+            "sort_order": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "department_id",
+            "is_primary",
+            "sort_order"
+          ]
+        },
+        "maxItems": 20,
+        "minItems": 1
+      },
+      "reporting_lines": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "leader_member_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "description": "Organization.member.public_id"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "direct",
+                "dotted"
+              ]
+            }
+          },
+          "required": [
+            "leader_member_id",
+            "kind"
+          ]
+        },
+        "maxItems": 10
+      },
+      "custom_fields": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "field_code": {
+              "type": "string",
+              "description": "字段编码",
+              "maxLength": 100,
+              "minLength": 1
+            },
+            "masked": {
+              "type": "boolean"
+            },
+            "value": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          "required": [
+            "field_code",
+            "masked",
+            "value"
+          ]
+        },
+        "maxItems": 100
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "id",
+      "employee_no",
+      "display_name",
+      "alias",
+      "account_status",
+      "employment_status",
+      "work_email",
+      "work_city",
+      "job_title_code",
+      "job_level_code",
+      "departments",
+      "reporting_lines",
+      "custom_fields",
+      "version"
+    ]
+  }
+}

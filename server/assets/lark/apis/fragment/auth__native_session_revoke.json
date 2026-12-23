@@ -1,0 +1,169 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__native_session_revoke",
+  "fragment": true,
+  "params": [],
+  "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_tenant_exclusive",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "account_barrier"
+    },
+    {
+      "uuid": "account_barrier",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{identity.accountId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "account_exists"
+    },
+    {
+      "uuid": "account_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.account_barrier.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "UNAUTHENTICATED"
+      },
+      "outputs": [],
+      "nextBlock": "identity"
+    },
+    {
+      "uuid": "identity",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_native_session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "revoke"
+    },
+    {
+      "uuid": "revoke",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__revoke_session_family",
+        "params": {
+          "session_id": {
+            "template": "{{identity.sessionId}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          },
+          "reason": "native_logout"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__record_scoped_session_event",
+        "params": {
+          "account_id": {
+            "template": "{{identity.accountPublicId}}"
+          },
+          "context_id": {
+            "template": "{{identity.sessionPublicId}}"
+          },
+          "event_type": "native.revoked",
+          "outcome": "success",
+          "at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "completed": true,
+    "context_id": {
+      "template": "{{identity.sessionPublicId}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "completed": {
+        "const": true
+      },
+      "context_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "completed",
+      "context_id"
+    ],
+    "additionalProperties": false
+  }
+}

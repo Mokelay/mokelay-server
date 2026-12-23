@@ -1,0 +1,267 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__message_change_record",
+  "fragment": true,
+  "params": [
+    "facts",
+    "message",
+    "at",
+    "operation",
+    "event_type"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "facts": {
+        "type": "object"
+      },
+      "message": {
+        "type": "object"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "operation": {
+        "enum": [
+          "messageEdit",
+          "messageRecall"
+        ]
+      },
+      "event_type": {
+        "enum": [
+          "message.edited",
+          "message.recalled"
+        ]
+      }
+    },
+    "required": [
+      "facts",
+      "message",
+      "at",
+      "operation",
+      "event_type"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "event_id"
+    },
+    {
+      "uuid": "event_id",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "audit_id"
+    },
+    {
+      "uuid": "audit_id",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "advance"
+    },
+    {
+      "uuid": "advance",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__message_event_advance",
+        "params": {
+          "conversation": {
+            "template": "{{params.facts.conversation}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "messenger__message_owner_subject",
+          "params": {
+            "conversation_id": {
+              "template": "{{params.facts.conversation.public_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_event",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.event_id.outputs.value}}"
+          },
+          "conversation_id": {
+            "template": "{{params.facts.conversation.id}}"
+          },
+          "message_id": {
+            "template": "{{params.message.id}}"
+          },
+          "event_type": {
+            "template": "{{params.event_type}}"
+          },
+          "resource_version": {
+            "template": "{{params.message.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "payload": {
+            "conversation_id": {
+              "template": "{{params.facts.conversation.public_id}}"
+            },
+            "message_id": {
+              "template": "{{params.message.public_id}}"
+            },
+            "message_seq": {
+              "template": "{{params.message.seq}}"
+            },
+            "version": {
+              "template": "{{params.message.row_version}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": {
+                    "representation": "int64",
+                    "addend": "1"
+                  }
+                }
+              ]
+            },
+            "member_set_version": {
+              "template": "{{params.message.member_set_version}}"
+            },
+            "recipient_count": {
+              "template": "{{params.message.recipient_count}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": 0
+                }
+              ]
+            }
+          },
+          "expires_at": {
+            "template": "{{params.at}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": {
+                  "offsetSeconds": 604800,
+                  "precision": "microsecond"
+                }
+              }
+            ]
+          },
+          "attempts": 0,
+          "event_seq": {
+            "template": "{{params.facts.conversation.next_event_seq}}"
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_audit",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.audit_id.outputs.value}}"
+          },
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "actor_member_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "conversation_id": {
+            "template": "{{params.facts.conversation.id}}"
+          },
+          "action": {
+            "template": "{{params.operation}}"
+          },
+          "request_id": {
+            "template": "{{traceId}}"
+          },
+          "details": {
+            "message_id": {
+              "template": "{{params.message.public_id}}"
+            },
+            "seq": {
+              "template": "{{params.message.seq}}"
+            },
+            "version": {
+              "template": "{{params.message.row_version}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": {
+                    "representation": "int64",
+                    "addend": "1"
+                  }
+                }
+              ]
+            }
+          },
+          "outcome": "success"
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "committed": {
+        "const": true
+      }
+    },
+    "required": [
+      "committed"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "committed": true
+  }
+}

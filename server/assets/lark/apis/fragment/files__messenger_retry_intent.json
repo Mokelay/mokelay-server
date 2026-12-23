@@ -1,0 +1,280 @@
+{
+  "schemaVersion": 2,
+  "module": "files",
+  "uuid": "files__messenger_retry_intent",
+  "fragment": true,
+  "params": [
+    "upload_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "upload_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "upload_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "rows"
+    },
+    {
+      "uuid": "rows",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__upload_rows_read",
+        "params": {
+          "upload_id": {
+            "template": "{{params.upload_id}}"
+          },
+          "owner_tenant_id": {
+            "template": "{{subject.tenantId}}"
+          },
+          "owner_member_id": {
+            "template": "{{subject.memberId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "messenger"
+    },
+    {
+      "uuid": "messenger",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.rows.outputs.result.upload.purpose}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "messenger"
+              }
+            }
+          ]
+        },
+        "code": "FILE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.rows.outputs.result.upload.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.data.at}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "UPLOAD_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "issued"
+    },
+    {
+      "uuid": "issued",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.rows.outputs.result.upload.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "issued"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "issued_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "issued_no",
+          "value": false,
+          "nextBlock": "eligible"
+        }
+      ]
+    },
+    {
+      "uuid": "eligible",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.rows.outputs.result.upload.state}}",
+          "processors": [
+            {
+              "processor": "regex",
+              "param": [
+                "^(uploaded|scanning|processing|ready)$",
+                "test"
+              ]
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "matches"
+    },
+    {
+      "uuid": "matches",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.rows.outputs.result.object.sha256}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.rows.outputs.result.upload.expected_sha256}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "complete"
+    },
+    {
+      "uuid": "complete",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.rows.outputs.result.object.size_bytes}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.rows.outputs.result.upload.expected_bytes}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "proof"
+    },
+    {
+      "uuid": "proof",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "hmac",
+        "credentialRef": "lark.files.verify",
+        "data": {
+          "template": "{{blocks.rows.outputs.result.object.object_key}}"
+        }
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "replay": {
+        "type": "boolean"
+      },
+      "selected": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "replay",
+      "selected"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "issued_yes": {
+      "replay": false,
+      "selected": {}
+    },
+    "proof": {
+      "replay": true,
+      "selected": {
+        "provider_ref": {
+          "template": "lark.files.verify:{{subject.tenantId}}:{{subject.memberId}}:{{blocks.proof.outputs.value}}"
+        },
+        "key": {
+          "template": "{{blocks.rows.outputs.result.object.object_key}}"
+        },
+        "size": {
+          "template": "{{blocks.rows.outputs.result.object.size_bytes}}",
+          "processors": [
+            {
+              "processor": "integer_add",
+              "param": 0
+            }
+          ]
+        },
+        "sha256": {
+          "template": "{{blocks.rows.outputs.result.object.sha256}}"
+        }
+      }
+    }
+  }
+}

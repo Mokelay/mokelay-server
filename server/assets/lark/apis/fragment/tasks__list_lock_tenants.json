@@ -1,0 +1,268 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__list_lock_tenants",
+  "fragment": true,
+  "params": [
+    "list_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "list_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "list_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "facts"
+    },
+    {
+      "uuid": "facts",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_task_list_facts",
+        "args": [
+          {
+            "template": "{{params.list_id}}"
+          }
+        ],
+        "mode": "read",
+        "fields": [
+          "list_id",
+          "public_id",
+          "tenant_id",
+          "tenant_public_id",
+          "owner_member_id",
+          "owner_public_id",
+          "owner_status",
+          "actor_owner",
+          "actor_editor",
+          "actor_viewer"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "facts_exists"
+    },
+    {
+      "uuid": "facts_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.facts.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "LIST_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "same"
+    },
+    {
+      "uuid": "same",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.facts.outputs.data.tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{identity.tenantId}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "same_yes",
+          "value": true,
+          "nextBlock": "local"
+        },
+        {
+          "uuid": "same_no",
+          "value": false,
+          "nextBlock": "ascending"
+        }
+      ]
+    },
+    {
+      "uuid": "local",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_tenant_exclusive",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "ascending",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{identity.tenantId}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "integer",
+                "value": {
+                  "template": "{{blocks.facts.outputs.data.tenant_id}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "ascending_yes",
+          "value": true,
+          "nextBlock": "caller_first"
+        },
+        {
+          "uuid": "ascending_no",
+          "value": false,
+          "nextBlock": "owner_first"
+        }
+      ]
+    },
+    {
+      "uuid": "caller_first",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_tenant_exclusive",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "owner_last"
+    },
+    {
+      "uuid": "owner_last",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_tenant_exclusive",
+        "params": {
+          "tenant_id": {
+            "template": "{{blocks.facts.outputs.data.tenant_id}}"
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "tasks__list_subject",
+          "params": {
+            "list_id": {
+              "template": "{{params.list_id}}"
+            },
+            "subject": "owner"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "owner_first",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_tenant_exclusive",
+        "params": {
+          "tenant_id": {
+            "template": "{{blocks.facts.outputs.data.tenant_id}}"
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "tasks__list_subject",
+          "params": {
+            "list_id": {
+              "template": "{{params.list_id}}"
+            },
+            "subject": "owner"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "caller_last"
+    },
+    {
+      "uuid": "caller_last",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_tenant_exclusive",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "allowed": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "allowed"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "local": {
+      "allowed": true
+    },
+    "owner_last": {
+      "allowed": true
+    },
+    "caller_last": {
+      "allowed": true
+    }
+  }
+}

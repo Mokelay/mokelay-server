@@ -1,0 +1,368 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__policy_update_apply",
+  "fragment": true,
+  "params": [
+    {
+      "key": "input"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "base_visibility": {
+            "enum": [
+              "all",
+              "department",
+              "self"
+            ]
+          },
+          "external_allowed": {
+            "type": "boolean"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "base_visibility",
+          "external_allowed",
+          "expected_version"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "input"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "row",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__policy_row",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "before"
+    },
+    {
+      "uuid": "before",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__policy_public",
+        "params": {
+          "row": {
+            "template": "{{blocks.row.outputs.result.row}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "version"
+    },
+    {
+      "uuid": "version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.before.outputs.result.version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.input.expected_version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "revision"
+    },
+    {
+      "uuid": "revision",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__policy_bump",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "save"
+    },
+    {
+      "uuid": "save",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_directory_policy",
+        "fields": {
+          "base_visibility": {
+            "template": "{{params.input.base_visibility}}"
+          },
+          "external_allowed": {
+            "template": "{{params.input.external_allowed}}"
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.revision.outputs.result.version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "changed"
+    },
+    {
+      "uuid": "changed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.save.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "external"
+    },
+    {
+      "uuid": "external",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.input.external_allowed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "external_yes",
+          "value": true,
+          "nextBlock": "current"
+        },
+        {
+          "uuid": "external_no",
+          "value": false,
+          "nextBlock": "invalidate"
+        }
+      ]
+    },
+    {
+      "uuid": "invalidate",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__invalidate_tenant_requests",
+        "params": {},
+        "writeScope": {
+          "fragmentUuid": "contacts__policy_tenant_subject",
+          "params": {}
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "current",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__policy_row",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "public"
+    },
+    {
+      "uuid": "public",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__policy_public",
+        "params": {
+          "row": {
+            "template": "{{blocks.current.outputs.result.row}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_management",
+        "params": {
+          "action": "contacts.policy.update",
+          "kind": "directory_policy",
+          "id": {
+            "template": "{{blocks.current.outputs.result.row.public_id}}"
+          },
+          "changes": {
+            "before": {
+              "template": "{{blocks.before.outputs.result}}"
+            },
+            "after": {
+              "template": "{{blocks.public.outputs.result}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_management",
+        "params": {
+          "event": "contacts.policy.changed",
+          "kind": "directory_policy",
+          "id": {
+            "template": "{{blocks.current.outputs.result.row.public_id}}"
+          },
+          "payload": {
+            "policy_id": {
+              "template": "{{blocks.current.outputs.result.row.public_id}}"
+            },
+            "version": {
+              "template": "{{blocks.public.outputs.result.version}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "data": {
+      "template": "{{blocks.public.outputs.result}}"
+    },
+    "id": {
+      "template": "{{blocks.current.outputs.result.row.public_id}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "object",
+        "properties": {
+          "base_visibility": {
+            "type": "string",
+            "enum": [
+              "all",
+              "department",
+              "self"
+            ],
+            "description": "基础可见范围",
+            "example": "all"
+          },
+          "external_allowed": {
+            "type": "boolean",
+            "description": "允许外联",
+            "default": true,
+            "example": true
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "策略版本",
+            "example": 1
+          }
+        },
+        "additionalProperties": false,
+        "description": "",
+        "required": [
+          "base_visibility",
+          "external_allowed",
+          "version"
+        ]
+      },
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "data",
+      "id"
+    ],
+    "additionalProperties": false
+  }
+}

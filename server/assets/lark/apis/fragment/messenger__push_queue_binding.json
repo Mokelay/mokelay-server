@@ -1,0 +1,275 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__push_queue_binding",
+  "fragment": true,
+  "params": [
+    "payload",
+    "scope",
+    "binding"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "notification_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "event_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "notification_id",
+          "event_id",
+          "conversation_id"
+        ],
+        "additionalProperties": false
+      },
+      "scope": {
+        "type": "object",
+        "properties": {
+          "member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "participant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "membership_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "member_id",
+          "participant_id",
+          "membership_version"
+        ],
+        "additionalProperties": false
+      },
+      "binding": {
+        "type": "object",
+        "properties": {
+          "public_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "row_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "public_id",
+          "row_version"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload",
+      "scope",
+      "binding"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "uuid"
+    },
+    {
+      "uuid": "uuid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "args": [],
+        "mode": "read",
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "delivery"
+    },
+    {
+      "uuid": "delivery",
+      "functionName": "upsert",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_delivery_job",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "conversation_id": {
+            "template": "{{params.payload.conversation_id}}"
+          },
+          "event_id": {
+            "template": "{{params.payload.event_id}}"
+          },
+          "destination_key": {
+            "template": "push:{{params.payload.notification_id}}:{{params.binding.public_id}}:{{params.binding.row_version}}"
+          },
+          "next_attempt_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "conflictFields": [
+          "event_id",
+          "destination_key"
+        ],
+        "conflictAction": "doNothing"
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "queued"
+    },
+    {
+      "uuid": "queued",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_delivery_job",
+        "fields": [
+          "public_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "event_id",
+            "fieldValue": {
+              "template": "{{params.payload.event_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "destination_key",
+            "fieldValue": {
+              "template": "push:{{params.payload.notification_id}}:{{params.binding.public_id}}:{{params.binding.row_version}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{params.payload.conversation_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "queued_exists"
+    },
+    {
+      "uuid": "queued_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.queued.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "PUSH_SOURCE_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "schedule"
+    },
+    {
+      "uuid": "schedule",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__enqueue_push",
+        "params": {
+          "payload": {
+            "conversation_id": {
+              "template": "{{params.payload.conversation_id}}"
+            },
+            "event_id": {
+              "template": "{{params.payload.event_id}}"
+            },
+            "notification_id": {
+              "template": "{{params.payload.notification_id}}"
+            },
+            "participant_id": {
+              "template": "{{params.scope.participant_id}}"
+            },
+            "membership_version": {
+              "template": "{{params.scope.membership_version}}"
+            },
+            "member_id": {
+              "template": "{{params.scope.member_id}}"
+            },
+            "binding_id": {
+              "template": "{{params.binding.public_id}}"
+            },
+            "binding_version": {
+              "template": "{{params.binding.row_version}}"
+            },
+            "delivery_id": {
+              "template": "{{blocks.queued.outputs.data.public_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "queued": {
+        "const": true
+      }
+    },
+    "required": [
+      "queued"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "queued": true
+  }
+}

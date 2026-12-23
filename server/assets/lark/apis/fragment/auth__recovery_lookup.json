@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__recovery_lookup",
+  "fragment": true,
+  "params": [
+    "request_id",
+    "lookup_secret"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "request_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "lookup_secret": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{43}$"
+      }
+    },
+    "required": [
+      "request_id",
+      "lookup_secret"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "request"
+    },
+    {
+      "uuid": "request",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.account_recovery_request",
+        "fields": [
+          "id",
+          "public_id",
+          "flow_id",
+          "contact_identifier_id",
+          "contact_challenge_id",
+          "lookup_token_hash",
+          "status",
+          "target_tenant_id",
+          "target_account_id",
+          "allowed_action",
+          "required_reviews",
+          "evidence_ref",
+          "decision_summary",
+          "expires_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.request_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "found"
+    },
+    {
+      "uuid": "found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.request.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "REQUEST_NOT_VISIBLE"
+      },
+      "outputs": [],
+      "nextBlock": "verify"
+    },
+    {
+      "uuid": "verify",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "verifyHmac",
+        "credentialRef": "lark.auth.lookup",
+        "data": {
+          "template": "auth.recovery.lookup.v1:{{blocks.request.outputs.data.public_id}}:{{params.lookup_secret}}"
+        },
+        "signature": {
+          "template": "{{blocks.request.outputs.data.lookup_token_hash}}"
+        }
+      },
+      "outputs": [
+        "valid"
+      ],
+      "nextBlock": "secret"
+    },
+    {
+      "uuid": "secret",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.verify.outputs.valid}}"
+        },
+        "code": "REQUEST_NOT_VISIBLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "record": {
+      "template": "{{blocks.request.outputs.data}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "record": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "record"
+    ],
+    "additionalProperties": false
+  }
+}

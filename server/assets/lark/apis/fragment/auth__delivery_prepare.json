@@ -1,0 +1,342 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__delivery_prepare",
+  "fragment": true,
+  "params": [
+    "payload"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "delivery_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "dispatch_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "delivery_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "load"
+    },
+    {
+      "uuid": "load",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__delivery_load",
+        "params": {
+          "payload": {
+            "template": "{{params.payload}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "eligible"
+    },
+    {
+      "uuid": "eligible",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.load.outputs.result.eligible}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "eligible_yes",
+          "value": true,
+          "nextBlock": "reserved"
+        },
+        {
+          "uuid": "eligible_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "decrypt",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "decrypt",
+        "credentialRef": "lark.auth.delivery",
+        "data": {
+          "template": "{{blocks.load.outputs.result.ciphertext}}"
+        },
+        "aad": {
+          "template": "auth.delivery.v1:{{blocks.load.outputs.result.delivery.event_key}}"
+        }
+      },
+      "outputs": [
+        "value",
+        "valid"
+      ],
+      "nextBlock": "decrypted"
+    },
+    {
+      "uuid": "decrypted",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.decrypt.outputs.valid}}"
+        },
+        "code": "DELIVERY_PAYLOAD_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "payload"
+    },
+    {
+      "uuid": "payload",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__delivery_payload",
+        "params": {
+          "cleartext": {
+            "template": "{{blocks.decrypt.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "send"
+    },
+    {
+      "uuid": "send",
+      "functionName": "httpRequest",
+      "inputs": {
+        "targetRef": "lark.auth.delivery",
+        "idempotencyKey": {
+          "template": "{{blocks.load.outputs.result.delivery.event_key}}"
+        },
+        "body": {
+          "event_key": {
+            "template": "{{blocks.load.outputs.result.delivery.event_key}}"
+          },
+          "message": {
+            "template": "{{blocks.payload.outputs.result.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "status",
+        "data",
+        "errorCode"
+      ],
+      "nextBlock": "status"
+    },
+    {
+      "uuid": "status",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.send.outputs.status}}"
+        },
+        "dataType": "number"
+      },
+      "nodes": [
+        {
+          "uuid": "status_200",
+          "value": 200,
+          "nextBlock": "receipt"
+        },
+        {
+          "uuid": "status_202",
+          "value": 202,
+          "nextBlock": "receipt"
+        },
+        {
+          "uuid": "status_failed",
+          "type": "DEFAULT",
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__delivery_receipt_candidate",
+        "params": {
+          "response": {
+            "template": "{{blocks.send.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null,
+      "errorNextBlock": "bad_response"
+    },
+    {
+      "uuid": "bad_response",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__delivery_failure",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "reserved",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.load.outputs.result.delivery.attempt_lease_token}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{job.token}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "DELIVERY_LEASE_LOST"
+      },
+      "outputs": [],
+      "nextBlock": "decrypt"
+    }
+  ],
+  "responses": {
+    "eligible_no": {
+      "delivery_id": {
+        "template": "{{blocks.load.outputs.result.delivery.public_id}}"
+      },
+      "event_key": {
+        "template": "{{blocks.load.outputs.result.delivery.event_key}}"
+      },
+      "attempted": false,
+      "accepted": false,
+      "message_id": null,
+      "error_code": null,
+      "dispatch_version": {
+        "template": "{{blocks.load.outputs.result.delivery.dispatch_version}}"
+      }
+    },
+    "status_failed": {
+      "delivery_id": {
+        "template": "{{blocks.load.outputs.result.delivery.public_id}}"
+      },
+      "event_key": {
+        "template": "{{blocks.load.outputs.result.delivery.event_key}}"
+      },
+      "attempted": true,
+      "accepted": false,
+      "message_id": null,
+      "error_code": "DELIVERY_UNAVAILABLE",
+      "dispatch_version": {
+        "template": "{{blocks.load.outputs.result.delivery.dispatch_version}}"
+      }
+    },
+    "bad_response": {
+      "delivery_id": {
+        "template": "{{blocks.load.outputs.result.delivery.public_id}}"
+      },
+      "event_key": {
+        "template": "{{blocks.load.outputs.result.delivery.event_key}}"
+      },
+      "attempted": true,
+      "accepted": false,
+      "message_id": null,
+      "error_code": "DELIVERY_RESPONSE_INVALID",
+      "dispatch_version": {
+        "template": "{{blocks.load.outputs.result.delivery.dispatch_version}}"
+      }
+    },
+    "receipt": {
+      "delivery_id": {
+        "template": "{{blocks.load.outputs.result.delivery.public_id}}"
+      },
+      "event_key": {
+        "template": "{{blocks.load.outputs.result.delivery.event_key}}"
+      },
+      "attempted": true,
+      "accepted": true,
+      "message_id": {
+        "template": "{{blocks.receipt.outputs.result.message_id}}"
+      },
+      "error_code": null,
+      "dispatch_version": {
+        "template": "{{blocks.load.outputs.result.delivery.dispatch_version}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "delivery_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "event_key": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "attempted": {
+        "type": "boolean"
+      },
+      "accepted": {
+        "type": "boolean"
+      },
+      "message_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 255
+      },
+      "error_code": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 100
+      },
+      "dispatch_version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "delivery_id",
+      "event_key",
+      "attempted",
+      "accepted",
+      "message_id",
+      "error_code",
+      "dispatch_version"
+    ],
+    "additionalProperties": false
+  }
+}

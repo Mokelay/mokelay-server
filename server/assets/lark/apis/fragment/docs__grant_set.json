@@ -1,0 +1,547 @@
+{
+  "schemaVersion": 2,
+  "module": "docs",
+  "uuid": "docs__grant_set",
+  "fragment": true,
+  "params": [
+    "resource_id",
+    "principal",
+    "kind",
+    "source",
+    "role",
+    {
+      "key": "expires"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "resource_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "principal": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "member",
+          "department",
+          "user_group",
+          "chat_group",
+          "tenant"
+        ]
+      },
+      "source": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "pair_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,18}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pair_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,18}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tenant_id",
+          "pair_id",
+          "pair_version"
+        ],
+        "additionalProperties": false
+      },
+      "role": {
+        "type": "string",
+        "enum": [
+          "viewer",
+          "editor",
+          "manager"
+        ]
+      },
+      "expires": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "resource_id",
+      "principal",
+      "kind",
+      "source",
+      "role",
+      "expires"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "args": [],
+        "mode": "read",
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "until"
+    },
+    {
+      "uuid": "until",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.expires}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "until_yes",
+          "value": true,
+          "nextBlock": "future"
+        },
+        {
+          "uuid": "until_no",
+          "value": false,
+          "nextBlock": "current"
+        }
+      ]
+    },
+    {
+      "uuid": "future",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.expires}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "datetime",
+                "operator": "gt",
+                "value": {
+                  "template": "{{blocks.clock.outputs.data.at}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "current",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_acl",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "resource_id",
+            "fieldValue": {
+              "template": "{{params.resource_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "principal_kind",
+            "fieldValue": {
+              "template": "{{params.kind}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "principal_tenant_id",
+            "fieldValue": {
+              "template": "{{params.source.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "principal_public_id",
+            "fieldValue": {
+              "template": "{{params.principal}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.current.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "exists_yes",
+          "value": true,
+          "nextBlock": "change"
+        },
+        {
+          "uuid": "exists_no",
+          "value": false,
+          "nextBlock": "uid"
+        }
+      ]
+    },
+    {
+      "uuid": "change",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_acl",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.current.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "fields": {
+          "role": {
+            "template": "{{params.role}}"
+          },
+          "expires_at": {
+            "template": "{{params.expires}}"
+          },
+          "source_pair_id": {
+            "template": "{{params.source.pair_id}}"
+          },
+          "source_pair_version": {
+            "template": "{{params.source.pair_version}}"
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "increments": {
+          "row_version": "1"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "change_one"
+    },
+    {
+      "uuid": "change_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.change.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "uid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "insert"
+    },
+    {
+      "uuid": "insert",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_acl",
+        "fields": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "resource_id": {
+            "template": "{{params.resource_id}}"
+          },
+          "principal_kind": {
+            "template": "{{params.kind}}"
+          },
+          "principal_tenant_id": {
+            "template": "{{params.source.tenant_id}}"
+          },
+          "principal_public_id": {
+            "template": "{{params.principal}}"
+          },
+          "role": {
+            "template": "{{params.role}}"
+          },
+          "expires_at": {
+            "template": "{{params.expires}}"
+          },
+          "source_pair_id": {
+            "template": "{{params.source.pair_id}}"
+          },
+          "source_pair_version": {
+            "template": "{{params.source.pair_version}}"
+          },
+          "public_id": {
+            "template": "{{blocks.uid.outputs.value}}"
+          }
+        },
+        "idField": "public_id"
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "row",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_acl",
+        "fields": [
+          "id",
+          "public_id",
+          "resource_id",
+          "principal_kind",
+          "principal_tenant_id",
+          "principal_public_id",
+          "role",
+          "expires_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "resource_id",
+            "fieldValue": {
+              "template": "{{params.resource_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "principal_kind",
+            "fieldValue": {
+              "template": "{{params.kind}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "principal_tenant_id",
+            "fieldValue": {
+              "template": "{{params.source.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "principal_public_id",
+            "fieldValue": {
+              "template": "{{params.principal}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "view"
+    },
+    {
+      "uuid": "view",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__grant_item",
+        "params": {
+          "item": {
+            "template": "{{blocks.row.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "principal_kind": {
+        "type": "string",
+        "enum": [
+          "member",
+          "department",
+          "user_group",
+          "chat_group",
+          "tenant"
+        ]
+      },
+      "principal_tenant_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "principal_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "role": {
+        "type": "string",
+        "enum": [
+          "viewer",
+          "editor",
+          "manager"
+        ]
+      },
+      "expires_at": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "id",
+      "principal_kind",
+      "principal_tenant_id",
+      "principal_id",
+      "role",
+      "expires_at",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "template": "{{blocks.view.outputs.result.value}}"
+  }
+}

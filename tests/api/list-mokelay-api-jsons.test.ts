@@ -80,7 +80,11 @@ describe('GET /api/mokelay/list_mokelay_api_jsons', () => {
     expect(response.status).toBe(200)
     expect(body.ok).toBe(true)
     expect(body.data.count).toBe(expectedFileNames.length)
-    expect(body.data.apis.map((api) => `${api.uuid}.json`)).toEqual(expectedFileNames)
+    const expected = (await Promise.all(['mokelay','lark'].map(async app => {
+      const dir = resolve(process.cwd(),'server/assets',app,'apis')
+      return await Promise.all((await readdir(dir)).filter(name=>name.endsWith('.json')).map(async name=>({name,app,uuid:JSON.parse(await readFile(resolve(dir,name),'utf8')).uuid})))
+    }))).flat().sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0)
+    expect(body.data.apis.map(api=>api.uuid)).toEqual(expected.map(api=>api.uuid))
     expect(body.data.apis.some((api) => api.uuid === 'list_mokelay_api_jsons')).toBe(true)
   })
 
@@ -278,4 +282,15 @@ describe('GET /api/mokelay/read_mokelay_layout_json', () => {
     expect(body.ok).toBe(false)
     expect(body.error.code).toBe('API_JSON_NOT_FOUND')
   })
+})
+
+it('reads the Lark business-named policy asset by its unchanged published UUID',async()=>{
+  const manifest=JSON.parse(await readFile(resolve(process.cwd(),'server/assets/lark/manifest.json'),'utf8'))
+  const entry=manifest.http.find((entry:any)=>entry.origin.operationId==='policyUpdate')
+  const asset=manifest.assets.find((asset:any)=>asset.uuid===entry.uuid)
+  expect(asset.path).toBe('apis/contacts_policy_update.json')
+  const response=await fetch(`${baseUrl}/api/mokelay/read_mokelay_api_json?assetApp=lark&uuid=${entry.uuid}`)
+  const body=await response.json()
+  expect(body).toMatchObject({ok:true,data:{api:{uuid:entry.uuid,assetApp:'lark',alias:'发布通讯录策略'}}})
+  expect(body.data.api.blocks.find((block:any)=>block.functionName==='executeFragment').inputs.fragmentUuid).toBe('contacts__policy_update')
 })

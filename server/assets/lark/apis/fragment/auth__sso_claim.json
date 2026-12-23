@@ -1,0 +1,883 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__sso_claim",
+  "fragment": true,
+  "params": [
+    "state",
+    "protocol"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "state": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{43}$"
+      },
+      "protocol": {
+        "enum": [
+          "oidc",
+          "saml"
+        ]
+      }
+    },
+    "required": [
+      "state",
+      "protocol"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "scope"
+    },
+    {
+      "uuid": "scope",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_app_tenant_id",
+        "args": [],
+        "fields": [
+          "current_app_tenant_id"
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_tenant",
+        "params": {
+          "tenant_id": {
+            "template": "{{blocks.scope.outputs.data.current_app_tenant_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "lookup"
+    },
+    {
+      "uuid": "lookup",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.sso_auth_transaction",
+        "fields": [
+          "id",
+          "flow_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "state_hash",
+            "fieldValue": {
+              "template": "{{params.state}}",
+              "processors": [
+                {
+                  "processor": "digest",
+                  "param": "hex"
+                }
+              ]
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.lookup.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "exists_yes",
+          "value": true,
+          "nextBlock": "flow"
+        },
+        {
+          "uuid": "exists_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "flow",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow",
+        "fields": [
+          "id",
+          "public_id",
+          "browser_session_id",
+          "intent",
+          "state",
+          "target_tenant_id",
+          "target_account_id",
+          "first_factor_method",
+          "first_factor_at",
+          "proof_version",
+          "expires_at",
+          "source_context_id",
+          "sso_transaction_public_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.lookup.outputs.data.flow_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "flow_exists"
+    },
+    {
+      "uuid": "flow_exists",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.flow.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "flow_exists_yes",
+          "value": true,
+          "nextBlock": "live"
+        },
+        {
+          "uuid": "flow_exists_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "live",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.flow.outputs.data.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{now}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "live_yes",
+          "value": true,
+          "nextBlock": "fresh"
+        },
+        {
+          "uuid": "live_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "fresh",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.flow.outputs.data.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "started"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "fresh_yes",
+          "value": true,
+          "nextBlock": "transaction"
+        },
+        {
+          "uuid": "fresh_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "transaction",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.sso_auth_transaction",
+        "fields": [
+          "id",
+          "tenant_id",
+          "public_id",
+          "provider_id",
+          "flow_id",
+          "provider_version",
+          "state_hash",
+          "nonce_hash",
+          "pkce_verifier_ref",
+          "saml_request_id",
+          "redirect_uri",
+          "status",
+          "expires_at",
+          "created_at",
+          "consumed_at",
+          "is_test",
+          "test_account_id",
+          "material_ready_at",
+          "verification_token",
+          "verification_until",
+          "verified_binding_id",
+          "verified_binding_version",
+          "verified_account_id",
+          "verified_auth_version",
+          "verified_at",
+          "verified_auth_time",
+          "verified_amr",
+          "verified_acr",
+          "failure_code",
+          "cleanup_completed_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.lookup.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "current_attempt"
+    },
+    {
+      "uuid": "pending",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.transaction.outputs.data.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "pending"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "pending_yes",
+          "value": true,
+          "nextBlock": "expiry"
+        },
+        {
+          "uuid": "pending_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "expiry",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.transaction.outputs.data.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{now}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "expiry_yes",
+          "value": true,
+          "nextBlock": "ready"
+        },
+        {
+          "uuid": "expiry_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "ready",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.transaction.outputs.data.material_ready_at}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "ready_yes",
+          "value": true,
+          "nextBlock": "provider"
+        },
+        {
+          "uuid": "ready_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "provider",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.identity_provider",
+        "fields": [
+          "id",
+          "tenant_id",
+          "public_id",
+          "name",
+          "protocol",
+          "issuer",
+          "client_id",
+          "secret_ref",
+          "metadata",
+          "scope_id",
+          "enabled",
+          "configuration_version",
+          "tested_version",
+          "jit_enabled",
+          "mfa_trust_mapping",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.transaction.outputs.data.provider_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "provider_exists"
+    },
+    {
+      "uuid": "provider_exists",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.provider.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "provider_exists_yes",
+          "value": true,
+          "nextBlock": "protocol"
+        },
+        {
+          "uuid": "provider_exists_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "protocol",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.provider.outputs.data.protocol}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.protocol}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "protocol_yes",
+          "value": true,
+          "nextBlock": "version"
+        },
+        {
+          "uuid": "protocol_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "version",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.provider.outputs.data.configuration_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.transaction.outputs.data.provider_version}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "version_yes",
+          "value": true,
+          "nextBlock": "test"
+        },
+        {
+          "uuid": "version_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "test",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.transaction.outputs.data.is_test}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "test_yes",
+          "value": true,
+          "nextBlock": "prior_claim"
+        },
+        {
+          "uuid": "test_no",
+          "value": false,
+          "nextBlock": "enabled"
+        }
+      ]
+    },
+    {
+      "uuid": "enabled",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.provider.outputs.data.enabled}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "enabled_yes",
+          "value": true,
+          "nextBlock": "tested"
+        },
+        {
+          "uuid": "enabled_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "tested",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.provider.outputs.data.tested_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.provider.outputs.data.configuration_version}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "tested_yes",
+          "value": true,
+          "nextBlock": "prior_claim"
+        },
+        {
+          "uuid": "tested_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "prior_claim",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.transaction.outputs.data.verification_until}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "prior_claim_yes",
+          "value": true,
+          "nextBlock": "claim_expired"
+        },
+        {
+          "uuid": "prior_claim_no",
+          "value": false,
+          "nextBlock": "id"
+        }
+      ]
+    },
+    {
+      "uuid": "claim_expired",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.transaction.outputs.data.verification_until}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "datetime",
+                "value": {
+                  "template": "{{now}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "claim_expired_yes",
+          "value": true,
+          "nextBlock": "id"
+        },
+        {
+          "uuid": "claim_expired_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "id",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "claim"
+    },
+    {
+      "uuid": "claim",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.sso_auth_transaction",
+        "fields": {
+          "verification_token": {
+            "template": "{{blocks.id.outputs.value}}"
+          },
+          "verification_until": {
+            "template": "{{now}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": 30
+              }
+            ]
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.transaction.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": "pending",
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "current_attempt",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.sso_transaction_public_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.transaction.outputs.data.public_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "SSO_TRANSACTION_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "pending"
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "exists_no": {
+      "acquired": false,
+      "transaction": null,
+      "provider": null,
+      "claim_token": null
+    },
+    "flow_exists_no": {
+      "acquired": false,
+      "transaction": null,
+      "provider": null,
+      "claim_token": null
+    },
+    "live_no": {
+      "acquired": false,
+      "transaction": null,
+      "provider": null,
+      "claim_token": null
+    },
+    "fresh_no": {
+      "acquired": false,
+      "transaction": null,
+      "provider": null,
+      "claim_token": null
+    },
+    "pending_no": {
+      "acquired": false,
+      "transaction": null,
+      "provider": null,
+      "claim_token": null
+    },
+    "expiry_no": {
+      "acquired": false,
+      "transaction": null,
+      "provider": null,
+      "claim_token": null
+    },
+    "ready_no": {
+      "acquired": false,
+      "transaction": null,
+      "provider": null,
+      "claim_token": null
+    },
+    "provider_exists_no": {
+      "acquired": false,
+      "transaction": null,
+      "provider": null,
+      "claim_token": null
+    },
+    "protocol_no": {
+      "acquired": false,
+      "transaction": null,
+      "provider": null,
+      "claim_token": null
+    },
+    "version_no": {
+      "acquired": false,
+      "transaction": null,
+      "provider": null,
+      "claim_token": null
+    },
+    "enabled_no": {
+      "acquired": false,
+      "transaction": null,
+      "provider": null,
+      "claim_token": null
+    },
+    "tested_no": {
+      "acquired": false,
+      "transaction": null,
+      "provider": null,
+      "claim_token": null
+    },
+    "claim_expired_no": {
+      "acquired": false,
+      "transaction": null,
+      "provider": null,
+      "claim_token": null
+    },
+    "claim": {
+      "acquired": true,
+      "transaction": {
+        "template": "{{blocks.transaction.outputs.data}}"
+      },
+      "provider": {
+        "template": "{{blocks.provider.outputs.data}}"
+      },
+      "claim_token": {
+        "template": "{{blocks.id.outputs.value}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "acquired": {
+        "type": "boolean"
+      },
+      "transaction": {
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "provider": {
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "claim_token": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "acquired",
+      "transaction",
+      "provider",
+      "claim_token"
+    ],
+    "additionalProperties": false
+  }
+}

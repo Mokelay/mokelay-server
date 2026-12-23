@@ -1,0 +1,276 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__audit_next",
+  "fragment": true,
+  "params": [
+    "total",
+    "rows",
+    "position",
+    "limit",
+    "filter_hash"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "total": {
+        "type": "number",
+        "minimum": 0
+      },
+      "rows": {
+        "type": "array",
+        "maxItems": 100
+      },
+      "position": {
+        "type": "object",
+        "properties": {
+          "audit": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "login": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "last": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "at": {
+                    "type": "string",
+                    "maxLength": 50
+                  },
+                  "source": {
+                    "enum": [
+                      "a",
+                      "l"
+                    ]
+                  },
+                  "event_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "at",
+                  "source",
+                  "event_id"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "audit",
+          "login",
+          "last"
+        ],
+        "additionalProperties": false
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "filter_hash": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      }
+    },
+    "required": [
+      "total",
+      "rows",
+      "position",
+      "limit",
+      "filter_hash"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "more"
+    },
+    {
+      "uuid": "more",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.rows.length}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "more_yes",
+          "value": true,
+          "nextBlock": "tail"
+        },
+        {
+          "uuid": "more_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "tail",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__audit_tail",
+        "params": {
+          "rows": {
+            "template": "{{params.rows}}",
+            "processors": [
+              {
+                "processor": "array_sort",
+                "param": {
+                  "keys": [
+                    {
+                      "pointer": "/at",
+                      "type": "datetime",
+                      "direction": "asc"
+                    },
+                    {
+                      "pointer": "/source",
+                      "type": "string",
+                      "direction": "desc"
+                    },
+                    {
+                      "pointer": "/event_id",
+                      "type": "string",
+                      "direction": "asc"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "encoded"
+    },
+    {
+      "uuid": "encoded",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__audit_cursor_encode",
+        "params": {
+          "audit": {
+            "template": "{{params.position.audit}}"
+          },
+          "login": {
+            "template": "{{params.position.login}}"
+          },
+          "last": {
+            "template": "{{blocks.tail.outputs.result.last}}"
+          },
+          "account_id": {
+            "template": "{{identity.accountPublicId}}"
+          },
+          "context_id": {
+            "template": "{{identity.sessionPublicId}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          },
+          "filter_hash": {
+            "template": "{{params.filter_hash}}"
+          },
+          "expires_at": {
+            "template": "{{blocks.clock.outputs.value}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": 900
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "encrypt"
+    },
+    {
+      "uuid": "encrypt",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "encrypt",
+        "credentialRef": "lark.auth.cursor",
+        "data": {
+          "template": "{{blocks.encoded.outputs.result.value}}"
+        },
+        "aad": {
+          "template": "auth.audit.cursor.v1:{{identity.tenantPublicId}}:{{identity.accountPublicId}}:{{identity.sessionPublicId}}"
+        }
+      },
+      "outputs": [
+        "valid",
+        "value"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "more_no": {
+      "cursor": null
+    },
+    "encrypt": {
+      "cursor": {
+        "template": "{{blocks.encrypt.outputs.value}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "cursor": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 1024
+      }
+    },
+    "required": [
+      "cursor"
+    ],
+    "additionalProperties": false
+  }
+}

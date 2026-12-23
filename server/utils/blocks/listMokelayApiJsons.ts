@@ -1,3 +1,4 @@
+import { applicationReleaseSchema } from 'mokelay-server-core/utils/application-release'
 import { assertAssetApp } from 'mokelay-server-core/utils/app-assets'
 import { mokelayError } from 'mokelay-server-core/utils/mokelay-error'
 import { parseApiJson, type BlockExecutor } from 'mokelay-server-core/utils/orchestration-schema'
@@ -38,12 +39,12 @@ function assetEntry(key: string): MokelayApiAssetEntry | undefined {
   }
 }
 
-export function parseMokelayApiJsonAsset(relativePath: string, value: unknown) {
+export function parseMokelayApiJsonAsset(relativePath: string, value: unknown, declaredUuid?: string) {
   const entry = assetEntry(`mokelay/apis/${relativePath}`)
   if (!entry) {
     throw mokelayError('API_JSON_UUID_INVALID', `API JSON 资产路径 ${relativePath} 无效。`, 400)
   }
-  const apiJsonUuid = entry.uuid
+  const apiJsonUuid = declaredUuid ?? entry.uuid
   let apiJson = value
 
   if (typeof value === 'string') {
@@ -146,6 +147,27 @@ export async function listMokelayApiJsons(fragment: unknown = false, storage?: M
     if (entry && (!assetApp || entry.assetApp === assetApp)) assetsByPath.set(`${entry.assetApp}/${entry.relativePath}`, entry)
   }
 
+  // IDE listing reads the Git asset identity map, including drafts. Execution
+  // still validates the published release status and exact bytes in its loader.
+  const identities = new Map<string, string>()
+  for (const app of new Set([...assetsByPath.values()].map(entry => entry.assetApp))) {
+    const value = await assetStorage.getItem(`${app}/manifest.json`)
+    if (value === undefined || value === null) continue
+    let raw: unknown
+    try { raw = typeof value === 'string' ? JSON.parse(value) : value }
+    catch { throw mokelayError('APPLICATION_RELEASE_INVALID', `应用 ${app} 清单不是合法 JSON。`, 400) }
+    const parsed = applicationReleaseSchema.safeParse(raw)
+    if (!parsed.success || parsed.data.application !== app) throw mokelayError('APPLICATION_RELEASE_INVALID', `应用 ${app} 清单无效。`, 400)
+    const uuids = new Set<string>()
+    for (const asset of parsed.data.assets.filter(asset => ['endpoint', 'fragment'].includes(asset.kind))) {
+      const entry = assetEntry(`${app}/${asset.path}`), key = `${app}/${asset.path}`
+      if (!entry || !asset.uuid || entry.fragment !== (asset.kind === 'fragment') || identities.has(key) || uuids.has(asset.uuid)) {
+        throw mokelayError('APPLICATION_RELEASE_INVALID', `应用 ${app} 清单的 API 标识或路径冲突。`, 400)
+      }
+      identities.set(key, asset.uuid); uuids.add(asset.uuid)
+    }
+  }
+
   const entries = [...assetsByPath.values()].sort((left, right) => (
     left.relativePath < right.relativePath ? -1 : left.relativePath > right.relativePath ? 1 : 0
   ))
@@ -156,11 +178,18 @@ export async function listMokelayApiJsons(fragment: unknown = false, storage?: M
       throw mokelayError('API_JSON_NOT_FOUND', `API JSON 资产 ${entry.relativePath} 不存在。`, 404)
     }
 
+    const uuid = identities.get(`${entry.assetApp}/apis/${entry.relativePath}`) ?? entry.uuid
     return {
-      entry,
-      apiJson: parseMokelayApiJsonAsset(entry.relativePath, value),
+      entry: { ...entry, uuid },
+      apiJson: parseMokelayApiJsonAsset(entry.relativePath, value, uuid),
     }
   }))
+  const seen = new Set<string>()
+  for (const { entry } of assets) {
+    const identity = `${entry.assetApp}/${entry.fragment ? "fragment/" : ""}${entry.uuid}`
+    if (seen.has(identity)) throw mokelayError('API_JSON_INVALID_SCHEMA', `应用内 API 标识重复：${identity}。`, 400)
+    seen.add(identity)
+  }
   assertBuiltInFragmentReferences(assets)
   const apis = assets
     .filter(asset => asset.entry.fragment === selectedFragment)
@@ -179,7 +208,7 @@ export async function listMokelayApiJsons(fragment: unknown = false, storage?: M
  *   "functionName": "listMokelayApiJsons",
  *   "displayName": "列出系统 API JSON",
  *   "category": "asset",
- *   "description": "从 Nitro server assets 的各应用 apis 目录读取内置 API 与 fragment 子目录中的内置 Fragment，并校验引用不会跨到数据库命名空间。",
+ *   "description": "从 Nitro server assets 的各应用 apis 目录读取内置 API 与 fragment 子目录中的内置 Fragment，通过应用清单将业务文件名映射到固定 UUID；无清单时保留文件名标识规则。校验引用不会跨到数据库命名空间。",
  *   "inputs": [
  *     { "key": "assetApp", "type": "string", "required": false, "description": "内置资产所属应用目录。列表省略时列出全部应用，读取详情省略时为 mokelay。" },
  *     { "key": "fragment", "type": "boolean", "required": false, "defaultValue": false, "description": "false 仅列出根目录内置 API；true 仅列出 fragment 子目录内置 Fragment。" }
@@ -191,7 +220,7 @@ export async function listMokelayApiJsons(fragment: unknown = false, storage?: M
  *   "errors": [
  *     { "code": "API_JSON_INVALID_JSON", "description": "资产文件不是合法 JSON。" },
  *     { "code": "API_JSON_INVALID_SCHEMA", "description": "API JSON 不符合编排 schema。" },
- *     { "code": "API_JSON_UUID_MISMATCH", "description": "API JSON uuid 与文件名不一致。" },
+ *     { "code": "API_JSON_UUID_MISMATCH", "description": "API JSON uuid 与清单映射或旧文件名标识不一致。" },
  *     { "code": "API_JSON_NOT_FOUND", "description": "读取到的资产 key 内容为空。" }
  *   ],
  *   "config": [],

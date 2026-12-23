@@ -1,0 +1,740 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__group_create",
+  "fragment": true,
+  "params": [
+    "name",
+    "mode",
+    "member_ids",
+    "idempotency_key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "mode": {
+        "enum": [
+          "dialogue",
+          "topic"
+        ]
+      },
+      "member_ids": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "tenant_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "member_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "display_name": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "required": [
+            "tenant_id",
+            "member_id"
+          ],
+          "additionalProperties": false
+        },
+        "maxItems": 4999
+      },
+      "idempotency_key": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "name",
+      "mode",
+      "member_ids",
+      "idempotency_key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "actor"
+    },
+    {
+      "uuid": "actor",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__messenger_actor_plan",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "partition"
+    },
+    {
+      "uuid": "partition",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__group_target_partition",
+        "params": {
+          "actor": {
+            "template": "{{blocks.actor.outputs.result}}"
+          },
+          "targets": {
+            "template": "{{params.member_ids}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "foreign_plan"
+    },
+    {
+      "uuid": "foreign_plan",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.partition.outputs.result.foreign_targets}}"
+        },
+        "fragmentUuid": "contacts__messenger_target_plan",
+        "params": {
+          "target": {
+            "tenant_id": {
+              "template": "{{iteration.item.tenant_id}}"
+            },
+            "member_id": {
+              "template": "{{iteration.item.member_id}}"
+            }
+          }
+        },
+        "maxItems": 4999
+      },
+      "nodes": [
+        {
+          "uuid": "foreign_plan_done",
+          "value": "done",
+          "nextBlock": "planned_sources"
+        }
+      ]
+    },
+    {
+      "uuid": "planned_sources",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__group_sources",
+        "params": {
+          "actor": {
+            "template": "{{blocks.actor.outputs.result}}"
+          },
+          "members": {
+            "template": "{{blocks.foreign_plan.outputs.results}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "tenants"
+    },
+    {
+      "uuid": "tenants",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.planned_sources.outputs.result.sources}}",
+          "processors": [
+            {
+              "processor": "array_unique",
+              "param": {
+                "keyPointers": [
+                  "/tenant_id"
+                ],
+                "maxItems": 5000
+              }
+            },
+            {
+              "processor": "array_sort",
+              "param": {
+                "keys": [
+                  {
+                    "pointer": "/tenant_id",
+                    "type": "integer"
+                  }
+                ],
+                "maxItems": 5000
+              }
+            }
+          ]
+        },
+        "fragmentUuid": "messenger__creation_tenant_lock",
+        "params": {
+          "source": {
+            "template": "{{iteration.item}}"
+          }
+        },
+        "maxItems": 5000
+      },
+      "nodes": [
+        {
+          "uuid": "tenants_done",
+          "value": "done",
+          "nextBlock": "current_actor"
+        }
+      ]
+    },
+    {
+      "uuid": "pairs",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.foreign_plan.outputs.results}}",
+          "processors": [
+            {
+              "processor": "array_sort",
+              "param": {
+                "keys": [
+                  {
+                    "pointer": "/tenant_id",
+                    "type": "integer"
+                  },
+                  {
+                    "pointer": "/member_id",
+                    "type": "integer"
+                  }
+                ],
+                "maxItems": 5000
+              }
+            }
+          ]
+        },
+        "fragmentUuid": "messenger__creation_pair_lock",
+        "params": {
+          "source": {
+            "template": "{{iteration.item}}"
+          }
+        },
+        "maxItems": 4999
+      },
+      "nodes": [
+        {
+          "uuid": "pairs_done",
+          "value": "done",
+          "nextBlock": "foreign_current"
+        }
+      ]
+    },
+    {
+      "uuid": "current_actor",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__creation_actor",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "pairs"
+    },
+    {
+      "uuid": "foreign_current",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.foreign_plan.outputs.results}}"
+        },
+        "fragmentUuid": "messenger__group_current",
+        "params": {
+          "source": {
+            "template": "{{iteration.item}}"
+          }
+        },
+        "maxItems": 4999
+      },
+      "nodes": [
+        {
+          "uuid": "foreign_current_done",
+          "value": "done",
+          "nextBlock": "local_batches"
+        }
+      ]
+    },
+    {
+      "uuid": "local_batches",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": [
+          0,
+          1000,
+          2000,
+          3000,
+          4000
+        ],
+        "fragmentUuid": "messenger__group_local_batch",
+        "params": {
+          "member_ids": {
+            "template": "{{blocks.partition.outputs.result.local_ids}}"
+          },
+          "offset": {
+            "template": "{{iteration.item}}"
+          }
+        },
+        "maxItems": 5
+      },
+      "nodes": [
+        {
+          "uuid": "local_batches_done",
+          "value": "done",
+          "nextBlock": "local_sources"
+        }
+      ]
+    },
+    {
+      "uuid": "local_sources",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__group_local_results",
+        "params": {
+          "batches": {
+            "template": "{{blocks.local_batches.outputs.results}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "all_sources"
+    },
+    {
+      "uuid": "all_sources",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__group_all_sources",
+        "params": {
+          "actor": {
+            "template": "{{blocks.current_actor.outputs.result}}"
+          },
+          "locals": {
+            "template": "{{blocks.local_sources.outputs.result.sources}}"
+          },
+          "foreign": {
+            "template": "{{blocks.foreign_current.outputs.results}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "keys"
+    },
+    {
+      "uuid": "keys",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__group_keys",
+        "params": {
+          "sources": {
+            "template": "{{blocks.all_sources.outputs.result.sources}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "policy"
+    },
+    {
+      "uuid": "policy",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__policy_current",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "capacity"
+    },
+    {
+      "uuid": "capacity",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.all_sources.outputs.result.sources.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "integer",
+                "value": {
+                  "template": "{{blocks.policy.outputs.result.group_limit}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "GROUP_FULL"
+      },
+      "outputs": [],
+      "nextBlock": "hash"
+    },
+    {
+      "uuid": "hash",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__group_hash",
+        "params": {
+          "name": {
+            "template": "{{params.name}}"
+          },
+          "mode": {
+            "template": "{{params.mode}}"
+          },
+          "keys": {
+            "template": "{{blocks.keys.outputs.result.keys}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "idempotency"
+    },
+    {
+      "uuid": "idempotency",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__idempotency_begin",
+        "params": {
+          "operation": "groupCreate",
+          "key": {
+            "template": "{{params.idempotency_key}}"
+          },
+          "hash": {
+            "template": "{{blocks.hash.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.idempotency.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "replayed"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "insert"
+        }
+      ]
+    },
+    {
+      "uuid": "replayed",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__conversation_get",
+        "params": {
+          "conversation_id": {
+            "template": "{{blocks.idempotency.outputs.result.conversation_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "insert",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__group_insert",
+        "params": {
+          "name": {
+            "template": "{{params.name}}"
+          },
+          "mode": {
+            "template": "{{params.mode}}"
+          },
+          "actor": {
+            "template": "{{blocks.current_actor.outputs.result}}"
+          },
+          "sources": {
+            "template": "{{blocks.all_sources.outputs.result.sources}}"
+          },
+          "member_limit": {
+            "template": "{{blocks.policy.outputs.result.group_limit}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__idempotency_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.idempotency.outputs.result.id}}"
+          },
+          "hash": {
+            "template": "{{blocks.hash.outputs.result.hash}}"
+          },
+          "conversation_id": {
+            "template": "{{blocks.insert.outputs.result.conversation_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "response"
+    },
+    {
+      "uuid": "response",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__conversation_get",
+        "params": {
+          "conversation_id": {
+            "template": "{{blocks.insert.outputs.result.conversation_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "name": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "direct",
+          "self",
+          "group"
+        ]
+      },
+      "governance_kind": {
+        "type": "string",
+        "enum": [
+          "normal",
+          "department",
+          "all_staff",
+          "external"
+        ]
+      },
+      "department_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "mode": {
+        "type": "string",
+        "enum": [
+          "dialogue",
+          "topic"
+        ]
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "active",
+          "dissolved"
+        ]
+      },
+      "owner_tenant_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "external": {
+        "type": "boolean"
+      },
+      "version": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      },
+      "unread_count": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "last_seq": {
+        "type": "string",
+        "pattern": "^[0-9]+$"
+      },
+      "capabilities": {
+        "type": "object",
+        "properties": {
+          "can_send": {
+            "type": "boolean"
+          },
+          "can_edit": {
+            "type": "boolean"
+          },
+          "can_recall": {
+            "type": "boolean"
+          },
+          "can_manage": {
+            "type": "boolean"
+          },
+          "can_export": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "can_send",
+          "can_edit",
+          "can_recall",
+          "can_manage",
+          "can_export"
+        ]
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "name",
+      "kind",
+      "governance_kind",
+      "mode",
+      "status",
+      "owner_tenant_id",
+      "external",
+      "version",
+      "unread_count",
+      "last_seq",
+      "capabilities"
+    ]
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 3
+  },
+  "responses": {
+    "replayed": {
+      "id": {
+        "template": "{{blocks.replayed.outputs.result.id}}"
+      },
+      "name": {
+        "template": "{{blocks.replayed.outputs.result.name}}"
+      },
+      "kind": {
+        "template": "{{blocks.replayed.outputs.result.kind}}"
+      },
+      "governance_kind": {
+        "template": "{{blocks.replayed.outputs.result.governance_kind}}"
+      },
+      "mode": {
+        "template": "{{blocks.replayed.outputs.result.mode}}"
+      },
+      "status": {
+        "template": "{{blocks.replayed.outputs.result.status}}"
+      },
+      "owner_tenant_id": {
+        "template": "{{blocks.replayed.outputs.result.owner_tenant_id}}"
+      },
+      "external": {
+        "template": "{{blocks.replayed.outputs.result.external}}"
+      },
+      "version": {
+        "template": "{{blocks.replayed.outputs.result.version}}"
+      },
+      "unread_count": {
+        "template": "{{blocks.replayed.outputs.result.unread_count}}"
+      },
+      "last_seq": {
+        "template": "{{blocks.replayed.outputs.result.last_seq}}"
+      },
+      "capabilities": {
+        "template": "{{blocks.replayed.outputs.result.capabilities}}"
+      }
+    },
+    "response": {
+      "id": {
+        "template": "{{blocks.response.outputs.result.id}}"
+      },
+      "name": {
+        "template": "{{blocks.response.outputs.result.name}}"
+      },
+      "kind": {
+        "template": "{{blocks.response.outputs.result.kind}}"
+      },
+      "governance_kind": {
+        "template": "{{blocks.response.outputs.result.governance_kind}}"
+      },
+      "mode": {
+        "template": "{{blocks.response.outputs.result.mode}}"
+      },
+      "status": {
+        "template": "{{blocks.response.outputs.result.status}}"
+      },
+      "owner_tenant_id": {
+        "template": "{{blocks.response.outputs.result.owner_tenant_id}}"
+      },
+      "external": {
+        "template": "{{blocks.response.outputs.result.external}}"
+      },
+      "version": {
+        "template": "{{blocks.response.outputs.result.version}}"
+      },
+      "unread_count": {
+        "template": "{{blocks.response.outputs.result.unread_count}}"
+      },
+      "last_seq": {
+        "template": "{{blocks.response.outputs.result.last_seq}}"
+      },
+      "capabilities": {
+        "template": "{{blocks.response.outputs.result.capabilities}}"
+      }
+    }
+  }
+}

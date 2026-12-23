@@ -1,0 +1,364 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__read_projection",
+  "fragment": true,
+  "params": [
+    "facts",
+    {
+      "key": "cursor"
+    },
+    "limit"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "facts": {
+        "type": "object"
+      },
+      "cursor": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 4096
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      }
+    },
+    "required": [
+      "facts",
+      "cursor",
+      "limit"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "page"
+    },
+    {
+      "uuid": "page",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__read_page",
+        "params": {
+          "facts": {
+            "template": "{{params.facts}}"
+          },
+          "cursor": {
+            "template": "{{params.cursor}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "ranges"
+    },
+    {
+      "uuid": "ranges",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_read_range",
+        "fields": [
+          "start_seq",
+          "end_seq"
+        ],
+        "orderBy": [
+          {
+            "fieldName": "start_seq",
+            "direction": "ASC"
+          }
+        ],
+        "page": {
+          "template": "{{blocks.page.outputs.result.page}}"
+        },
+        "pageSize": {
+          "template": "{{params.limit}}"
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{params.facts.conversation.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "participant_id",
+            "fieldValue": {
+              "template": "{{params.facts.actor.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "membership_version",
+            "fieldValue": {
+              "template": "{{params.facts.actor.membership_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "hasNextPage"
+      ],
+      "nextBlock": "unread"
+    },
+    {
+      "uuid": "unread",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__unread_facts",
+        "params": {
+          "conversation_id": {
+            "template": "{{params.facts.conversation.id}}"
+          },
+          "participant_id": {
+            "template": "{{params.facts.actor.id}}"
+          },
+          "membership_version": {
+            "template": "{{params.facts.actor.membership_version}}"
+          },
+          "history_from_seq": {
+            "template": "{{params.facts.epoch.history_from_seq}}"
+          },
+          "unread_from_seq": {
+            "template": "{{params.facts.epoch.unread_from_seq}}"
+          },
+          "retention_days": {
+            "template": "{{params.facts.policy.retention_days}}"
+          },
+          "last_read_seq": {
+            "template": "{{params.facts.personal.last_read_seq}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "more"
+    },
+    {
+      "uuid": "more",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.ranges.outputs.hasNextPage}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "more_yes",
+          "value": true,
+          "nextBlock": "seal"
+        },
+        {
+          "uuid": "more_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "seal",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "encrypt",
+        "credentialRef": "lark.messenger.cursor",
+        "data": {
+          "template": "{{blocks.page.outputs.result.page}}",
+          "processors": [
+            {
+              "processor": "integer_add",
+              "param": 1
+            },
+            "canonical_json"
+          ]
+        },
+        "aad": {
+          "template": "messenger.read.v1:{{identity.sessionPublicId}}:{{identity.tenantPublicId}}:{{identity.memberPublicId}}:{{params.facts.conversation.public_id}}:{{params.facts.actor.membership_version}}:{{params.facts.personal.row_version}}:{{params.limit}}"
+        }
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "value": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "membership_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "last_read_seq": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "unread_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "manual_unread": {
+            "type": "boolean"
+          },
+          "as_of_event_seq": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "ranges": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "start_seq": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,18}$"
+                },
+                "end_seq": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,18}$"
+                }
+              },
+              "required": [
+                "start_seq",
+                "end_seq"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 0,
+            "maxItems": 100
+          },
+          "next_cursor": {
+            "type": "string",
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "conversation_id",
+          "membership_version",
+          "last_read_seq",
+          "unread_count",
+          "manual_unread",
+          "as_of_event_seq",
+          "ranges"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "value"
+    ],
+    "additionalProperties": false
+  },
+  "responses": {
+    "more_no": {
+      "value": {
+        "conversation_id": {
+          "template": "{{params.facts.conversation.public_id}}"
+        },
+        "membership_version": {
+          "template": "{{params.facts.actor.membership_version}}"
+        },
+        "last_read_seq": {
+          "template": "{{params.facts.personal.last_read_seq}}"
+        },
+        "unread_count": {
+          "template": "{{blocks.unread.outputs.result.count}}",
+          "processors": [
+            {
+              "processor": "integer_add",
+              "param": 0
+            }
+          ]
+        },
+        "manual_unread": {
+          "template": "{{params.facts.personal.manual_unread}}"
+        },
+        "as_of_event_seq": {
+          "template": "{{params.facts.conversation.next_event_seq}}",
+          "processors": [
+            {
+              "processor": "integer_add",
+              "param": {
+                "representation": "int64",
+                "addend": "-1"
+              }
+            }
+          ]
+        },
+        "ranges": {
+          "template": "{{blocks.ranges.outputs.datas}}"
+        }
+      }
+    },
+    "seal": {
+      "value": {
+        "conversation_id": {
+          "template": "{{params.facts.conversation.public_id}}"
+        },
+        "membership_version": {
+          "template": "{{params.facts.actor.membership_version}}"
+        },
+        "last_read_seq": {
+          "template": "{{params.facts.personal.last_read_seq}}"
+        },
+        "unread_count": {
+          "template": "{{blocks.unread.outputs.result.count}}",
+          "processors": [
+            {
+              "processor": "integer_add",
+              "param": 0
+            }
+          ]
+        },
+        "manual_unread": {
+          "template": "{{params.facts.personal.manual_unread}}"
+        },
+        "as_of_event_seq": {
+          "template": "{{params.facts.conversation.next_event_seq}}",
+          "processors": [
+            {
+              "processor": "integer_add",
+              "param": {
+                "representation": "int64",
+                "addend": "-1"
+              }
+            }
+          ]
+        },
+        "ranges": {
+          "template": "{{blocks.ranges.outputs.datas}}"
+        },
+        "next_cursor": {
+          "template": "{{blocks.seal.outputs.value}}"
+        }
+      }
+    }
+  }
+}

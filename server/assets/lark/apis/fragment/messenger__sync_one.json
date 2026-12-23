@@ -1,0 +1,512 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__sync_one",
+  "fragment": true,
+  "params": [
+    "target",
+    "limit"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "target": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "membership_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "after_event_seq": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "membership_version",
+          "after_event_seq"
+        ],
+        "additionalProperties": false
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      }
+    },
+    "required": [
+      "target",
+      "limit"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "context"
+    },
+    {
+      "uuid": "context",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__sync_access",
+        "params": {
+          "conversation_id": {
+            "template": "{{params.target.conversation_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "epoch",
+      "errorNextBlock": "denied"
+    },
+    {
+      "uuid": "denied",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{error.code}}",
+          "processors": [
+            {
+              "processor": "schema_check",
+              "param": {
+                "enum": [
+                  "RESOURCE_NOT_FOUND",
+                  "FILE_UNAVAILABLE",
+                  "TENANT_FROZEN",
+                  "CONTACT_UNAVAILABLE"
+                ]
+              }
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": null
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "epoch",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.context.outputs.result.facts.actor.membership_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.target.membership_version}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "epoch_yes",
+          "value": true,
+          "nextBlock": "device"
+        },
+        {
+          "uuid": "epoch_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "device",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__realtime_current_device",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "within"
+    },
+    {
+      "uuid": "within",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.target.after_event_seq}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "integer",
+                "value": {
+                  "template": "{{blocks.context.outputs.result.facts.conversation.next_event_seq}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "within_yes",
+          "value": true,
+          "nextBlock": "end"
+        },
+        {
+          "uuid": "within_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "end",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__sync_end",
+        "params": {
+          "after": {
+            "template": "{{params.target.after_event_seq}}"
+          },
+          "last": {
+            "template": "{{blocks.context.outputs.result.facts.conversation.next_event_seq}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "-1"
+                }
+              }
+            ]
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "events"
+    },
+    {
+      "uuid": "events",
+      "functionName": "list",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_event",
+        "fields": [
+          "public_id",
+          "event_seq",
+          "event_type",
+          "resource_version",
+          "payload",
+          "message_id"
+        ],
+        "orderBy": [
+          {
+            "fieldName": "event_seq",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100,
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{blocks.context.outputs.result.facts.conversation.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_seq",
+            "fieldValue": {
+              "template": "{{params.target.after_event_seq}}"
+            },
+            "conditionType": "GT"
+          },
+          {
+            "group": false,
+            "fieldName": "event_seq",
+            "fieldValue": {
+              "template": "{{blocks.end.outputs.result.through}}"
+            },
+            "conditionType": "LE"
+          },
+          {
+            "group": false,
+            "fieldName": "expires_at",
+            "fieldValue": {
+              "template": "{{blocks.context.outputs.result.at}}"
+            },
+            "conditionType": "GT"
+          }
+        ]
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "complete"
+    },
+    {
+      "uuid": "complete",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.target.after_event_seq}}",
+          "processors": [
+            {
+              "processor": "integer_add",
+              "param": {
+                "representation": "int64",
+                "addend": {
+                  "template": "{{blocks.events.outputs.datas.length}}",
+                  "processors": [
+                    "canonical_json"
+                  ]
+                }
+              }
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.end.outputs.result.through}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "complete_yes",
+          "value": true,
+          "nextBlock": "views"
+        },
+        {
+          "uuid": "complete_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "views",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.events.outputs.datas}}"
+        },
+        "fragmentUuid": "messenger__sync_event",
+        "params": {
+          "event": {
+            "template": "{{iteration.item}}"
+          },
+          "facts": {
+            "template": "{{blocks.context.outputs.result.facts}}"
+          },
+          "at": {
+            "template": "{{blocks.context.outputs.result.at}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "views_done",
+          "value": "done",
+          "nextBlock": "offer"
+        }
+      ]
+    },
+    {
+      "uuid": "offer",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__sync_offer",
+        "params": {
+          "conversation_id": {
+            "template": "{{blocks.context.outputs.result.facts.conversation.id}}"
+          },
+          "participant_id": {
+            "template": "{{blocks.context.outputs.result.facts.actor.id}}"
+          },
+          "membership_version": {
+            "template": "{{blocks.context.outputs.result.facts.actor.membership_version}}"
+          },
+          "device_id": {
+            "template": "{{blocks.device.outputs.result.device_id}}"
+          },
+          "through": {
+            "template": "{{blocks.end.outputs.result.through}}"
+          },
+          "after": {
+            "template": "{{params.target.after_event_seq}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "continuous"
+    },
+    {
+      "uuid": "continuous",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.offer.outputs.result.continuous}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "continuous_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "continuous_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "item": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "item"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0,
+    "mode": "root"
+  },
+  "responses": {
+    "denied": {
+      "item": {
+        "conversation_id": {
+          "template": "{{params.target.conversation_id}}"
+        },
+        "state": "unavailable",
+        "events": [],
+        "has_more": false
+      }
+    },
+    "epoch_no": {
+      "item": {
+        "conversation_id": {
+          "template": "{{params.target.conversation_id}}"
+        },
+        "state": "unavailable",
+        "events": [],
+        "has_more": false
+      }
+    },
+    "within_no": {
+      "item": {
+        "conversation_id": {
+          "template": "{{params.target.conversation_id}}"
+        },
+        "state": "sync_required",
+        "events": [],
+        "has_more": false
+      }
+    },
+    "complete_no": {
+      "item": {
+        "conversation_id": {
+          "template": "{{params.target.conversation_id}}"
+        },
+        "state": "sync_required",
+        "events": [],
+        "has_more": false
+      }
+    },
+    "continuous_no": {
+      "item": {
+        "conversation_id": {
+          "template": "{{params.target.conversation_id}}"
+        },
+        "state": "sync_required",
+        "events": [],
+        "has_more": false
+      }
+    },
+    "continuous_yes": {
+      "item": {
+        "conversation_id": {
+          "template": "{{params.target.conversation_id}}"
+        },
+        "state": "ok",
+        "scanned_through_seq": {
+          "template": "{{blocks.end.outputs.result.through}}"
+        },
+        "has_more": {
+          "template": "{{blocks.end.outputs.result.more}}"
+        },
+        "events": {
+          "template": "{{blocks.views.outputs.results}}",
+          "processors": [
+            {
+              "processor": "array_filter",
+              "param": {
+                "type": "object",
+                "required": [
+                  "include"
+                ],
+                "properties": {
+                  "include": {
+                    "const": true
+                  }
+                }
+              }
+            },
+            {
+              "processor": "array_map",
+              "param": "/value"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

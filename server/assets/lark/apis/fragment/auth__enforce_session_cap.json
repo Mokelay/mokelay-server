@@ -1,0 +1,176 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__enforce_session_cap",
+  "fragment": true,
+  "params": [
+    "account_id",
+    "cap",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "account_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "cap": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "account_id",
+      "cap",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "others"
+    },
+    {
+      "uuid": "others",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.login_session",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_account_id",
+            "fieldValue": {
+              "template": "{{params.account_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "client_kind",
+            "fieldValue": "web",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "browser_session_id",
+            "fieldValue": {
+              "template": "{{browser.id}}"
+            },
+            "conditionType": "NEQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "auth_time",
+            "direction": "ASC"
+          },
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "others_bounded"
+    },
+    {
+      "uuid": "others_bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.others.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "evict"
+    },
+    {
+      "uuid": "evict",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.others.outputs.datas}}"
+        },
+        "fragmentUuid": "auth__evict_session",
+        "params": {
+          "id": {
+            "template": "{{iteration.item.id}}"
+          },
+          "index": {
+            "template": "{{iteration.index}}"
+          },
+          "total": {
+            "template": "{{blocks.others.outputs.total}}"
+          },
+          "cap": {
+            "template": "{{params.cap}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "evict_done",
+          "value": "done",
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "checked": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "checked": {
+        "const": true
+      }
+    },
+    "required": [
+      "checked"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,275 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__star_delete",
+  "fragment": true,
+  "params": [
+    "target",
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "target": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "来源租户公开ID",
+            "example": "10000000-0000-4000-8000-000000000001"
+          },
+          "member_id": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "来源租户内不透明成员公开ID",
+            "example": "member-a1"
+          }
+        },
+        "additionalProperties": false,
+        "description": "",
+        "required": [
+          "tenant_id",
+          "member_id"
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "target",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_security_change",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "target"
+    },
+    {
+      "uuid": "target",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_contact_personal_identity",
+        "args": [
+          {
+            "template": "{{params.target.tenant_id}}"
+          },
+          {
+            "template": "{{params.target.member_id}}"
+          }
+        ],
+        "fields": [
+          "tenant_id",
+          "member_id"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "digest"
+    },
+    {
+      "uuid": "digest",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__request_digest",
+        "params": {
+          "request": {
+            "template": "{{params.target}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__idempotency_begin",
+        "params": {
+          "operation": "starDelete",
+          "target": {
+            "template": "{{params.target.tenant_id}}:{{params.target.member_id}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "hash": {
+            "template": "{{blocks.digest.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "apply"
+        }
+      ]
+    },
+    {
+      "uuid": "apply",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__star_delete_result",
+        "params": {
+          "target": {
+            "template": "{{params.target}}"
+          },
+          "resolved": {
+            "template": "{{blocks.target.outputs.data}}"
+          },
+          "fallback": {
+            "template": "{{blocks.receipt.outputs.result.public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__idempotency_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "operation": "starDelete",
+          "target": {
+            "template": "{{params.target.tenant_id}}:{{params.target.member_id}}"
+          },
+          "hash": {
+            "template": "{{blocks.digest.outputs.result.hash}}"
+          },
+          "result_ref": null,
+          "data": {
+            "template": "{{blocks.apply.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "replay_yes": {
+      "id": {
+        "template": "{{blocks.receipt.outputs.result.data.id}}"
+      },
+      "version": {
+        "template": "{{blocks.receipt.outputs.result.data.version}}"
+      },
+      "replayed": true
+    },
+    "finish": {
+      "id": {
+        "template": "{{blocks.apply.outputs.result.id}}"
+      },
+      "version": {
+        "template": "{{blocks.apply.outputs.result.version}}"
+      },
+      "replayed": {
+        "template": "{{blocks.apply.outputs.result.replayed}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "单对象为对象ID；批量/无对象幂等成功为ct_idempotency公开ID，随后重读列表",
+        "example": "10000000-0000-4000-8000-000000000001"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647,
+        "description": "提交后版本",
+        "example": 1
+      },
+      "replayed": {
+        "type": "boolean",
+        "description": "是否幂等回放",
+        "default": false,
+        "example": false
+      }
+    },
+    "additionalProperties": false,
+    "description": "",
+    "required": [
+      "id",
+      "version",
+      "replayed"
+    ]
+  }
+}

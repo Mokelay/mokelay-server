@@ -1,0 +1,542 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__calendar_room_assignment",
+  "fragment": true,
+  "params": [
+    "assignment",
+    "permission",
+    {
+      "key": "room_id"
+    },
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "assignment": {
+        "type": "object"
+      },
+      "permission": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "room_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "assignment",
+      "permission",
+      "room_id",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "grant_ok"
+    },
+    {
+      "uuid": "grant_ok",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__role_permission",
+        "params": {
+          "assignment_id": {
+            "template": "{{params.assignment.id}}"
+          },
+          "actor_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "permission_id": {
+            "template": "{{params.permission}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "active"
+    },
+    {
+      "uuid": "active",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.grant_ok.outputs.result.matched}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "active_yes",
+          "value": true,
+          "nextBlock": "grant"
+        },
+        {
+          "uuid": "active_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "grant",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.admin_role_grant",
+        "fields": [
+          "scope_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "role_id",
+            "fieldValue": {
+              "template": "{{params.assignment.role_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "permission_id",
+            "fieldValue": {
+              "template": "{{params.permission}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "grant_exists"
+    },
+    {
+      "uuid": "grant_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.grant.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "scope"
+    },
+    {
+      "uuid": "scope",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.scope_set",
+        "fields": [
+          "base_mode",
+          "domain"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.grant.outputs.data.scope_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "scope_exists"
+    },
+    {
+      "uuid": "scope_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.scope.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "rooms"
+    },
+    {
+      "uuid": "rooms",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.scope.outputs.data.domain}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "room"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "rooms_yes",
+          "value": true,
+          "nextBlock": "target"
+        },
+        {
+          "uuid": "rooms_no",
+          "value": false,
+          "nextBlock": "global"
+        }
+      ]
+    },
+    {
+      "uuid": "global",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__scope_is_global",
+        "params": {
+          "scope_id": {
+            "template": "{{blocks.grant.outputs.data.scope_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "target",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.room_id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "target_yes",
+          "value": true,
+          "nextBlock": "membership"
+        },
+        {
+          "uuid": "target_no",
+          "value": false,
+          "nextBlock": "all"
+        }
+      ]
+    },
+    {
+      "uuid": "membership",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.scope_room",
+        "fields": [
+          "effect"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "scope_id",
+            "fieldValue": {
+              "template": "{{blocks.grant.outputs.data.scope_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "target_id",
+            "fieldValue": {
+              "template": "{{params.room_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "rule"
+    },
+    {
+      "uuid": "rule",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.membership.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "rule_yes",
+          "value": true,
+          "nextBlock": "include"
+        },
+        {
+          "uuid": "rule_no",
+          "value": false,
+          "nextBlock": "default"
+        }
+      ]
+    },
+    {
+      "uuid": "include",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.membership.outputs.data.effect}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "include"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "include_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "include_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "default",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.scope.outputs.data.base_mode}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "all"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "default_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "default_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "all",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.scope.outputs.data.base_mode}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "all"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "all_yes",
+          "value": true,
+          "nextBlock": "exclusion"
+        },
+        {
+          "uuid": "all_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "exclusion",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.scope_room",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "scope_id",
+            "fieldValue": {
+              "template": "{{blocks.grant.outputs.data.scope_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "effect",
+            "fieldValue": "exclude",
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "allowed": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "allowed"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "active_no": {
+      "allowed": false
+    },
+    "include_yes": {
+      "allowed": true
+    },
+    "include_no": {
+      "allowed": false
+    },
+    "default_yes": {
+      "allowed": true
+    },
+    "default_no": {
+      "allowed": false
+    },
+    "all_no": {
+      "allowed": false
+    },
+    "global": {
+      "allowed": {
+        "template": "{{blocks.global.outputs.result.matched}}"
+      }
+    },
+    "exclusion": {
+      "allowed": {
+        "template": "{{blocks.exclusion.outputs.data}}",
+        "processors": [
+          "not_null",
+          {
+            "processor": "compare",
+            "param": {
+              "operator": "eq",
+              "type": "strict",
+              "value": false
+            }
+          }
+        ]
+      }
+    }
+  }
+}

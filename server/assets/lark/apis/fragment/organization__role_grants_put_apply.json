@@ -1,0 +1,422 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__role_grants_put_apply",
+  "fragment": true,
+  "params": [
+    "input",
+    "grants",
+    "row",
+    {
+      "key": "version"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "grants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "permission_code": {
+                  "type": "string",
+                  "description": "权限编码",
+                  "maxLength": 160,
+                  "minLength": 1
+                },
+                "scope_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "公开随机UUID，不暴露数据库自增主键"
+                }
+              },
+              "required": [
+                "permission_code",
+                "scope_id"
+              ]
+            },
+            "maxItems": 200
+          },
+          "role_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "公开随机UUID，不暴露数据库自增主键"
+          }
+        },
+        "required": [
+          "grants",
+          "role_id"
+        ]
+      },
+      "grants": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "permission_id": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "scope_id": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          "required": [
+            "permission_id",
+            "scope_id"
+          ],
+          "additionalProperties": false
+        },
+        "maxItems": 200
+      },
+      "row": {
+        "type": "object"
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "input",
+      "grants",
+      "row",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "version"
+    },
+    {
+      "uuid": "version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.row.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "integer",
+                "value": {
+                  "template": "{{params.version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "write"
+    },
+    {
+      "uuid": "write",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.admin_role",
+        "fields": {
+          "row_version": {
+            "template": "{{params.row.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          },
+          "updated_at": {
+            "template": "{{now}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.row.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.row.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "updated"
+    },
+    {
+      "uuid": "updated",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.write.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "old_grants"
+    },
+    {
+      "uuid": "old_grants",
+      "functionName": "delete",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.admin_role_grant",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "role_id",
+            "fieldValue": {
+              "template": "{{params.row.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "row",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.admin_role",
+        "fields": [
+          "id",
+          "public_id",
+          "code",
+          "name",
+          "kind",
+          "enabled",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.row.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "write_grants"
+    },
+    {
+      "uuid": "write_grants",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{params.grants}}"
+        },
+        "fragmentUuid": "organization__role_grant_insert",
+        "params": {
+          "role_id": {
+            "template": "{{blocks.row.outputs.data.id}}"
+          },
+          "grant": {
+            "template": "{{iteration.item}}"
+          }
+        },
+        "maxItems": 200
+      },
+      "nodes": [
+        {
+          "uuid": "write_grants_done",
+          "value": "done",
+          "nextBlock": "public"
+        }
+      ]
+    },
+    {
+      "uuid": "public",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__role_public",
+        "params": {
+          "row": {
+            "template": "{{blocks.row.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_management",
+        "params": {
+          "action": "organization.role.grants_put",
+          "kind": "admin_role",
+          "id": {
+            "template": "{{blocks.row.outputs.data.public_id}}"
+          },
+          "changes": {
+            "template": "{{blocks.public.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_management",
+        "params": {
+          "event": "organization.role.changed",
+          "kind": "admin_role",
+          "id": {
+            "template": "{{blocks.row.outputs.data.public_id}}"
+          },
+          "payload": {
+            "role_id": {
+              "template": "{{blocks.row.outputs.data.public_id}}"
+            },
+            "version": {
+              "template": "{{blocks.row.outputs.data.row_version}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": 0
+                }
+              ]
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "template": "{{blocks.public.outputs.result}}"
+  },
+  "resultSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "公开随机UUID，不暴露数据库自增主键"
+      },
+      "code": {
+        "type": "string",
+        "description": "角色编码",
+        "maxLength": 100,
+        "minLength": 1
+      },
+      "name": {
+        "type": "string",
+        "description": "角色名称",
+        "maxLength": 200,
+        "minLength": 1
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "super",
+          "system",
+          "custom"
+        ]
+      },
+      "enabled": {
+        "type": "boolean"
+      },
+      "grants": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "permission_code": {
+              "type": "string",
+              "description": "权限编码",
+              "maxLength": 160,
+              "minLength": 1
+            },
+            "scope_id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "公开随机UUID，不暴露数据库自增主键"
+            }
+          },
+          "required": [
+            "permission_code",
+            "scope_id"
+          ]
+        },
+        "maxItems": 200
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "id",
+      "code",
+      "name",
+      "kind",
+      "enabled",
+      "grants",
+      "version"
+    ]
+  }
+}

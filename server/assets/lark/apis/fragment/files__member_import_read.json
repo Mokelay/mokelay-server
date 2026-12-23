@@ -1,0 +1,302 @@
+{
+  "schemaVersion": 2,
+  "module": "files",
+  "uuid": "files__member_import_read",
+  "fragment": true,
+  "params": [
+    "object_id",
+    "uploader_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "object_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "uploader_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "object_id",
+      "uploader_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "source"
+    },
+    {
+      "uuid": "source",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__member_import_source",
+        "params": {
+          "object_id": {
+            "template": "{{params.object_id}}"
+          },
+          "uploader_id": {
+            "template": "{{params.uploader_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "versioned"
+    },
+    {
+      "uuid": "versioned",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.source.outputs.result.object.version_key}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "versioned_yes",
+          "value": true,
+          "nextBlock": "read_version"
+        },
+        {
+          "uuid": "versioned_no",
+          "value": false,
+          "nextBlock": "read_plain"
+        }
+      ]
+    },
+    {
+      "uuid": "read_version",
+      "functionName": "getObject",
+      "inputs": {
+        "providerRef": "lark.files.private",
+        "objectKey": {
+          "template": "{{blocks.source.outputs.result.object.object_key}}"
+        },
+        "versionKey": {
+          "template": "{{blocks.source.outputs.result.object.version_key}}"
+        },
+        "expectedSha256": {
+          "template": "{{blocks.source.outputs.result.object.sha256}}"
+        },
+        "maxBytes": 2097152,
+        "encoding": "utf8"
+      },
+      "outputs": [
+        "content",
+        "sizeBytes",
+        "sha256",
+        "versionKey",
+        "errorCode"
+      ],
+      "nextBlock": "transport_version"
+    },
+    {
+      "uuid": "check_version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.read_version.outputs.errorCode}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "FILE_NOT_READY"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "read_plain",
+      "functionName": "getObject",
+      "inputs": {
+        "providerRef": "lark.files.private",
+        "objectKey": {
+          "template": "{{blocks.source.outputs.result.object.object_key}}"
+        },
+        "expectedSha256": {
+          "template": "{{blocks.source.outputs.result.object.sha256}}"
+        },
+        "maxBytes": 2097152,
+        "encoding": "utf8"
+      },
+      "outputs": [
+        "content",
+        "sizeBytes",
+        "sha256",
+        "versionKey",
+        "errorCode"
+      ],
+      "nextBlock": "transport_plain"
+    },
+    {
+      "uuid": "check_plain",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.read_plain.outputs.errorCode}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "FILE_NOT_READY"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "transport_version",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.read_version.outputs.errorCode}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": "OK"
+            }
+          ]
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "transport_version_OBJECT_UNAVAILABLE",
+          "value": "OBJECT_UNAVAILABLE",
+          "nextBlock": "retry_source"
+        },
+        {
+          "uuid": "transport_version_OBJECT_TIMEOUT",
+          "value": "OBJECT_TIMEOUT",
+          "nextBlock": "retry_source"
+        },
+        {
+          "uuid": "transport_version_default",
+          "type": "DEFAULT",
+          "nextBlock": "check_version"
+        }
+      ]
+    },
+    {
+      "uuid": "transport_plain",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.read_plain.outputs.errorCode}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": "OK"
+            }
+          ]
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "transport_plain_OBJECT_UNAVAILABLE",
+          "value": "OBJECT_UNAVAILABLE",
+          "nextBlock": "retry_source"
+        },
+        {
+          "uuid": "transport_plain_OBJECT_TIMEOUT",
+          "value": "OBJECT_TIMEOUT",
+          "nextBlock": "retry_source"
+        },
+        {
+          "uuid": "transport_plain_default",
+          "type": "DEFAULT",
+          "nextBlock": "check_plain"
+        }
+      ]
+    },
+    {
+      "uuid": "retry_source",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "IMPORT_SOURCE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "source": {
+        "type": "object",
+        "properties": {
+          "object": {
+            "type": "object"
+          },
+          "upload": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "object",
+          "upload"
+        ],
+        "additionalProperties": false
+      },
+      "content": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "source",
+      "content"
+    ],
+    "additionalProperties": false
+  },
+  "responses": {
+    "check_version": {
+      "source": {
+        "template": "{{blocks.source.outputs.result}}"
+      },
+      "content": {
+        "template": "{{blocks.read_version.outputs.content}}"
+      }
+    },
+    "check_plain": {
+      "source": {
+        "template": "{{blocks.source.outputs.result}}"
+      },
+      "content": {
+        "template": "{{blocks.read_plain.outputs.content}}"
+      }
+    },
+    "retry_source": {
+      "source": {
+        "template": "{{blocks.source.outputs.result}}"
+      },
+      "content": ""
+    }
+  }
+}

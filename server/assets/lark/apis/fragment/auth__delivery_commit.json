@@ -1,0 +1,780 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__delivery_commit",
+  "fragment": true,
+  "params": [
+    "payload",
+    "prepared"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "delivery_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "dispatch_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "delivery_id"
+        ],
+        "additionalProperties": false
+      },
+      "prepared": {
+        "type": "object",
+        "properties": {
+          "delivery_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "event_key": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "attempted": {
+            "type": "boolean"
+          },
+          "accepted": {
+            "type": "boolean"
+          },
+          "message_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 255
+          },
+          "error_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100
+          },
+          "dispatch_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "delivery_id",
+          "event_key",
+          "attempted",
+          "accepted",
+          "message_id",
+          "error_code",
+          "dispatch_version"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload",
+      "prepared"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "load"
+    },
+    {
+      "uuid": "load",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__delivery_load",
+        "params": {
+          "payload": {
+            "template": "{{params.payload}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "same_delivery"
+    },
+    {
+      "uuid": "same_delivery",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.prepared.delivery_id}}",
+          "processors": [
+            {
+              "processor": "equals",
+              "param": {
+                "template": "{{blocks.load.outputs.result.delivery.public_id}}"
+              }
+            }
+          ]
+        },
+        "code": "DELIVERY_PAYLOAD_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "same_event"
+    },
+    {
+      "uuid": "same_event",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.prepared.event_key}}",
+          "processors": [
+            {
+              "processor": "equals",
+              "param": {
+                "template": "{{blocks.load.outputs.result.delivery.event_key}}"
+              }
+            }
+          ]
+        },
+        "code": "DELIVERY_PAYLOAD_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "current_dispatch"
+    },
+    {
+      "uuid": "eligible",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.load.outputs.result.eligible}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "eligible_yes",
+          "value": true,
+          "nextBlock": "attempted"
+        },
+        {
+          "uuid": "eligible_no",
+          "value": false,
+          "nextBlock": "already_done"
+        }
+      ]
+    },
+    {
+      "uuid": "attempted",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.prepared.attempted}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "attempted_yes",
+          "value": true,
+          "nextBlock": "accepted"
+        },
+        {
+          "uuid": "attempted_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "accepted",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.prepared.accepted}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "accepted_yes",
+          "value": true,
+          "nextBlock": "accept"
+        },
+        {
+          "uuid": "accepted_no",
+          "value": false,
+          "nextBlock": "fail"
+        }
+      ]
+    },
+    {
+      "uuid": "accept",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_delivery",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.delivery_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "fields": {
+          "status": "accepted",
+          "provider_message_id": {
+            "template": "{{params.prepared.message_id}}"
+          },
+          "last_error_code": null
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "kind"
+    },
+    {
+      "uuid": "kind",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.load.outputs.result.delivery.kind}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "kind_otp",
+          "value": "otp",
+          "nextBlock": "clear_otp"
+        },
+        {
+          "uuid": "kind_default",
+          "type": "DEFAULT",
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "supersede",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_challenge",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "flow_id",
+            "fieldValue": {
+              "template": "{{blocks.load.outputs.result.delivery.flow_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "purpose",
+            "fieldValue": {
+              "template": "{{blocks.challenge_lookup.outputs.data.purpose}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.load.outputs.result.delivery.challenge_id}}"
+            },
+            "conditionType": "NEQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": "sent",
+            "conditionType": "EQ"
+          }
+        ],
+        "fields": {
+          "status": "superseded"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "sent"
+    },
+    {
+      "uuid": "sent",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_challenge",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.load.outputs.result.delivery.challenge_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": [
+              "pending",
+              "failed",
+              "sent"
+            ],
+            "conditionType": "IN"
+          }
+        ],
+        "fields": {
+          "status": "sent",
+          "sent_at": {
+            "template": "{{now}}"
+          }
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "fail",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_delivery",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.delivery_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "fields": {
+          "status": "failed",
+          "last_error_code": {
+            "template": "{{params.prepared.error_code}}"
+          }
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "failed_kind"
+    },
+    {
+      "uuid": "failed_kind",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.load.outputs.result.delivery.kind}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "failed_kind_otp",
+          "value": "otp",
+          "nextBlock": "failed_challenge"
+        },
+        {
+          "uuid": "failed_kind_default",
+          "type": "DEFAULT",
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "failed_challenge",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_challenge",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.load.outputs.result.delivery.challenge_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": [
+              "pending",
+              "failed"
+            ],
+            "conditionType": "IN"
+          }
+        ],
+        "fields": {
+          "status": "failed"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "already_done",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.load.outputs.result.delivery.status}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "already_done_accepted",
+          "value": "accepted",
+          "nextBlock": null
+        },
+        {
+          "uuid": "already_done_delivered",
+          "value": "delivered",
+          "nextBlock": null
+        },
+        {
+          "uuid": "already_done_expired",
+          "value": "expired",
+          "nextBlock": null
+        },
+        {
+          "uuid": "already_done_default",
+          "type": "DEFAULT",
+          "nextBlock": "expire"
+        }
+      ]
+    },
+    {
+      "uuid": "expire",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_delivery",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.delivery_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "fields": {
+          "status": "expired",
+          "payload_ciphertext": null,
+          "key_ref": null
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "challenge_lookup",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_challenge",
+        "fields": [
+          "purpose"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.load.outputs.result.delivery.challenge_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "supersede"
+    },
+    {
+      "uuid": "current_dispatch",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.load.outputs.result.current}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "current_dispatch_yes",
+          "value": true,
+          "nextBlock": "prepared_dispatch"
+        },
+        {
+          "uuid": "current_dispatch_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "prepared_dispatch",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.prepared.dispatch_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.load.outputs.result.delivery.dispatch_version}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "prepared_dispatch_yes",
+          "value": true,
+          "nextBlock": "had_attempt"
+        },
+        {
+          "uuid": "prepared_dispatch_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "had_attempt",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.prepared.attempted}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "had_attempt_yes",
+          "value": true,
+          "nextBlock": "current_attempt"
+        },
+        {
+          "uuid": "had_attempt_no",
+          "value": false,
+          "nextBlock": "eligible"
+        }
+      ]
+    },
+    {
+      "uuid": "current_attempt",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.load.outputs.result.delivery.attempt_lease_token}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{job.token}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "current_attempt_yes",
+          "value": true,
+          "nextBlock": "eligible"
+        },
+        {
+          "uuid": "current_attempt_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "clear_otp",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_delivery",
+        "fields": {
+          "payload_ciphertext": null,
+          "key_ref": null
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.load.outputs.result.delivery.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "challenge_lookup"
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "attempted_no": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "kind_default": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "sent": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "already_done_accepted": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "already_done_delivered": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "already_done_expired": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "expire": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "failed_kind_default": {
+      "job": {
+        "state": "retry",
+        "code": {
+          "template": "{{params.prepared.error_code}}"
+        },
+        "delaySeconds": 2
+      }
+    },
+    "failed_challenge": {
+      "job": {
+        "state": "retry",
+        "code": {
+          "template": "{{params.prepared.error_code}}"
+        },
+        "delaySeconds": 2
+      }
+    },
+    "current_dispatch_no": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "prepared_dispatch_no": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "current_attempt_no": {
+      "job": {
+        "state": "success"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "job": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "const": "success"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "const": "retry"
+              },
+              "code": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Z0-9_]{0,99}$"
+              },
+              "delaySeconds": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 3600
+              }
+            },
+            "required": [
+              "state",
+              "code",
+              "delaySeconds"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "required": [
+      "job"
+    ],
+    "additionalProperties": false
+  }
+}

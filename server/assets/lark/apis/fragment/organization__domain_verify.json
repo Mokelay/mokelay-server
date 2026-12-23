@@ -1,0 +1,262 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__domain_verify",
+  "fragment": true,
+  "params": [
+    "input",
+    "key",
+    {
+      "key": "version"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "domain_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "公开随机UUID，不暴露数据库自增主键"
+          }
+        },
+        "required": [
+          "domain_id"
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 128
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "input",
+      "key",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "probe"
+    },
+    {
+      "uuid": "probe",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__domain_probe",
+        "params": {
+          "input": {
+            "template": "{{params.input}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "version": {
+            "template": "{{params.version}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.probe.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "dns"
+        }
+      ]
+    },
+    {
+      "uuid": "dns",
+      "functionName": "dnsLookup",
+      "inputs": {
+        "resolverRef": "lark.organization.domain_txt",
+        "name": {
+          "template": "_mokelay-verification.{{blocks.probe.outputs.result.row.domain}}"
+        },
+        "recordType": "TXT"
+      },
+      "outputs": [
+        "records",
+        "errorCode"
+      ],
+      "nextBlock": "available"
+    },
+    {
+      "uuid": "available",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.dns.outputs.errorCode}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "DOMAIN_DNS_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "match"
+    },
+    {
+      "uuid": "match",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__domain_match",
+        "params": {
+          "matching": {
+            "template": "{{blocks.dns.outputs.records}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "const": {
+                    "template": "{{blocks.probe.outputs.result.token}}"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "commit"
+    },
+    {
+      "uuid": "commit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__domain_verify_commit",
+        "params": {
+          "domain_id": {
+            "template": "{{params.input.domain_id}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "hash": {
+            "template": "{{blocks.probe.outputs.result.hash}}"
+          },
+          "observed_version": {
+            "template": "{{blocks.probe.outputs.result.row.row_version}}"
+          },
+          "verified": {
+            "template": "{{blocks.match.outputs.result.verified}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "responses": {
+    "replay_yes": {
+      "template": "{{blocks.probe.outputs.result.data}}"
+    },
+    "commit": {
+      "template": "{{blocks.commit.outputs.result}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "公开随机UUID，不暴露数据库自增主键"
+      },
+      "domain": {
+        "type": "string",
+        "description": "小写域名",
+        "maxLength": 255,
+        "minLength": 1
+      },
+      "purpose": {
+        "type": "string",
+        "enum": [
+          "login",
+          "email",
+          "custom_host"
+        ]
+      },
+      "verification_status": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "verified",
+          "failed"
+        ]
+      },
+      "txt_record_hint": {
+        "type": "string",
+        "description": "DNS TXT记录名与值说明",
+        "maxLength": 300
+      },
+      "verified_at": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "id",
+      "domain",
+      "purpose",
+      "verification_status",
+      "txt_record_hint",
+      "verified_at",
+      "version"
+    ]
+  }
+}

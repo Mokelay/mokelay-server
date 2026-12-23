@@ -1,0 +1,426 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__attendee_remove",
+  "fragment": true,
+  "params": [
+    "command",
+    "key",
+    "if_match"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "command": {
+        "type": "object",
+        "properties": {
+          "identity": {
+            "type": "object",
+            "properties": {
+              "tenant_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "member_id": {
+                "type": "string",
+                "maxLength": 100
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "tenant_id",
+              "member_id"
+            ]
+          },
+          "event_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "identity",
+          "event_id"
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "if_match": {
+        "type": "string",
+        "pattern": "^\"[1-9][0-9]{0,9}\"$"
+      }
+    },
+    "required": [
+      "command",
+      "key",
+      "if_match"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_tenant_exclusive",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "access"
+    },
+    {
+      "uuid": "access",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__event_access",
+        "params": {
+          "event_id": {
+            "template": "{{params.command.event_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "permission"
+    },
+    {
+      "uuid": "permission",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.can_edit}}"
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__request_begin",
+        "params": {
+          "operation": "attendeeRemove",
+          "target_key": {
+            "template": "{{params.command.event_id}}"
+          },
+          "tenant_id": {
+            "template": "{{blocks.access.outputs.result.tenant_id}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replayed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "active"
+        }
+      ]
+    },
+    {
+      "uuid": "active",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.event.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "active"
+              }
+            }
+          ]
+        },
+        "code": "EVENT_CANCELLED"
+      },
+      "outputs": [],
+      "nextBlock": "version"
+    },
+    {
+      "uuid": "version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.if_match}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "\"{{blocks.access.outputs.result.row_version}}\""
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "roster"
+    },
+    {
+      "uuid": "roster",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_calendar_attendee_facts",
+        "mode": "read",
+        "fields": [
+          "attendee_id",
+          "tenant_id",
+          "tenant_public_id",
+          "member_id",
+          "member_public_id",
+          "display_name",
+          "account_status",
+          "participation",
+          "response",
+          "left_at",
+          "row_version"
+        ],
+        "args": [
+          {
+            "template": "{{params.command.event_id}}"
+          }
+        ],
+        "limit": 1000
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "person"
+    },
+    {
+      "uuid": "person",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.roster.outputs.datas}}"
+        },
+        "maxItems": 1000,
+        "fragmentUuid": "calendar__attendee_match",
+        "params": {
+          "item": {
+            "template": "{{iteration.item}}"
+          },
+          "identity": {
+            "template": "{{params.command.identity}}"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "person_done",
+          "value": "done",
+          "nextBlock": "locate"
+        }
+      ]
+    },
+    {
+      "uuid": "locate",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__attendee_target",
+        "params": {
+          "matches": {
+            "template": "{{blocks.person.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_map",
+                "param": "/value"
+              },
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "write"
+    },
+    {
+      "uuid": "write",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__respond_owned",
+        "params": {
+          "event": {
+            "template": "{{blocks.access.outputs.result.event}}"
+          },
+          "person": {
+            "template": "{{blocks.locate.outputs.result}}"
+          },
+          "response": "left",
+          "scope": "all",
+          "original_key": ""
+        },
+        "writeScope": {
+          "fragmentUuid": "calendar__event_subject",
+          "params": {
+            "event_id": {
+              "template": "{{params.command.event_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__request_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "result": {
+            "id": {
+              "template": "{{params.command.event_id}}"
+            },
+            "version": {
+              "template": "{{blocks.write.outputs.result.version}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "replayed": {
+        "type": "boolean"
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "version",
+      "replayed"
+    ]
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0,
+    "mode": "root"
+  },
+  "responses": {
+    "replay_yes": {
+      "id": {
+        "template": "{{blocks.receipt.outputs.result.result.id}}"
+      },
+      "version": {
+        "template": "{{blocks.receipt.outputs.result.result.version}}"
+      },
+      "replayed": true
+    },
+    "finish": {
+      "id": {
+        "template": "{{params.command.event_id}}"
+      },
+      "version": {
+        "template": "{{blocks.write.outputs.result.version}}"
+      },
+      "replayed": false
+    }
+  }
+}

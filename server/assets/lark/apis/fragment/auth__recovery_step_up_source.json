@@ -1,0 +1,352 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__recovery_step_up_source",
+  "fragment": true,
+  "params": [
+    "intent",
+    {
+      "key": "source_context_id"
+    },
+    "expires_at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "intent": {
+        "type": "string"
+      },
+      "source_context_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "intent",
+      "source_context_id",
+      "expires_at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "step_up"
+    },
+    {
+      "uuid": "step_up",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.intent}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "step_up"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "step_up_yes",
+          "value": true,
+          "nextBlock": "source_present"
+        },
+        {
+          "uuid": "step_up_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "source_present",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.source_context_id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "source_present_yes",
+          "value": true,
+          "nextBlock": "session"
+        },
+        {
+          "uuid": "source_present_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "exact_source"
+    },
+    {
+      "uuid": "exact_source",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.source_context_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{identity.sessionPublicId}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "UNAUTHENTICATED"
+      },
+      "outputs": [],
+      "nextBlock": "source"
+    },
+    {
+      "uuid": "source",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.login_session",
+        "fields": [
+          "recovery_request_id",
+          "absolute_expires_at",
+          "auth_method",
+          "auth_level"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.source_context_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "browser_session_id",
+            "fieldValue": {
+              "template": "{{browser.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_account_id",
+            "fieldValue": {
+              "template": "{{identity.accountId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "source_exists"
+    },
+    {
+      "uuid": "source_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.source.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "UNAUTHENTICATED"
+      },
+      "outputs": [],
+      "nextBlock": "emergency"
+    },
+    {
+      "uuid": "emergency",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.source.outputs.data.recovery_request_id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "emergency_yes",
+          "value": true,
+          "nextBlock": "method"
+        },
+        {
+          "uuid": "emergency_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "method",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.source.outputs.data.auth_method}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "password+totp"
+              }
+            }
+          ]
+        },
+        "code": "MFA_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "strength"
+    },
+    {
+      "uuid": "strength",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.source.outputs.data.auth_level}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "admin_mfa"
+              }
+            }
+          ]
+        },
+        "code": "MFA_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "expiry"
+    },
+    {
+      "uuid": "expiry",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__earlier_deadline",
+        "params": {
+          "first": {
+            "template": "{{params.expires_at}}"
+          },
+          "second": {
+            "template": "{{blocks.source.outputs.data.absolute_expires_at}}",
+            "processors": [
+              "datetime_normalize"
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "step_up_no": {
+      "request_id": null,
+      "expires_at": {
+        "template": "{{params.expires_at}}"
+      }
+    },
+    "source_present_no": {
+      "request_id": null,
+      "expires_at": {
+        "template": "{{params.expires_at}}"
+      }
+    },
+    "emergency_no": {
+      "request_id": null,
+      "expires_at": {
+        "template": "{{params.expires_at}}"
+      }
+    },
+    "expiry": {
+      "request_id": {
+        "template": "{{blocks.source.outputs.data.recovery_request_id}}"
+      },
+      "expires_at": {
+        "template": "{{blocks.expiry.outputs.result.value}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "request_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "request_id",
+      "expires_at"
+    ],
+    "additionalProperties": false
+  }
+}

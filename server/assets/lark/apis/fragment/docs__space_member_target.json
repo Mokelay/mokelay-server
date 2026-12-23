@@ -1,0 +1,403 @@
+{
+  "schemaVersion": 2,
+  "module": "docs",
+  "uuid": "docs__space_member_target",
+  "fragment": true,
+  "params": [
+    "target",
+    "role"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "target": {
+        "type": "object",
+        "properties": {
+          "member_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "member_id",
+          "tenant_id"
+        ],
+        "additionalProperties": false
+      },
+      "role": {
+        "enum": [
+          "viewer",
+          "editor",
+          "manager"
+        ]
+      }
+    },
+    "required": [
+      "target",
+      "role"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "local"
+    },
+    {
+      "uuid": "local",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.target.tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{identity.tenantPublicId}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "local_yes",
+          "value": true,
+          "nextBlock": "lock"
+        },
+        {
+          "uuid": "local_no",
+          "value": false,
+          "nextBlock": "lower"
+        }
+      ]
+    },
+    {
+      "uuid": "lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_tenant_exclusive",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "local_member"
+    },
+    {
+      "uuid": "local_member",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__docs_space_member_local",
+        "params": {
+          "public_id": {
+            "template": "{{params.target.member_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "lower",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.role}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": "manager"
+              }
+            }
+          ]
+        },
+        "code": "EXTERNAL_ROLE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "peer"
+    },
+    {
+      "uuid": "peer",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__docs_space_member_peer",
+        "params": {
+          "target": {
+            "template": "{{params.target}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "order"
+    },
+    {
+      "uuid": "order",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__tenant_order",
+        "params": {
+          "tenant_id": {
+            "template": "{{blocks.peer.outputs.result.tenant_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "locks"
+    },
+    {
+      "uuid": "locks",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.order.outputs.result.tenants}}"
+        },
+        "maxItems": 2,
+        "fragmentUuid": "contacts__lock_target_tenant",
+        "params": {
+          "tenant_id": {
+            "template": "{{iteration.item}}"
+          },
+          "mutation": true
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "locks_done",
+          "value": "done",
+          "nextBlock": "policy"
+        }
+      ]
+    },
+    {
+      "uuid": "policy",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_policy",
+        "fields": [
+          "external_collab_allowed"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "policy_exists"
+    },
+    {
+      "uuid": "policy_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.policy.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "enabled"
+    },
+    {
+      "uuid": "enabled",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.policy.outputs.data.external_collab_allowed}}"
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "pair"
+    },
+    {
+      "uuid": "pair",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__docs_space_member_pair",
+        "params": {
+          "target": {
+            "template": "{{params.target}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "verified"
+    },
+    {
+      "uuid": "verified",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__docs_space_member_peer",
+        "params": {
+          "target": {
+            "template": "{{params.target}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "same_tenant"
+    },
+    {
+      "uuid": "same_tenant",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.verified.outputs.result.tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{blocks.peer.outputs.result.tenant_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "same_member"
+    },
+    {
+      "uuid": "same_member",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.verified.outputs.result.member_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{blocks.peer.outputs.result.member_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "member_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "member_tenant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "source_pair_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "source_pair_version": {
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "member_id",
+      "member_tenant_id",
+      "source_pair_id",
+      "source_pair_version"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "local_member": {
+      "member_id": {
+        "template": "{{blocks.local_member.outputs.result.id}}"
+      },
+      "member_tenant_id": {
+        "template": "{{identity.tenantId}}"
+      },
+      "source_pair_id": null,
+      "source_pair_version": null
+    },
+    "same_member": {
+      "member_id": {
+        "template": "{{blocks.peer.outputs.result.member_id}}"
+      },
+      "member_tenant_id": {
+        "template": "{{blocks.peer.outputs.result.tenant_id}}"
+      },
+      "source_pair_id": {
+        "template": "{{blocks.pair.outputs.result.row.id}}"
+      },
+      "source_pair_version": {
+        "template": "{{blocks.pair.outputs.result.row.row_version}}"
+      }
+    }
+  }
+}

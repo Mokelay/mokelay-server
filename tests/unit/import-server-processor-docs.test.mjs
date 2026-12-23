@@ -87,7 +87,8 @@ describe('collectServerProcessorDocs', () => {
     const docs = await collectServerProcessorDocs()
     const functionNames = docs.map((doc) => doc.function_name)
 
-    expect(docs).toHaveLength(20)
+    expect(docs).toHaveLength(60)
+    expect(functionNames).toEqual(expect.arrayContaining(['object_merge', 'array_slice', 'text_match', 'domain_normalize', 'timezone_check', 'array_unique', 'graph_check', 'contact_normalize', 'binary_codec', 'canonical_json', 'json_parse', 'compare', 'url_path', 'url_query', 'datetime_diff', 'digest', 'datetime_normalize', 'schema_check', 'array_map', 'array_filter', 'crdt_merge', 'crdt_diff', 'crdt_reset', 'content_block_projection', 'content_text_projection', 'time_availability', 'schedule_calculate', 'range_merge', 'recurrence_expand', 'policy_evaluate', 'tree_patch', 'tree_reindex']))
     expect(functionNames).toContain('integer_add')
     expect(functionNames).toContain('decimal_fixed')
     expect(functionNames).toContain('trim')

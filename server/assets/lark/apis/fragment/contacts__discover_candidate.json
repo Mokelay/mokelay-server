@@ -1,0 +1,588 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__discover_candidate",
+  "fragment": true,
+  "params": [
+    {
+      "key": "kind"
+    },
+    {
+      "key": "lookup"
+    },
+    {
+      "key": "auth_hash"
+    },
+    {
+      "key": "candidate"
+    },
+    {
+      "key": "locks"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "kind": {
+        "enum": [
+          "phone",
+          "email"
+        ]
+      },
+      "lookup": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "auth_hash": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{43}$"
+      },
+      "candidate": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "tenant_public_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "member_public_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "tenant_id",
+          "member_id",
+          "tenant_public_id",
+          "member_public_id"
+        ],
+        "additionalProperties": false
+      },
+      "locks": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        },
+        "maxItems": 128
+      }
+    },
+    "required": [
+      "kind",
+      "lookup",
+      "auth_hash",
+      "candidate",
+      "locks"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "lock_set"
+    },
+    {
+      "uuid": "lock_set",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__permission_any",
+        "params": {
+          "matches": {
+            "template": "{{params.locks}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "tenant_id": {
+                      "const": {
+                        "template": "{{params.candidate.tenant_id}}"
+                      }
+                    },
+                    "locked": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "tenant_id",
+                    "locked"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "locked"
+    },
+    {
+      "uuid": "locked",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.lock_set.outputs.result.allowed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "locked_yes",
+          "value": true,
+          "nextBlock": "facts"
+        },
+        {
+          "uuid": "locked_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "facts",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__discovery_identity",
+        "params": {
+          "kind": {
+            "template": "{{params.kind}}"
+          },
+          "lookup": {
+            "template": "{{params.lookup}}"
+          },
+          "auth_hash": {
+            "template": "{{params.auth_hash}}"
+          },
+          "target": {
+            "tenant_id": {
+              "template": "{{params.candidate.tenant_public_id}}"
+            },
+            "member_id": {
+              "template": "{{params.candidate.member_public_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "present"
+    },
+    {
+      "uuid": "present",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.facts.outputs.result.facts}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "present_yes",
+          "value": true,
+          "nextBlock": "peer"
+        },
+        {
+          "uuid": "present_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "peer",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__subject_card",
+        "params": {},
+        "readScope": {
+          "fragmentUuid": "contacts__discovery_subject",
+          "params": {
+            "kind": {
+              "template": "{{params.kind}}"
+            },
+            "lookup": {
+              "template": "{{params.lookup}}"
+            },
+            "auth_hash": {
+              "template": "{{params.auth_hash}}"
+            },
+            "target": {
+              "tenant_id": {
+                "template": "{{params.candidate.tenant_public_id}}"
+              },
+              "member_id": {
+                "template": "{{params.candidate.member_public_id}}"
+              }
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "available"
+    },
+    {
+      "uuid": "available",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.peer.outputs.result.available}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "available_yes",
+          "value": true,
+          "nextBlock": "allowed"
+        },
+        {
+          "uuid": "available_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "allowed",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.peer.outputs.result.external_allowed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "allowed_yes",
+          "value": true,
+          "nextBlock": "proof"
+        },
+        {
+          "uuid": "allowed_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "proof",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__discovery_proof_issue",
+        "params": {
+          "kind": {
+            "template": "{{params.kind}}"
+          },
+          "lookup": {
+            "template": "{{params.lookup}}"
+          },
+          "auth_hash": {
+            "template": "{{params.auth_hash}}"
+          },
+          "target": {
+            "template": "{{blocks.peer.outputs.result.data.identity}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "card"
+    },
+    {
+      "uuid": "card",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__discovery_card",
+        "params": {
+          "facts": {
+            "template": "{{blocks.facts.outputs.result.facts}}"
+          },
+          "card": {
+            "template": "{{blocks.peer.outputs.result.data}}"
+          },
+          "extra": {
+            "discovery_proof": {
+              "template": "{{blocks.proof.outputs.result.proof}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "locked_no": {
+      "matched": false,
+      "data": null
+    },
+    "present_no": {
+      "matched": false,
+      "data": null
+    },
+    "available_no": {
+      "matched": false,
+      "data": null
+    },
+    "allowed_no": {
+      "matched": false,
+      "data": null
+    },
+    "card": {
+      "matched": true,
+      "data": {
+        "template": "{{blocks.card.outputs.result.data}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "matched": {
+        "type": "boolean"
+      },
+      "data": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "identity": {
+                "type": "object",
+                "properties": {
+                  "tenant_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "来源租户公开ID",
+                    "example": "10000000-0000-4000-8000-000000000001"
+                  },
+                  "member_id": {
+                    "type": "string",
+                    "maxLength": 100,
+                    "description": "来源租户内不透明成员公开ID",
+                    "example": "member-a1"
+                  }
+                },
+                "additionalProperties": false,
+                "description": "",
+                "required": [
+                  "tenant_id",
+                  "member_id"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "授权组织姓名",
+                "example": "示例文本"
+              },
+              "display_name": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "本人备注优先的显示名",
+                "example": "示例文本"
+              },
+              "organization": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "对外可见组织名",
+                "example": "示例文本"
+              },
+              "avatar_url": {
+                "type": "string",
+                "maxLength": 700,
+                "description": "授权同源头像URL或空串",
+                "example": ""
+              },
+              "external": {
+                "type": "boolean",
+                "description": "是否外部成员",
+                "default": false,
+                "example": false
+              },
+              "departments": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 4096,
+                  "description": "仅可见完整部门路径；最多16层，不截断部门名",
+                  "example": "示例文本"
+                },
+                "maxItems": 100,
+                "description": ""
+              },
+              "job_title": {
+                "type": "string",
+                "maxLength": 200,
+                "description": "授权职务",
+                "example": "示例文本"
+              },
+              "work_email": {
+                "type": "string",
+                "maxLength": 320,
+                "description": "授权邮箱",
+                "example": "demo@example.test"
+              },
+              "phone_display": {
+                "type": "string",
+                "maxLength": 40,
+                "description": "仅遮罩或授权显示值",
+                "example": "+86 138****0000"
+              },
+              "field_modes": {
+                "type": "object",
+                "properties": {
+                  "work_email": {
+                    "type": "string",
+                    "enum": [
+                      "visible",
+                      "masked",
+                      "hidden"
+                    ],
+                    "description": "字段返回模式",
+                    "example": "visible"
+                  },
+                  "phone_display": {
+                    "type": "string",
+                    "enum": [
+                      "visible",
+                      "masked",
+                      "hidden"
+                    ],
+                    "description": "字段返回模式",
+                    "example": "visible"
+                  },
+                  "departments": {
+                    "type": "string",
+                    "enum": [
+                      "visible",
+                      "masked",
+                      "hidden"
+                    ],
+                    "description": "字段返回模式",
+                    "example": "visible"
+                  }
+                },
+                "additionalProperties": false,
+                "description": "",
+                "required": [
+                  "work_email",
+                  "phone_display",
+                  "departments"
+                ]
+              },
+              "capabilities": {
+                "type": "object",
+                "properties": {
+                  "can_message": {
+                    "type": "boolean",
+                    "description": "可发消息",
+                    "default": false,
+                    "example": false
+                  },
+                  "can_call": {
+                    "type": "boolean",
+                    "description": "音视频适配器可用且允许",
+                    "default": false,
+                    "example": false
+                  },
+                  "can_okr": {
+                    "type": "boolean",
+                    "description": "OKR适配器可用",
+                    "default": false,
+                    "example": false
+                  },
+                  "can_request": {
+                    "type": "boolean",
+                    "description": "可申请联系",
+                    "default": false,
+                    "example": false
+                  },
+                  "can_star": {
+                    "type": "boolean",
+                    "description": "可星标",
+                    "default": false,
+                    "example": false
+                  },
+                  "can_manage": {
+                    "type": "boolean",
+                    "description": "有管理权限",
+                    "default": false,
+                    "example": false
+                  }
+                },
+                "additionalProperties": false,
+                "description": "",
+                "required": [
+                  "can_message",
+                  "can_call",
+                  "can_okr",
+                  "can_request",
+                  "can_star",
+                  "can_manage"
+                ]
+              },
+              "relationship_version": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647,
+                "description": "有效外部联系pair版本，解除联系时回传",
+                "example": 1
+              },
+              "discovery_proof": {
+                "type": "string",
+                "maxLength": 2048,
+                "description": "精确发现响应专用；签名绑定调用者、目标、渠道与5分钟截止；不含标识明文",
+                "example": "demo-proof"
+              }
+            },
+            "additionalProperties": false,
+            "description": "",
+            "required": [
+              "identity",
+              "name",
+              "display_name",
+              "organization",
+              "external",
+              "capabilities",
+              "field_modes"
+            ]
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "matched",
+      "data"
+    ],
+    "additionalProperties": false
+  }
+}

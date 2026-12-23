@@ -1,0 +1,344 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__contact_index_source",
+  "fragment": true,
+  "params": [
+    "account_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "account_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "account_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "worker"
+    },
+    {
+      "uuid": "worker",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{job.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "contacts.channel_sync"
+              }
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "phase"
+    },
+    {
+      "uuid": "phase",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{job.phase}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "commit"
+              }
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "account"
+    },
+    {
+      "uuid": "account",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account",
+        "fields": [
+          "id",
+          "member_id",
+          "status"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.account_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.account.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "exists_yes",
+          "value": true,
+          "nextBlock": "closed"
+        },
+        {
+          "uuid": "exists_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "closed",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.account.outputs.data.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "closed"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "closed_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "closed_no",
+          "value": false,
+          "nextBlock": "proof"
+        }
+      ]
+    },
+    {
+      "uuid": "proof",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_contact_account_channels",
+        "args": [
+          {
+            "template": "{{params.account_id}}"
+          }
+        ],
+        "fields": [
+          "kind",
+          "normalized_hmac",
+          "verified_at"
+        ],
+        "limit": 3
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "bounded"
+    },
+    {
+      "uuid": "bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.proof.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 2
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "channels"
+    },
+    {
+      "uuid": "channels",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": [
+          "phone",
+          "email"
+        ],
+        "fragmentUuid": "auth__contact_index_kind",
+        "params": {
+          "kind": {
+            "template": "{{iteration.item}}"
+          },
+          "rows": {
+            "template": "{{blocks.proof.outputs.datas}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": {
+                        "template": "{{iteration.item}}"
+                      }
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "channels_done",
+          "value": "done",
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "exists_no": {
+      "member_id": null,
+      "channels": []
+    },
+    "closed_yes": {
+      "member_id": {
+        "template": "{{blocks.account.outputs.data.member_id}}"
+      },
+      "channels": [
+        {
+          "kind": "phone",
+          "hash": null,
+          "verified_at": null
+        },
+        {
+          "kind": "email",
+          "hash": null,
+          "verified_at": null
+        }
+      ]
+    },
+    "channels_done": {
+      "member_id": {
+        "template": "{{blocks.account.outputs.data.member_id}}"
+      },
+      "channels": {
+        "template": "{{blocks.channels.outputs.results}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "member_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "channels": {
+        "type": "array",
+        "maxItems": 2,
+        "items": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "phone",
+                "email"
+              ]
+            },
+            "hash": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "verified_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "kind",
+            "hash",
+            "verified_at"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "member_id",
+      "channels"
+    ],
+    "additionalProperties": false
+  }
+}

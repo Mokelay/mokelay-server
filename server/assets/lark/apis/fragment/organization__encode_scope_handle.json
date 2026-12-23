@@ -1,0 +1,173 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__encode_scope_handle",
+  "fragment": true,
+  "params": [
+    "scope_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "scope_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "scope_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "scope"
+    },
+    {
+      "uuid": "scope",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.scope_set",
+        "fields": [
+          "id",
+          "row_version",
+          "domain"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.scope_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.scope.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "INVALID_PROVIDER_CONFIGURATION"
+      },
+      "outputs": [],
+      "nextBlock": "people"
+    },
+    {
+      "uuid": "people",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.scope.outputs.data.domain}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "people"
+              }
+            }
+          ]
+        },
+        "code": "INVALID_PROVIDER_CONFIGURATION"
+      },
+      "outputs": [],
+      "nextBlock": "payload"
+    },
+    {
+      "uuid": "payload",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__scope_handle_payload",
+        "params": {
+          "scope_id": {
+            "template": "{{blocks.scope.outputs.data.id}}"
+          },
+          "row_version": {
+            "template": "{{blocks.scope.outputs.data.row_version}}"
+          },
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "expires_at": {
+            "template": "{{now}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": 3600
+              }
+            ]
+          },
+          "purpose": "people.scope"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "seal"
+    },
+    {
+      "uuid": "seal",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "encrypt",
+        "credentialRef": "lark.organization.scope",
+        "data": {
+          "template": "{{blocks.payload.outputs.result.serialized}}"
+        }
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "handle": {
+      "template": "{{blocks.seal.outputs.value}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "handle": {
+        "type": "string",
+        "description": "服务端签名的范围句柄，绑定 tenant_id 与 scope_set.id；校验签名后解析，不能自报内部自增 ID",
+        "minLength": 1,
+        "maxLength": 512,
+        "example": "example-signed-scope-handle"
+      }
+    },
+    "required": [
+      "handle"
+    ],
+    "additionalProperties": false
+  }
+}

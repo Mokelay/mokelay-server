@@ -1,0 +1,277 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__member_batch",
+  "fragment": true,
+  "params": [
+    "input",
+    "key",
+    {
+      "key": "version"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "member_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "description": "Organization.member.public_id"
+            },
+            "maxItems": 100,
+            "minItems": 1
+          },
+          "primary_department_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "公开随机UUID，不暴露数据库自增主键"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "job_level_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "职级编码",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "member_ids"
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 128
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "input",
+      "key",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_security_change",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "guard"
+    },
+    {
+      "uuid": "guard",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__require_permission",
+        "params": {
+          "permission": "organization.member.manage"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "batch_guard"
+    },
+    {
+      "uuid": "digest",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__request_digest",
+        "params": {
+          "operation": "memberBatchUpdate",
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "request": {
+            "input": {
+              "template": "{{params.input}}"
+            },
+            "version": {
+              "template": "{{params.version}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__idempotency_begin",
+        "params": {
+          "operation": "memberBatchUpdate",
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "hash": {
+            "template": "{{blocks.digest.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "apply"
+        }
+      ]
+    },
+    {
+      "uuid": "apply",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__member_batch_apply",
+        "params": {
+          "input": {
+            "template": "{{params.input}}"
+          },
+          "version": {
+            "template": "{{params.version}}"
+          },
+          "prepared": {
+            "template": "{{blocks.batch_guard.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__idempotency_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "data": {
+            "template": "{{blocks.apply.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "batch_guard",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__member_batch_guard",
+        "params": {
+          "input": {
+            "template": "{{params.input}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "digest"
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "replay_yes": {
+      "template": "{{blocks.receipt.outputs.result.data}}"
+    },
+    "finish": {
+      "template": "{{blocks.apply.outputs.result}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "updated_count": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "member_ids": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Organization.member.public_id"
+        },
+        "maxItems": 100
+      }
+    },
+    "required": [
+      "updated_count",
+      "member_ids"
+    ]
+  }
+}

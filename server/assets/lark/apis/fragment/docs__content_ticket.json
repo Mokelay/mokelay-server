@@ -1,0 +1,326 @@
+{
+  "schemaVersion": 2,
+  "module": "docs",
+  "uuid": "docs__content_ticket",
+  "fragment": true,
+  "params": [
+    "resource",
+    "hash",
+    "again"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "resource": {
+        "type": "object"
+      },
+      "hash": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "again": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "resource",
+      "hash",
+      "again"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "epoch": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      },
+      "expires_at": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "epoch",
+      "expires_at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "row",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_content",
+        "fields": [
+          "epoch"
+        ],
+        "lock": "share",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "resource_id",
+            "fieldValue": {
+              "template": "{{params.resource.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "row_present"
+    },
+    {
+      "uuid": "row_present",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.row.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "prior"
+    },
+    {
+      "uuid": "prior",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.again}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "prior_yes",
+          "value": true,
+          "nextBlock": "ticket"
+        },
+        {
+          "uuid": "prior_no",
+          "value": false,
+          "nextBlock": "uuid"
+        }
+      ]
+    },
+    {
+      "uuid": "uuid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "issue"
+    },
+    {
+      "uuid": "issue",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_ticket",
+        "fields": {
+          "tenant_id": {
+            "template": "{{subject.tenantId}}"
+          },
+          "resource_id": {
+            "template": "{{params.resource.id}}"
+          },
+          "member_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "ticket_hash": {
+            "template": "{{params.hash}}"
+          },
+          "public_id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "epoch": {
+            "template": "{{blocks.row.outputs.data.epoch}}"
+          },
+          "created_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "expires_at": {
+            "template": "{{blocks.clock.outputs.data.at}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": {
+                  "offsetSeconds": 60,
+                  "precision": "microsecond"
+                }
+              }
+            ]
+          }
+        },
+        "idField": "public_id"
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "ticket"
+    },
+    {
+      "uuid": "ticket",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_ticket",
+        "fields": [
+          "expires_at",
+          "epoch"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "resource_id",
+            "fieldValue": {
+              "template": "{{params.resource.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "ticket_hash",
+            "fieldValue": {
+              "template": "{{params.hash}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "used_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          },
+          {
+            "group": false,
+            "fieldName": "epoch",
+            "fieldValue": {
+              "template": "{{blocks.row.outputs.data.epoch}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "ticket_present"
+    },
+    {
+      "uuid": "ticket_present",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.ticket.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "TICKET_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "unexpired"
+    },
+    {
+      "uuid": "unexpired",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.ticket.outputs.data.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.data.at}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "TICKET_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "epoch": {
+      "template": "{{blocks.row.outputs.data.epoch}}",
+      "processors": [
+        {
+          "processor": "integer_add",
+          "param": 0
+        }
+      ]
+    },
+    "expires_at": {
+      "template": "{{blocks.ticket.outputs.data.expires_at}}"
+    }
+  }
+}

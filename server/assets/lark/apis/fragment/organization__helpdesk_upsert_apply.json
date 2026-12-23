@@ -1,0 +1,399 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__helpdesk_upsert_apply",
+  "fragment": true,
+  "params": [
+    "input",
+    {
+      "key": "version"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "服务台名称",
+            "maxLength": 200,
+            "minLength": 1
+          },
+          "owner_member_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "Organization.member.public_id"
+          },
+          "availability_scope_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "公开随机UUID，不暴露数据库自增主键"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "enabled",
+              "disabled",
+              "rejected"
+            ]
+          },
+          "recommended": {
+            "type": "boolean"
+          },
+          "external_key": {
+            "type": "string",
+            "description": "external_key",
+            "maxLength": 200,
+            "minLength": 1
+          }
+        },
+        "required": [
+          "name",
+          "owner_member_id",
+          "availability_scope_id",
+          "status",
+          "recommended",
+          "external_key"
+        ]
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "input",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "scope"
+    },
+    {
+      "uuid": "scope",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.scope_set",
+        "fields": [
+          "id",
+          "domain"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.input.availability_scope_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "scope_exists"
+    },
+    {
+      "uuid": "scope_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.scope.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "audience"
+    },
+    {
+      "uuid": "audience",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.scope.outputs.data.domain}}",
+          "processors": [
+            {
+              "processor": "schema_check",
+              "param": {
+                "enum": [
+                  "people",
+                  "organization"
+                ]
+              }
+            },
+            "not_null"
+          ]
+        },
+        "code": "VALIDATION_FAILED"
+      },
+      "outputs": [],
+      "nextBlock": "owner"
+    },
+    {
+      "uuid": "owner",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.member",
+        "fields": [
+          "id",
+          "account_status",
+          "employment_status"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.input.owner_member_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "deleted_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "owner_exists"
+    },
+    {
+      "uuid": "owner_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.owner.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "active"
+    },
+    {
+      "uuid": "active",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.owner.outputs.data.account_status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "active"
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION_FAILED"
+      },
+      "outputs": [],
+      "nextBlock": "employed"
+    },
+    {
+      "uuid": "employed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.owner.outputs.data.employment_status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": "departed"
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION_FAILED"
+      },
+      "outputs": [],
+      "nextBlock": "write"
+    },
+    {
+      "uuid": "write",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformadministration__helpdesk_upsert",
+        "params": {
+          "input": {
+            "name": {
+              "template": "{{params.input.name}}"
+            },
+            "status": {
+              "template": "{{params.input.status}}"
+            },
+            "recommended": {
+              "template": "{{params.input.recommended}}"
+            },
+            "external_key": {
+              "template": "{{params.input.external_key}}"
+            },
+            "owner_member_id": {
+              "template": "{{blocks.owner.outputs.data.id}}"
+            },
+            "availability_scope_id": {
+              "template": "{{blocks.scope.outputs.data.id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "public"
+    },
+    {
+      "uuid": "public",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__helpdesk_public",
+        "params": {
+          "row": {
+            "template": "{{blocks.write.outputs.result.row}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_management",
+        "params": {
+          "action": "organization.helpdesk.upsert",
+          "kind": "helpdesk",
+          "id": {
+            "template": "{{blocks.public.outputs.result.id}}"
+          },
+          "changes": {
+            "template": "{{blocks.public.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_management",
+        "params": {
+          "event": "organization.helpdesk.changed",
+          "kind": "helpdesk",
+          "id": {
+            "template": "{{blocks.public.outputs.result.id}}"
+          },
+          "payload": {
+            "template": "{{blocks.public.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "template": "{{blocks.public.outputs.result}}"
+  },
+  "resultSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "公开随机UUID，不暴露数据库自增主键"
+      },
+      "external_key": {
+        "type": "string",
+        "description": "服务台业务键",
+        "maxLength": 200,
+        "minLength": 1
+      },
+      "name": {
+        "type": "string",
+        "description": "服务台名称",
+        "maxLength": 200,
+        "minLength": 1
+      },
+      "owner_member_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "description": "Organization.member.public_id"
+      },
+      "availability_scope_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "公开随机UUID，不暴露数据库自增主键"
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "enabled",
+          "disabled",
+          "rejected"
+        ]
+      },
+      "recommended": {
+        "type": "boolean"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "id",
+      "external_key",
+      "name",
+      "owner_member_id",
+      "availability_scope_id",
+      "status",
+      "recommended",
+      "version"
+    ]
+  }
+}

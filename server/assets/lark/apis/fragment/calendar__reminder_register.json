@@ -1,0 +1,573 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__reminder_register",
+  "fragment": true,
+  "params": [
+    "spec",
+    "occurrence",
+    "now",
+    "event_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "spec": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "before"
+              },
+              "minutes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10080
+              }
+            },
+            "required": [
+              "kind",
+              "minutes"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "all_day"
+              },
+              "day_offset": {
+                "enum": [
+                  "0",
+                  "-1"
+                ]
+              },
+              "hour": {
+                "enum": [
+                  "8",
+                  "9",
+                  "10"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "day_offset",
+              "hour"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "occurrence": {
+        "type": "object"
+      },
+      "now": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "event_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "spec",
+      "occurrence",
+      "now",
+      "event_id"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "saved": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "saved"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "time"
+    },
+    {
+      "uuid": "time",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__reminder_time",
+        "params": {
+          "spec": {
+            "template": "{{params.spec}}"
+          },
+          "occurrence": {
+            "template": "{{params.occurrence}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "future"
+    },
+    {
+      "uuid": "future",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.time.outputs.result.instant}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{params.now}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "future_yes",
+          "value": true,
+          "nextBlock": "old"
+        },
+        {
+          "uuid": "future_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "old",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_reminder",
+        "fields": [
+          "id",
+          "state"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "occurrence_id",
+            "fieldValue": {
+              "template": "{{params.occurrence.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.occurrence.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "reminder_key",
+            "fieldValue": {
+              "template": "{{blocks.time.outputs.result.key}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "schedule_version",
+            "fieldValue": {
+              "template": "{{params.occurrence.schedule_version}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "recipient_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "recipient_member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.old.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "exists_yes",
+          "value": true,
+          "nextBlock": "reusable"
+        },
+        {
+          "uuid": "exists_no",
+          "value": false,
+          "nextBlock": "id"
+        }
+      ]
+    },
+    {
+      "uuid": "reusable",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.old.outputs.data.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "cancelled"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "reusable_yes",
+          "value": true,
+          "nextBlock": "restore"
+        },
+        {
+          "uuid": "reusable_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "restore",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_reminder",
+        "fields": {
+          "fire_at": {
+            "template": "{{blocks.time.outputs.result.instant}}"
+          },
+          "updated_at": {
+            "template": "{{params.now}}"
+          },
+          "state": "pending"
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.old.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "cancelled",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "occurrence_id",
+            "fieldValue": {
+              "template": "{{params.occurrence.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.occurrence.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "reminder_key",
+            "fieldValue": {
+              "template": "{{blocks.time.outputs.result.key}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "schedule_version",
+            "fieldValue": {
+              "template": "{{params.occurrence.schedule_version}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "recipient_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "recipient_member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": 1
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "restore_one"
+    },
+    {
+      "uuid": "restore_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.restore.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "saved"
+    },
+    {
+      "uuid": "id",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "create"
+    },
+    {
+      "uuid": "create",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_reminder",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.id.outputs.value}}"
+          },
+          "fire_at": {
+            "template": "{{blocks.time.outputs.result.instant}}"
+          },
+          "state": "pending",
+          "occurrence_id": {
+            "template": "{{params.occurrence.id}}"
+          },
+          "tenant_id": {
+            "template": "{{params.occurrence.tenant_id}}"
+          },
+          "reminder_key": {
+            "template": "{{blocks.time.outputs.result.key}}"
+          },
+          "schedule_version": {
+            "template": "{{params.occurrence.schedule_version}}"
+          },
+          "recipient_tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "recipient_member_id": {
+            "template": "{{identity.memberId}}"
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "saved"
+    },
+    {
+      "uuid": "saved",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_reminder",
+        "fields": [
+          "public_id",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "pending",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "occurrence_id",
+            "fieldValue": {
+              "template": "{{params.occurrence.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.occurrence.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "reminder_key",
+            "fieldValue": {
+              "template": "{{blocks.time.outputs.result.key}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "schedule_version",
+            "fieldValue": {
+              "template": "{{params.occurrence.schedule_version}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "recipient_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "recipient_member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "saved_found"
+    },
+    {
+      "uuid": "saved_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.saved.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "EVENT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "queue"
+    },
+    {
+      "uuid": "queue",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__reminder_enqueue",
+        "params": {
+          "id": {
+            "template": "{{blocks.saved.outputs.data.public_id}}"
+          },
+          "generation": {
+            "template": "{{blocks.saved.outputs.data.row_version}}"
+          },
+          "at": {
+            "template": "{{blocks.time.outputs.result.instant}}"
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "calendar__event_subject",
+          "params": {
+            "event_id": {
+              "template": "{{params.event_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "future_no": {
+      "saved": false
+    },
+    "reusable_no": {
+      "saved": false
+    },
+    "queue": {
+      "saved": true
+    }
+  }
+}

@@ -1,0 +1,174 @@
+{
+  "schemaVersion": 2,
+  "module": "docs",
+  "uuid": "docs__socket_route",
+  "fragment": true,
+  "params": [
+    "ticket"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "ticket": {
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 256
+      }
+    },
+    "required": [
+      "ticket"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "resource_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "memberId": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "tenantId": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "hash": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "claims": {
+        "type": "array",
+        "minItems": 5,
+        "maxItems": 5,
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "resource_id",
+      "memberId",
+      "tenantId",
+      "hash",
+      "claims"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "open"
+    },
+    {
+      "uuid": "open",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "decrypt",
+        "credentialRef": "lark.docs.ticket",
+        "data": {
+          "template": "{{params.ticket}}"
+        },
+        "aad": "docs.wss.session.v1"
+      },
+      "outputs": [
+        "value",
+        "valid"
+      ],
+      "nextBlock": "authentic"
+    },
+    {
+      "uuid": "authentic",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.open.outputs.valid}}"
+        },
+        "code": "TICKET_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "route"
+    },
+    {
+      "uuid": "route",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_docs_ticket_target",
+        "fields": [
+          "tenant_id",
+          "resource_public_id",
+          "member_id",
+          "member_tenant_id",
+          "epoch",
+          "ticket_public_id"
+        ],
+        "args": [
+          {
+            "template": "{{params.ticket}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        ],
+        "limit": 1,
+        "mode": "read"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "route_present"
+    },
+    {
+      "uuid": "route_present",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.route.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "TICKET_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "resource_id": {
+      "template": "{{blocks.route.outputs.data.resource_public_id}}"
+    },
+    "memberId": {
+      "template": "{{blocks.route.outputs.data.member_id}}"
+    },
+    "tenantId": {
+      "template": "{{blocks.route.outputs.data.member_tenant_id}}"
+    },
+    "hash": {
+      "template": "{{params.ticket}}",
+      "processors": [
+        {
+          "processor": "digest",
+          "param": "hex"
+        }
+      ]
+    },
+    "claims": {
+      "template": "{{blocks.open.outputs.value}}",
+      "processors": [
+        "json_parse"
+      ]
+    }
+  }
+}

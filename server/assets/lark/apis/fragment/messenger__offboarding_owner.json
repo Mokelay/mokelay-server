@@ -1,0 +1,279 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__offboarding_owner",
+  "fragment": true,
+  "params": [
+    "conversation",
+    "participant",
+    "parties"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "conversation": {
+        "type": "object"
+      },
+      "participant": {
+        "type": "object"
+      },
+      "parties": {
+        "type": "object",
+        "properties": {
+          "offboarding_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "transfer_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "from_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "to_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "actor_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "offboarding_id",
+          "transfer_id",
+          "from_member_id",
+          "to_member_id",
+          "actor_member_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "conversation",
+      "participant",
+      "parties"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "owner_tenant"
+    },
+    {
+      "uuid": "owner_tenant",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.conversation.owner_tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{identity.tenantId}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "SCOPE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "participant_active"
+    },
+    {
+      "uuid": "owner_role",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.participant.role}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "owner"
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "successor"
+    },
+    {
+      "uuid": "successor",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__offboarding_successor",
+        "params": {
+          "conversation": {
+            "template": "{{params.conversation}}"
+          },
+          "parties": {
+            "template": "{{params.parties}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "remove"
+    },
+    {
+      "uuid": "remove",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__membership_remove",
+        "params": {
+          "conversation_id": {
+            "template": "{{params.conversation.id}}"
+          },
+          "participant_id": {
+            "template": "{{params.participant.id}}"
+          },
+          "reason": "organization.offboarding"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "join"
+    },
+    {
+      "uuid": "join",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__membership_join",
+        "params": {
+          "conversation_id": {
+            "template": "{{params.conversation.id}}"
+          },
+          "member_id": {
+            "template": "{{blocks.successor.outputs.result.member_id}}"
+          },
+          "reason": "organization.offboarding"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "promote"
+    },
+    {
+      "uuid": "promote",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__offboarding_promote",
+        "params": {
+          "conversation_id": {
+            "template": "{{params.conversation.id}}"
+          },
+          "member_id": {
+            "template": "{{blocks.successor.outputs.result.member_id}}"
+          },
+          "parties": {
+            "template": "{{params.parties}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "participant_active",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.participant.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "joined"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "participant_active_yes",
+          "value": true,
+          "nextBlock": "owner_role"
+        },
+        {
+          "uuid": "participant_active_no",
+          "value": false,
+          "nextBlock": "previous_member"
+        }
+      ]
+    },
+    {
+      "uuid": "previous_member",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.participant.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "removed"
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "successor"
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "transferred": true,
+    "successor_member_id": {
+      "template": "{{blocks.successor.outputs.result.member_id}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "transferred": {
+        "type": "boolean"
+      },
+      "successor_member_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "transferred",
+      "successor_member_id"
+    ],
+    "additionalProperties": false
+  }
+}

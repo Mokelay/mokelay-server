@@ -1,0 +1,418 @@
+{
+  "schemaVersion": 2,
+  "module": "files",
+  "uuid": "files__object_draft_rows",
+  "fragment": true,
+  "params": [
+    "object_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "object_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "object_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "object"
+    },
+    {
+      "uuid": "object",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.stored_object",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "resource_id",
+          "object_key",
+          "version_key",
+          "sha256",
+          "size_bytes",
+          "content_type",
+          "original_name",
+          "object_state",
+          "scan_state",
+          "scan_version",
+          "row_version",
+          "expires_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.object_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FILE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "resource"
+    },
+    {
+      "uuid": "resource",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.managed_resource",
+        "fields": [
+          "id",
+          "owner_member_id",
+          "status",
+          "purged_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.object.outputs.data.resource_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "file",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": "active",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "purged_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "active"
+    },
+    {
+      "uuid": "active",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.resource.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FILE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "upload"
+    },
+    {
+      "uuid": "upload",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.file_upload",
+        "fields": [
+          "id",
+          "public_id",
+          "state",
+          "expires_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "stored_object_id",
+            "fieldValue": {
+              "template": "{{blocks.object.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "uploader_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "uploader_member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "uploader"
+    },
+    {
+      "uuid": "uploader",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.upload.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FILE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "not_cancelled"
+    },
+    {
+      "uuid": "not_cancelled",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.upload.outputs.data.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": "cancelled"
+              }
+            }
+          ]
+        },
+        "code": "FILE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "expiry_set"
+    },
+    {
+      "uuid": "expiry_set",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object.outputs.data.expires_at}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FILE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "unexpired"
+    },
+    {
+      "uuid": "unexpired",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object.outputs.data.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.value}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FILE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "retained"
+    },
+    {
+      "uuid": "retained",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object.outputs.data.object_state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": "deleting"
+              }
+            }
+          ]
+        },
+        "code": "FILE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "not_purged"
+    },
+    {
+      "uuid": "not_purged",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object.outputs.data.object_state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": "purged"
+              }
+            }
+          ]
+        },
+        "code": "FILE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "references"
+    },
+    {
+      "uuid": "references",
+      "functionName": "count",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.file_reference",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "stored_object_id",
+            "fieldValue": {
+              "template": "{{blocks.object.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "total"
+      ],
+      "nextBlock": "draft"
+    },
+    {
+      "uuid": "draft",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.references.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 0
+              }
+            }
+          ]
+        },
+        "code": "FILE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "object": {
+      "template": "{{blocks.object.outputs.data}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "object": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "object"
+    ],
+    "additionalProperties": false
+  }
+}

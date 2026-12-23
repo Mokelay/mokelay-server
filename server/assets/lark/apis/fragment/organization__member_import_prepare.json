@@ -1,0 +1,372 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__member_import_prepare",
+  "fragment": true,
+  "params": [
+    "payload"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "cursor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2000
+          }
+        },
+        "required": [
+          "job_id",
+          "cursor"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "actor"
+    },
+    {
+      "uuid": "actor",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{identity.memberId}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": null
+            },
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "actor_yes",
+          "value": true,
+          "nextBlock": "job"
+        },
+        {
+          "uuid": "actor_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "job",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__member_import_job",
+        "params": {
+          "job_id": {
+            "template": "{{params.payload.job_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "queued"
+    },
+    {
+      "uuid": "queued",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.job.outputs.result.row.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "queued"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "queued_yes",
+          "value": true,
+          "nextBlock": "cursor"
+        },
+        {
+          "uuid": "queued_no",
+          "value": false,
+          "nextBlock": "running"
+        }
+      ]
+    },
+    {
+      "uuid": "running",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.job.outputs.result.row.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "running"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "running_yes",
+          "value": true,
+          "nextBlock": "cursor"
+        },
+        {
+          "uuid": "running_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "cursor",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.job.outputs.result.row.parameters.cursor}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.payload.cursor}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "cursor_yes",
+          "value": true,
+          "nextBlock": "source"
+        },
+        {
+          "uuid": "cursor_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "source",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__member_import_read",
+        "params": {
+          "object_id": {
+            "template": "{{blocks.job.outputs.result.row.parameters.object_id}}"
+          },
+          "uploader_id": {
+            "template": "{{blocks.job.outputs.result.row.requested_by_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "csv",
+      "errorNextBlock": "source_error"
+    },
+    {
+      "uuid": "csv",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__import_csv",
+        "params": {
+          "content": {
+            "template": "{{blocks.source.outputs.result.content}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "window",
+      "errorNextBlock": "source_error"
+    },
+    {
+      "uuid": "window",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__import_window",
+        "params": {
+          "rows": {
+            "template": "{{blocks.csv.outputs.result.rows}}"
+          },
+          "cursor": {
+            "template": "{{params.payload.cursor}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "source_error",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{error.code}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "source_error_FILE_NOT_READY",
+          "value": "FILE_NOT_READY",
+          "nextBlock": null
+        },
+        {
+          "uuid": "source_error_RESOURCE_NOT_FOUND",
+          "value": "RESOURCE_NOT_FOUND",
+          "nextBlock": null
+        },
+        {
+          "uuid": "source_error_VALIDATION_FAILED",
+          "value": "VALIDATION_FAILED",
+          "nextBlock": null
+        },
+        {
+          "uuid": "source_error_IMPORT_LIMIT_EXCEEDED",
+          "value": "IMPORT_LIMIT_EXCEEDED",
+          "nextBlock": null
+        },
+        {
+          "uuid": "source_error_default",
+          "type": "DEFAULT",
+          "nextBlock": "retry"
+        }
+      ]
+    },
+    {
+      "uuid": "retry",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "IMPORT_EXECUTION_FAILED"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "responses": {
+    "actor_no": {
+      "code": null,
+      "job_version": null,
+      "source": null,
+      "total": 0,
+      "rows": [],
+      "state": "revoked"
+    },
+    "running_no": {
+      "code": null,
+      "job_version": null,
+      "source": null,
+      "total": 0,
+      "rows": [],
+      "state": "noop"
+    },
+    "cursor_no": {
+      "code": null,
+      "job_version": null,
+      "source": null,
+      "total": 0,
+      "rows": [],
+      "state": "noop"
+    },
+    "window": {
+      "code": null,
+      "job_version": {
+        "template": "{{blocks.job.outputs.result.row.row_version}}"
+      },
+      "source": {
+        "template": "{{blocks.source.outputs.result.source}}"
+      },
+      "total": {
+        "template": "{{blocks.csv.outputs.result.rows.length}}"
+      },
+      "rows": {
+        "template": "{{blocks.window.outputs.result.rows}}"
+      },
+      "state": "ready"
+    },
+    "source_error_FILE_NOT_READY": {
+      "code": "FILE_NOT_READY",
+      "job_version": null,
+      "source": null,
+      "total": 0,
+      "rows": [],
+      "state": "failed"
+    },
+    "source_error_RESOURCE_NOT_FOUND": {
+      "code": "RESOURCE_NOT_FOUND",
+      "job_version": null,
+      "source": null,
+      "total": 0,
+      "rows": [],
+      "state": "failed"
+    },
+    "source_error_VALIDATION_FAILED": {
+      "code": "VALIDATION_FAILED",
+      "job_version": null,
+      "source": null,
+      "total": 0,
+      "rows": [],
+      "state": "failed"
+    },
+    "source_error_IMPORT_LIMIT_EXCEEDED": {
+      "code": "IMPORT_LIMIT_EXCEEDED",
+      "job_version": null,
+      "source": null,
+      "total": 0,
+      "rows": [],
+      "state": "failed"
+    },
+    "retry": {
+      "code": "IMPORT_EXECUTION_FAILED",
+      "job_version": null,
+      "source": null,
+      "total": 0,
+      "rows": [],
+      "state": "failed"
+    }
+  }
+}

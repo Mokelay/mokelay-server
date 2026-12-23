@@ -1,0 +1,291 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__discovery_rate_bucket",
+  "fragment": true,
+  "params": [
+    {
+      "key": "window"
+    },
+    {
+      "key": "at"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "window": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "window",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "uuid"
+    },
+    {
+      "uuid": "uuid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "insert"
+    },
+    {
+      "uuid": "insert",
+      "functionName": "upsert",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_rate_limit",
+        "idField": "public_id",
+        "conflictFields": [
+          "tenant_id",
+          "member_id",
+          "operation_id",
+          "window_start"
+        ],
+        "conflictAction": "doNothing",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "member_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "operation_id": "externalDiscover",
+          "window_start": {
+            "template": "{{params.window}}"
+          },
+          "attempt_count": 0
+        }
+      },
+      "outputs": [
+        "uuid",
+        "skipped"
+      ],
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "row",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_rate_limit",
+        "fields": [
+          "id",
+          "attempt_count"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "operation_id",
+            "fieldValue": "externalDiscover",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "window_start",
+            "fieldValue": {
+              "template": "{{params.window}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.row.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "full"
+    },
+    {
+      "uuid": "full",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.row.outputs.data.attempt_count}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ge",
+                "type": "strict",
+                "value": 10
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "full_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "full_no",
+          "value": false,
+          "nextBlock": "increment"
+        }
+      ]
+    },
+    {
+      "uuid": "increment",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_rate_limit",
+        "fields": {
+          "updated_at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "increments": {
+          "attempt_count": 1,
+          "row_version": 1
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.row.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "attempt_count",
+            "fieldValue": {
+              "template": "{{blocks.row.outputs.data.attempt_count}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "counted"
+    },
+    {
+      "uuid": "counted",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.increment.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "full_yes": {
+      "blocked": true,
+      "retry_at": {
+        "template": "{{params.window}}",
+        "processors": [
+          {
+            "processor": "datetime_normalize",
+            "param": 60
+          }
+        ]
+      }
+    },
+    "counted": {
+      "blocked": false,
+      "retry_at": {
+        "template": "{{params.window}}",
+        "processors": [
+          {
+            "processor": "datetime_normalize",
+            "param": 60
+          }
+        ]
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "blocked": {
+        "type": "boolean"
+      },
+      "retry_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "blocked",
+      "retry_at"
+    ],
+    "additionalProperties": false
+  }
+}

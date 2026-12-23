@@ -1,0 +1,642 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__room_hierarchy_delete",
+  "fragment": true,
+  "params": [
+    "command",
+    "key",
+    "if_match"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "command": {
+        "type": "object",
+        "properties": {
+          "hierarchy_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "hierarchy_id"
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "if_match": {
+        "type": "string",
+        "pattern": "^\"[1-9][0-9]{0,9}\"$"
+      }
+    },
+    "required": [
+      "command",
+      "key",
+      "if_match"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_tenant_exclusive",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "mfa"
+    },
+    {
+      "uuid": "mfa",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{identity.authLevel}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "admin_mfa"
+              }
+            }
+          ]
+        },
+        "code": "MFA_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "admin"
+    },
+    {
+      "uuid": "admin",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__calendar_room_permission",
+        "params": {
+          "room_id": null
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "permitted"
+    },
+    {
+      "uuid": "permitted",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.admin.outputs.result.allowed}}"
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__request_begin",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "operation": "roomHierarchyDelete",
+          "target_key": {
+            "template": "{{params.command.hierarchy_id}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replayed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "prior"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "clock"
+        }
+      ]
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "args": [],
+        "mode": "read",
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "current",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_room_hierarchy",
+        "fields": [
+          "id",
+          "public_id",
+          "parent_id",
+          "name",
+          "settings",
+          "sort_order",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.command.hierarchy_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "current_exists"
+    },
+    {
+      "uuid": "current_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.current.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "cas"
+    },
+    {
+      "uuid": "cas",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.if_match}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "\"{{blocks.current.outputs.data.row_version}}\""
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "child"
+    },
+    {
+      "uuid": "child",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_room_hierarchy",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "parent_id",
+            "fieldValue": {
+              "template": "{{blocks.current.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "child_none"
+    },
+    {
+      "uuid": "child_none",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.child.outputs.data}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "reference"
+    },
+    {
+      "uuid": "reference",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_room",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "hierarchy_id",
+            "fieldValue": {
+              "template": "{{blocks.current.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "reference_none"
+    },
+    {
+      "uuid": "reference_none",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.reference.outputs.data}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "remove"
+    },
+    {
+      "uuid": "remove",
+      "functionName": "delete",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_room_hierarchy",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.current.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.current.outputs.data.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "remove_one"
+    },
+    {
+      "uuid": "remove_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.remove.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_calendar_change",
+        "params": {
+          "action": "roomHierarchyDelete",
+          "id": {
+            "template": "{{params.command.hierarchy_id}}"
+          },
+          "changes": {
+            "id": {
+              "template": "{{params.command.hierarchy_id}}"
+            },
+            "version": {
+              "template": "{{blocks.current.outputs.data.row_version}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": 0
+                },
+                {
+                  "processor": "integer_add",
+                  "param": 1
+                }
+              ]
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_management",
+        "params": {
+          "event": "calendar.resources.changed",
+          "kind": "roomHierarchyDelete",
+          "id": {
+            "template": "{{params.command.hierarchy_id}}"
+          },
+          "payload": {
+            "id": {
+              "template": "{{params.command.hierarchy_id}}"
+            },
+            "version": {
+              "template": "{{blocks.current.outputs.data.row_version}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": 0
+                },
+                {
+                  "processor": "integer_add",
+                  "param": 1
+                }
+              ]
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__request_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "result": {
+            "id": {
+              "template": "{{params.command.hierarchy_id}}"
+            },
+            "version": {
+              "template": "{{blocks.current.outputs.data.row_version}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": 0
+                },
+                {
+                  "processor": "integer_add",
+                  "param": 1
+                }
+              ]
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "prior",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.receipt.outputs.result.result.id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{params.command.hierarchy_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "IDEMPOTENCY_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "replayed": {
+        "type": "boolean"
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "version",
+      "replayed"
+    ]
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0,
+    "mode": "root"
+  },
+  "responses": {
+    "finish": {
+      "id": {
+        "template": "{{params.command.hierarchy_id}}"
+      },
+      "version": {
+        "template": "{{blocks.current.outputs.data.row_version}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 0
+          },
+          {
+            "processor": "integer_add",
+            "param": 1
+          }
+        ]
+      },
+      "replayed": false
+    },
+    "prior": {
+      "id": {
+        "template": "{{params.command.hierarchy_id}}"
+      },
+      "version": {
+        "template": "{{blocks.receipt.outputs.result.result.version}}"
+      },
+      "replayed": true
+    }
+  }
+}

@@ -1,0 +1,428 @@
+{
+  "schemaVersion": 2,
+  "module": "docs",
+  "uuid": "docs__transfer_decide",
+  "fragment": true,
+  "params": [
+    "decision",
+    "resource",
+    "transfer",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "decision": {
+        "enum": [
+          "accept",
+          "reject"
+        ]
+      },
+      "resource": {
+        "type": "object"
+      },
+      "transfer": {
+        "type": "object"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "decision",
+      "resource",
+      "transfer",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "accept"
+    },
+    {
+      "uuid": "accept",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.decision}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "accept"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "accept_yes",
+          "value": true,
+          "nextBlock": "source"
+        },
+        {
+          "uuid": "accept_no",
+          "value": false,
+          "nextBlock": "reject"
+        }
+      ]
+    },
+    {
+      "uuid": "reject",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_transfer",
+        "fields": {
+          "state": "rejected",
+          "updated_at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.transfer.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.transfer.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": "1"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "reject_one"
+    },
+    {
+      "uuid": "reject_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.reject.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "TRANSFER_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_doc_tree",
+        "params": {
+          "action": "docTransferDecide",
+          "id": {
+            "template": "{{params.resource.public_id}}"
+          },
+          "changes": {
+            "id": {
+              "template": "{{params.resource.public_id}}"
+            },
+            "decision": "reject"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__record_event",
+        "params": {
+          "resource_id": {
+            "template": "{{params.resource.id}}"
+          },
+          "type": "docTransferDecide",
+          "version": {
+            "template": "{{params.resource.row_version}}"
+          },
+          "payload": {
+            "id": {
+              "template": "{{params.resource.public_id}}"
+            },
+            "decision": "reject"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "source",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_resource",
+        "fields": {
+          "owner_member_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "updated_at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.resource.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.resource.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": "1"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "source_one"
+    },
+    {
+      "uuid": "source_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.source.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "TRANSFER_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "managed"
+    },
+    {
+      "uuid": "managed",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__docs_managed_transfer",
+        "params": {
+          "id": {
+            "template": "{{params.resource.managed_resource_id}}"
+          },
+          "expected": {
+            "template": "{{params.transfer.from_member_id}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "acl"
+    },
+    {
+      "uuid": "acl",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__former_owner_manager",
+        "params": {
+          "resource": {
+            "template": "{{params.resource}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "approve"
+    },
+    {
+      "uuid": "approve",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_transfer",
+        "fields": {
+          "state": "accepted",
+          "updated_at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.transfer.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.transfer.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": "1"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "approve_one"
+    },
+    {
+      "uuid": "approve_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.approve.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "TRANSFER_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "audit_accept"
+    },
+    {
+      "uuid": "audit_accept",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_doc_tree",
+        "params": {
+          "action": "docTransferDecide",
+          "id": {
+            "template": "{{params.resource.public_id}}"
+          },
+          "changes": {
+            "decision": "accept"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event_accept"
+    },
+    {
+      "uuid": "event_accept",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__record_event",
+        "params": {
+          "resource_id": {
+            "template": "{{params.resource.id}}"
+          },
+          "type": "docTransferDecide",
+          "version": {
+            "template": "{{params.resource.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "addend": "1",
+                  "representation": "int64"
+                }
+              }
+            ]
+          },
+          "payload": {
+            "id": {
+              "template": "{{params.resource.public_id}}"
+            },
+            "decision": "accept"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "allowed": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "allowed"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "allowed": true
+  }
+}

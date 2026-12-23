@@ -1,0 +1,365 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__qr_cancel",
+  "fragment": true,
+  "params": [
+    "challenge_id",
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "challenge_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "challenge_id",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "owner"
+    },
+    {
+      "uuid": "owner",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__qr_owner",
+        "params": {
+          "challenge_id": {
+            "template": "{{params.challenge_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "challenge"
+    },
+    {
+      "uuid": "challenge",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.qr_login_challenge",
+        "fields": [
+          "id",
+          "public_id",
+          "flow_id",
+          "status",
+          "expires_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.owner.outputs.result.challenge.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "flow_id",
+            "fieldValue": {
+              "template": "{{blocks.owner.outputs.result.flow.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "idempotency"
+    },
+    {
+      "uuid": "idempotency",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_begin",
+        "params": {
+          "scope": {
+            "template": "auth.qr.cancel:{{browser.publicId}}:{{blocks.owner.outputs.result.challenge.public_id}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "requestHash": {
+            "template": "{{blocks.owner.outputs.result.challenge.public_id}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.idempotency.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "state"
+        }
+      ]
+    },
+    {
+      "uuid": "state",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.challenge.outputs.data.status}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "state_consumed",
+          "value": "consumed",
+          "nextBlock": "finish_existing"
+        },
+        {
+          "uuid": "state_cancelled",
+          "value": "cancelled",
+          "nextBlock": "finish_existing"
+        },
+        {
+          "uuid": "state_other",
+          "type": "DEFAULT",
+          "nextBlock": "cancel"
+        }
+      ]
+    },
+    {
+      "uuid": "cancel",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.qr_login_challenge",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.owner.outputs.result.challenge.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "flow_id",
+            "fieldValue": {
+              "template": "{{blocks.owner.outputs.result.flow.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": "consumed",
+            "conditionType": "NEQ"
+          }
+        ],
+        "fields": {
+          "status": "cancelled"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "one"
+    },
+    {
+      "uuid": "one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.cancel.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "equals",
+              "param": 1
+            }
+          ]
+        },
+        "code": "QR_NOT_VISIBLE"
+      },
+      "outputs": [],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_auth_event",
+        "params": {
+          "event_type": "qr.cancelled",
+          "intent": {
+            "template": "{{blocks.owner.outputs.result.flow.intent}}"
+          },
+          "outcome": "success",
+          "flow_public_id": {
+            "template": "{{blocks.owner.outputs.result.flow.public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_finish",
+        "params": {
+          "scope": {
+            "template": "auth.qr.cancel:{{browser.publicId}}:{{blocks.owner.outputs.result.challenge.public_id}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "result": "completed",
+          "resource": {
+            "template": "{{blocks.challenge.outputs.data.public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "finish_existing",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_finish",
+        "params": {
+          "scope": {
+            "template": "auth.qr.cancel:{{browser.publicId}}:{{blocks.owner.outputs.result.challenge.public_id}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "result": "already_completed",
+          "resource": {
+            "template": "{{blocks.challenge.outputs.data.public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "replay_yes": {
+      "result": {
+        "template": "{{blocks.idempotency.outputs.result.result}}"
+      },
+      "resource_id": null,
+      "next_action": null
+    },
+    "finish": {
+      "result": "completed",
+      "resource_id": null,
+      "next_action": null
+    },
+    "finish_existing": {
+      "result": "already_completed",
+      "resource_id": null,
+      "next_action": null
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "result": {
+        "type": "string",
+        "enum": [
+          "completed",
+          "already_completed",
+          "accepted"
+        ]
+      },
+      "resource_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "uuid"
+      },
+      "next_action": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "result",
+      "resource_id",
+      "next_action"
+    ],
+    "additionalProperties": false
+  }
+}

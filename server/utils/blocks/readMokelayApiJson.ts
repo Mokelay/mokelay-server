@@ -34,7 +34,7 @@ export async function readMokelayApiJson(uuid: unknown, fragment: unknown = fals
  *     { "code": "API_JSON_NOT_FOUND", "description": "API JSON 资产不存在。" },
  *     { "code": "API_JSON_INVALID_JSON", "description": "资产文件不是合法 JSON。" },
  *     { "code": "API_JSON_INVALID_SCHEMA", "description": "API JSON 不符合编排 schema。" },
- *     { "code": "API_JSON_UUID_MISMATCH", "description": "API JSON uuid 与文件名不一致。" }
+ *     { "code": "API_JSON_UUID_MISMATCH", "description": "API JSON uuid 与清单映射或旧文件名标识不一致。" }
  *   ],
  *   "config": [],
  *   "runtime": [

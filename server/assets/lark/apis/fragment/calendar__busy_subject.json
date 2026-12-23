@@ -1,0 +1,430 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__busy_subject",
+  "fragment": true,
+  "params": [
+    "identity",
+    "start_at",
+    "end_at",
+    "timezone",
+    {
+      "key": "exclude_event_id"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "identity": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "member_id": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "tenant_id",
+          "member_id"
+        ]
+      },
+      "start_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "end_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "timezone": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "exclude_event_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "identity",
+      "start_at",
+      "end_at",
+      "timezone"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "facts"
+    },
+    {
+      "uuid": "facts",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_calendar_busy_subject",
+        "args": [
+          {
+            "template": "{{params.identity.tenant_id}}"
+          },
+          {
+            "template": "{{params.identity.member_id}}"
+          }
+        ],
+        "mode": "read",
+        "fields": [
+          "tenant_id",
+          "member_id",
+          "calendar_id"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "known"
+    },
+    {
+      "uuid": "known",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.facts.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "known_yes",
+          "value": true,
+          "nextBlock": "local"
+        },
+        {
+          "uuid": "known_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "local",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.facts.outputs.data.tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{identity.tenantId}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "local_yes",
+          "value": true,
+          "nextBlock": "window"
+        },
+        {
+          "uuid": "local_no",
+          "value": false,
+          "nextBlock": "caller"
+        }
+      ]
+    },
+    {
+      "uuid": "caller",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__busy_policy",
+        "params": {},
+        "readScope": {
+          "fragmentUuid": "calendar__busy_policy_actor",
+          "params": {
+            "identity": {
+              "template": "{{params.identity}}"
+            },
+            "caller": true
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "outgoing"
+    },
+    {
+      "uuid": "outgoing",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.caller.outputs.result.allowed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "outgoing_yes",
+          "value": true,
+          "nextBlock": "owner"
+        },
+        {
+          "uuid": "outgoing_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "owner",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__busy_policy",
+        "params": {},
+        "readScope": {
+          "fragmentUuid": "calendar__busy_policy_actor",
+          "params": {
+            "identity": {
+              "template": "{{params.identity}}"
+            },
+            "caller": false
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "incoming"
+    },
+    {
+      "uuid": "incoming",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.owner.outputs.result.allowed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "incoming_yes",
+          "value": true,
+          "nextBlock": "window"
+        },
+        {
+          "uuid": "incoming_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "window",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__busy_window",
+        "params": {
+          "identity": {
+            "template": "{{params.identity}}"
+          },
+          "start_at": {
+            "template": "{{params.start_at}}"
+          },
+          "end_at": {
+            "template": "{{params.end_at}}"
+          },
+          "timezone": {
+            "template": "{{params.timezone}}"
+          },
+          "exclude_event_id": {
+            "template": "{{params.exclude_event_id}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  null,
+                  "missing"
+                ]
+              }
+            ]
+          }
+        },
+        "readScope": {
+          "fragmentUuid": "calendar__busy_actor",
+          "params": {
+            "identity": {
+              "template": "{{params.identity}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "busy_count"
+    },
+    {
+      "uuid": "busy_count",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.window.outputs.result.blocks.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "integer",
+                "value": 200
+              }
+            }
+          ]
+        },
+        "code": "RANGE_TOO_LARGE"
+      },
+      "outputs": [],
+      "nextBlock": "hours_count"
+    },
+    {
+      "uuid": "hours_count",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.window.outputs.result.working_hours.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "integer",
+                "value": 200
+              }
+            }
+          ]
+        },
+        "code": "RANGE_TOO_LARGE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "blocks": {
+        "type": "array"
+      },
+      "working_hours": {
+        "type": "array"
+      },
+      "busy_blocks": {
+        "type": "array"
+      },
+      "identity": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "member_id": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "tenant_id",
+          "member_id"
+        ]
+      },
+      "unknown": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "blocks",
+      "working_hours",
+      "busy_blocks",
+      "identity",
+      "unknown"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "known_no": {
+      "blocks": [],
+      "working_hours": [],
+      "busy_blocks": [],
+      "identity": {
+        "template": "{{params.identity}}"
+      },
+      "unknown": true
+    },
+    "incoming_no": {
+      "blocks": [],
+      "working_hours": [],
+      "busy_blocks": [],
+      "identity": {
+        "template": "{{params.identity}}"
+      },
+      "unknown": true
+    },
+    "outgoing_no": {
+      "blocks": [],
+      "working_hours": [],
+      "busy_blocks": [],
+      "identity": {
+        "template": "{{params.identity}}"
+      },
+      "unknown": true
+    },
+    "hours_count": {
+      "blocks": {
+        "template": "{{blocks.window.outputs.result.blocks}}"
+      },
+      "working_hours": {
+        "template": "{{blocks.window.outputs.result.working_hours}}"
+      },
+      "busy_blocks": {
+        "template": "{{blocks.window.outputs.result.busy_blocks}}"
+      },
+      "identity": {
+        "template": "{{blocks.window.outputs.result.identity}}"
+      },
+      "unknown": {
+        "template": "{{blocks.window.outputs.result.unknown}}"
+      }
+    }
+  }
+}

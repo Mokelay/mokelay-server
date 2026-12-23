@@ -1,0 +1,452 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__grant_upsert",
+  "fragment": true,
+  "params": [
+    "command",
+    "key",
+    "if_match"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "command": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "list_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "subject_kind": {
+            "type": "string",
+            "enum": [
+              "member",
+              "group"
+            ]
+          },
+          "identity": {
+            "type": "object",
+            "properties": {
+              "tenant_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "member_id": {
+                "type": "string",
+                "maxLength": 100
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "tenant_id",
+              "member_id"
+            ]
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "viewer",
+              "editor"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "subject_kind",
+          "role"
+        ],
+        "allOf": [
+          {
+            "oneOf": [
+              {
+                "required": [
+                  "task_id"
+                ]
+              },
+              {
+                "required": [
+                  "list_id"
+                ]
+              }
+            ]
+          },
+          {
+            "oneOf": [
+              {
+                "properties": {
+                  "subject_kind": {
+                    "const": "member"
+                  }
+                },
+                "required": [
+                  "identity"
+                ],
+                "not": {
+                  "required": [
+                    "conversation_id"
+                  ]
+                }
+              },
+              {
+                "properties": {
+                  "subject_kind": {
+                    "const": "group"
+                  }
+                },
+                "required": [
+                  "conversation_id"
+                ],
+                "not": {
+                  "required": [
+                    "identity"
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "if_match": {
+        "type": "string",
+        "pattern": "^\"[1-9][0-9]{0,9}\"$"
+      }
+    },
+    "required": [
+      "command",
+      "key",
+      "if_match"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "authority"
+    },
+    {
+      "uuid": "authority",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__grant_authority",
+        "params": {
+          "command": {
+            "template": "{{params.command}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__request_begin",
+        "params": {
+          "tenant_id": {
+            "template": "{{blocks.authority.outputs.result.tenant_id}}"
+          },
+          "operation": "grantUpsert",
+          "target_key": {
+            "template": "{{blocks.authority.outputs.result.public_id}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replayed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "prior"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "cas"
+        }
+      ]
+    },
+    {
+      "uuid": "prior",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__grant_view",
+        "params": {
+          "access": {
+            "template": "{{blocks.authority.outputs.result}}"
+          },
+          "grant_id": {
+            "template": "{{blocks.receipt.outputs.result.result.id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "cas",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.if_match}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "\"{{blocks.authority.outputs.result.version}}\""
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "party"
+    },
+    {
+      "uuid": "party",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__grant_party",
+        "params": {
+          "command": {
+            "template": "{{params.command}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "args": [],
+        "mode": "read",
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "write"
+    },
+    {
+      "uuid": "write",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__grant_write",
+        "params": {
+          "access": {
+            "template": "{{blocks.authority.outputs.result}}"
+          },
+          "party": {
+            "template": "{{blocks.party.outputs.result}}"
+          },
+          "role": {
+            "template": "{{params.command.role}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "tasks__grant_subject",
+          "params": {
+            "kind": {
+              "template": "{{blocks.authority.outputs.result.kind}}"
+            },
+            "public_id": {
+              "template": "{{blocks.authority.outputs.result.public_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__request_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "result": {
+            "template": "{{blocks.write.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "view"
+    },
+    {
+      "uuid": "view",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__grant_view",
+        "params": {
+          "access": {
+            "template": "{{blocks.authority.outputs.result}}"
+          },
+          "grant_id": {
+            "template": "{{blocks.write.outputs.result.id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "task_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "list_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "subject_kind": {
+        "type": "string",
+        "enum": [
+          "member",
+          "group"
+        ]
+      },
+      "identity": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "member_id": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "tenant_id",
+          "member_id"
+        ]
+      },
+      "conversation_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "role": {
+        "type": "string",
+        "enum": [
+          "viewer",
+          "editor"
+        ]
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "subject_kind",
+      "role",
+      "version"
+    ]
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0,
+    "mode": "root"
+  },
+  "responses": {
+    "prior": {
+      "template": "{{blocks.prior.outputs.result}}"
+    },
+    "view": {
+      "template": "{{blocks.view.outputs.result}}"
+    }
+  }
+}

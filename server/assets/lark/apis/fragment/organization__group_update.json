@@ -1,0 +1,443 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__group_update",
+  "fragment": true,
+  "params": [
+    "input",
+    "key",
+    {
+      "key": "version"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "用户组名称",
+            "maxLength": 200,
+            "minLength": 1
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "说明",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "disabled"
+            ]
+          },
+          "rule_ast": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "const": 1
+                  },
+                  "operator": {
+                    "enum": [
+                      "all",
+                      "any"
+                    ]
+                  },
+                  "conditions": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "enum": [
+                            "employee_no",
+                            "work_city",
+                            "employment_status"
+                          ]
+                        },
+                        "operator": {
+                          "enum": [
+                            "eq",
+                            "in"
+                          ]
+                        },
+                        "values": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          "minItems": 1,
+                          "maxItems": 100,
+                          "uniqueItems": true
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "operator",
+                        "values"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "minItems": 1,
+                    "maxItems": 32
+                  }
+                },
+                "required": [
+                  "version",
+                  "operator",
+                  "conditions"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "group_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "公开随机UUID，不暴露数据库自增主键"
+          }
+        },
+        "required": [
+          "name",
+          "group_id"
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 128
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "input",
+      "key",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_security_change",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "guard"
+    },
+    {
+      "uuid": "guard",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__group_guard",
+        "params": {
+          "group_id": {
+            "template": "{{params.input.group_id}}"
+          },
+          "member_ids": null
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "digest"
+    },
+    {
+      "uuid": "digest",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__request_digest",
+        "params": {
+          "operation": "userGroupUpdate",
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "request": {
+            "input": {
+              "template": "{{params.input}}"
+            },
+            "version": {
+              "template": "{{params.version}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__idempotency_begin",
+        "params": {
+          "operation": "userGroupUpdate",
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "hash": {
+            "template": "{{blocks.digest.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "apply"
+        }
+      ]
+    },
+    {
+      "uuid": "apply",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__group_update_apply",
+        "params": {
+          "input": {
+            "template": "{{params.input}}"
+          },
+          "version": {
+            "template": "{{params.version}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__idempotency_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "data": {
+            "template": "{{blocks.apply.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "replay_yes": {
+      "template": "{{blocks.receipt.outputs.result.data}}"
+    },
+    "finish": {
+      "template": "{{blocks.apply.outputs.result}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "公开随机UUID，不暴露数据库自增主键"
+      },
+      "name": {
+        "type": "string",
+        "description": "用户组名称",
+        "maxLength": 200,
+        "minLength": 1
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "static",
+          "dynamic"
+        ]
+      },
+      "description": {
+        "anyOf": [
+          {
+            "type": "string",
+            "description": "描述",
+            "maxLength": 500
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "active",
+          "recomputing",
+          "disabled"
+        ]
+      },
+      "member_ids": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Organization.member.public_id"
+        },
+        "maxItems": 500
+      },
+      "computed_version": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "rule_ast": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "version": {
+                "const": 1
+              },
+              "operator": {
+                "enum": [
+                  "all",
+                  "any"
+                ]
+              },
+              "conditions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "enum": [
+                        "employee_no",
+                        "work_city",
+                        "employment_status"
+                      ]
+                    },
+                    "operator": {
+                      "enum": [
+                        "eq",
+                        "in"
+                      ]
+                    },
+                    "values": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "maxLength": 200
+                      },
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "uniqueItems": true
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "operator",
+                    "values"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 32
+              }
+            },
+            "required": [
+              "version",
+              "operator",
+              "conditions"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "rule_version": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "kind",
+      "description",
+      "status",
+      "member_ids",
+      "computed_version",
+      "version",
+      "rule_ast",
+      "rule_version"
+    ]
+  }
+}

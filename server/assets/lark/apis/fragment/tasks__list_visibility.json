@@ -1,0 +1,302 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__list_visibility",
+  "fragment": true,
+  "params": [
+    "list_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "list_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "list_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "facts"
+    },
+    {
+      "uuid": "facts",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_task_list_facts",
+        "args": [
+          {
+            "template": "{{params.list_id}}"
+          }
+        ],
+        "mode": "read",
+        "fields": [
+          "list_id",
+          "public_id",
+          "tenant_id",
+          "tenant_public_id",
+          "owner_member_id",
+          "owner_public_id",
+          "owner_status",
+          "actor_owner",
+          "actor_editor",
+          "actor_viewer"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "candidate"
+    },
+    {
+      "uuid": "candidate",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.facts.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "candidate_yes",
+          "value": true,
+          "nextBlock": "cross"
+        },
+        {
+          "uuid": "candidate_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "cross",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__list_cross",
+        "params": {
+          "list_id": {
+            "template": "{{params.list_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "policy"
+    },
+    {
+      "uuid": "policy",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.cross.outputs.result.allowed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "policy_yes",
+          "value": true,
+          "nextBlock": "locked"
+        },
+        {
+          "uuid": "policy_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "locked",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__list_row",
+        "params": {
+          "list_id": {
+            "template": "{{params.list_id}}"
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "tasks__list_subject",
+          "params": {
+            "list_id": {
+              "template": "{{params.list_id}}"
+            },
+            "subject": "owner"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.locked.outputs.result.row.deleted_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": null
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "live_yes",
+          "value": true,
+          "nextBlock": "active"
+        },
+        {
+          "uuid": "live_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "active",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.locked.outputs.result.row.archived_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": null
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "active_yes",
+          "value": true,
+          "nextBlock": "owner"
+        },
+        {
+          "uuid": "active_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "owner",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.facts.outputs.data.actor_owner}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "1"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "owner_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "owner_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "can_read": {
+        "type": "boolean"
+      },
+      "can_edit": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "can_read",
+      "can_edit"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "candidate_no": {
+      "can_read": false,
+      "can_edit": false
+    },
+    "policy_no": {
+      "can_read": false,
+      "can_edit": false
+    },
+    "live_no": {
+      "can_read": false,
+      "can_edit": false
+    },
+    "active_no": {
+      "can_read": true,
+      "can_edit": false
+    },
+    "owner_yes": {
+      "can_read": true,
+      "can_edit": true
+    },
+    "owner_no": {
+      "can_read": true,
+      "can_edit": {
+        "template": "{{blocks.facts.outputs.data.actor_editor}}",
+        "processors": [
+          {
+            "processor": "compare",
+            "param": {
+              "type": "strict",
+              "operator": "eq",
+              "value": "1"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

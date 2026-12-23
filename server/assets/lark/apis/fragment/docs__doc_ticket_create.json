@@ -1,0 +1,406 @@
+{
+  "schemaVersion": 2,
+  "module": "docs",
+  "uuid": "docs__doc_ticket_create",
+  "fragment": true,
+  "params": [
+    "body",
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "body": {
+        "type": "object",
+        "properties": {
+          "resource_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "resource_id"
+        ],
+        "additionalProperties": false
+      },
+      "key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "body",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "ticket": {
+        "type": "string",
+        "maxLength": 256
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "websocket_url": {
+        "type": "string",
+        "format": "uri"
+      },
+      "epoch": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "ticket",
+      "expires_at",
+      "websocket_url",
+      "epoch"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "access"
+    },
+    {
+      "uuid": "access",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__access",
+        "params": {
+          "resource_id": {
+            "template": "{{params.body.resource_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "document"
+    },
+    {
+      "uuid": "document",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.resource.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "document"
+              }
+            }
+          ]
+        },
+        "code": "RESOURCE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "authorized"
+    },
+    {
+      "uuid": "authorized",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.rank}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ge",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__request_begin",
+        "params": {
+          "operation": "docTicketCreate",
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replayed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "unseal"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "ticket"
+        }
+      ]
+    },
+    {
+      "uuid": "unseal",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "decrypt",
+        "credentialRef": "lark.docs.ticket",
+        "data": {
+          "template": "{{blocks.receipt.outputs.result.result.receipt}}"
+        },
+        "aad": {
+          "template": "docs.wss.receipt.v1:{{identity.sessionPublicId}}:{{params.body.resource_id}}:{{params.key}}"
+        }
+      },
+      "outputs": [
+        "value",
+        "valid"
+      ],
+      "nextBlock": "valid"
+    },
+    {
+      "uuid": "valid",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.unseal.outputs.valid}}"
+        },
+        "code": "TICKET_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "again"
+    },
+    {
+      "uuid": "again",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__content_ticket",
+        "params": {
+          "resource": {
+            "template": "{{blocks.access.outputs.result.resource}}"
+          },
+          "again": true,
+          "hash": {
+            "template": "{{blocks.unseal.outputs.value}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "docs__files_owner_subject",
+          "params": {
+            "target_id": {
+              "template": "{{params.body.resource_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "ticket",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "encrypt",
+        "credentialRef": "lark.docs.ticket",
+        "data": {
+          "template": "[\"{{identity.sessionId}}\",\"{{identity.sessionGeneration}}\",\"{{identity.authVersion}}\",\"{{browser.id}}\",\"{{browser.publicId}}\"]"
+        },
+        "aad": "docs.wss.session.v1"
+      },
+      "outputs": [
+        "value",
+        "valid"
+      ],
+      "nextBlock": "store"
+    },
+    {
+      "uuid": "store",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__content_ticket",
+        "params": {
+          "resource": {
+            "template": "{{blocks.access.outputs.result.resource}}"
+          },
+          "again": false,
+          "hash": {
+            "template": "{{blocks.ticket.outputs.value}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "docs__files_owner_subject",
+          "params": {
+            "target_id": {
+              "template": "{{params.body.resource_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "wrap"
+    },
+    {
+      "uuid": "wrap",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "encrypt",
+        "credentialRef": "lark.docs.ticket",
+        "data": {
+          "template": "{{blocks.ticket.outputs.value}}"
+        },
+        "aad": {
+          "template": "docs.wss.receipt.v1:{{identity.sessionPublicId}}:{{params.body.resource_id}}:{{params.key}}"
+        }
+      },
+      "outputs": [
+        "value",
+        "valid"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__request_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "result": {
+            "receipt": {
+              "template": "{{blocks.wrap.outputs.value}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 3
+  },
+  "responses": {
+    "again": {
+      "ticket": {
+        "template": "{{blocks.unseal.outputs.value}}"
+      },
+      "websocket_url": {
+        "template": "{{now}}",
+        "processors": [
+          {
+            "processor": "env_value",
+            "param": "larkDocsSocketUrl"
+          }
+        ]
+      },
+      "expires_at": {
+        "template": "{{blocks.again.outputs.result.expires_at}}"
+      },
+      "epoch": {
+        "template": "{{blocks.again.outputs.result.epoch}}"
+      }
+    },
+    "finish": {
+      "ticket": {
+        "template": "{{blocks.ticket.outputs.value}}"
+      },
+      "websocket_url": {
+        "template": "{{now}}",
+        "processors": [
+          {
+            "processor": "env_value",
+            "param": "larkDocsSocketUrl"
+          }
+        ]
+      },
+      "expires_at": {
+        "template": "{{blocks.store.outputs.result.expires_at}}"
+      },
+      "epoch": {
+        "template": "{{blocks.store.outputs.result.epoch}}"
+      }
+    }
+  }
+}

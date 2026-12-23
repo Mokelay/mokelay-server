@@ -1,0 +1,363 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__recovery_execution_permission",
+  "fragment": true,
+  "params": [
+    "probe"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "probe": {
+        "type": "object",
+        "properties": {
+          "request": {
+            "type": "object"
+          },
+          "target_account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reviews": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "review_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "issuer": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "subject": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "evidence_ref": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "decision": {
+                  "enum": [
+                    "approve",
+                    "reject"
+                  ]
+                }
+              },
+              "required": [
+                "review_id",
+                "issuer",
+                "subject",
+                "evidence_ref",
+                "decision"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "request",
+          "target_account_id",
+          "reviews"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "probe"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "permission"
+    },
+    {
+      "uuid": "permission",
+      "functionName": "httpRequest",
+      "inputs": {
+        "targetRef": "lark.auth.recoveryExecution",
+        "body": {
+          "request_id": {
+            "template": "{{params.probe.request.public_id}}"
+          },
+          "case_ref": {
+            "template": "{{params.probe.request.work_case_ref}}"
+          },
+          "request_version": {
+            "template": "{{params.probe.request.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 0
+              }
+            ]
+          },
+          "verification_hash": {
+            "template": "{{params.probe.request.verification_hash}}"
+          },
+          "target_account_id": {
+            "template": "{{params.probe.target_account_id}}"
+          },
+          "allowed_action": {
+            "template": "{{params.probe.request.allowed_action}}"
+          },
+          "reviews": {
+            "template": "{{params.probe.reviews}}"
+          }
+        }
+      },
+      "outputs": [
+        "status",
+        "data",
+        "errorCode"
+      ],
+      "nextBlock": "network"
+    },
+    {
+      "uuid": "network",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.permission.outputs.errorCode}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "RECOVERY_WORK_CASE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "available"
+    },
+    {
+      "uuid": "available",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.permission.outputs.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "strict",
+                "value": 500
+              }
+            }
+          ]
+        },
+        "code": "RECOVERY_WORK_CASE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "allowed"
+    },
+    {
+      "uuid": "allowed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.permission.outputs.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 200
+              }
+            }
+          ]
+        },
+        "code": "TRUSTED_VERIFICATION_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "shape"
+    },
+    {
+      "uuid": "shape",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.permission.outputs.data}}",
+          "processors": [
+            {
+              "processor": "schema_check",
+              "param": {
+                "type": "object",
+                "properties": {
+                  "request_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "case_ref": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  },
+                  "target_account_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "allowed_action": {
+                    "enum": [
+                      "reset_password",
+                      "replace_phone",
+                      "replace_email",
+                      "reset_mfa",
+                      "emergency_login"
+                    ]
+                  },
+                  "verification_hash": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "request_version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "verified": {
+                    "const": true
+                  },
+                  "valid_review_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "maxItems": 100,
+                    "uniqueItems": true
+                  },
+                  "expires_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "request_id",
+                  "case_ref",
+                  "target_account_id",
+                  "allowed_action",
+                  "verification_hash",
+                  "request_version",
+                  "verified",
+                  "valid_review_ids",
+                  "expires_at"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "not_null"
+          ]
+        },
+        "code": "TRUSTED_VERIFICATION_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": null,
+      "errorNextBlock": "invalid"
+    },
+    {
+      "uuid": "invalid",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "TRUSTED_VERIFICATION_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "response": {
+    "proof": {
+      "template": "{{blocks.permission.outputs.data}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "proof": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "case_ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "target_account_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "allowed_action": {
+            "enum": [
+              "reset_password",
+              "replace_phone",
+              "replace_email",
+              "reset_mfa",
+              "emergency_login"
+            ]
+          },
+          "verification_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "request_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "verified": {
+            "const": true
+          },
+          "valid_review_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 100,
+            "uniqueItems": true
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "request_id",
+          "case_ref",
+          "target_account_id",
+          "allowed_action",
+          "verification_hash",
+          "request_version",
+          "verified",
+          "valid_review_ids",
+          "expires_at"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "proof"
+    ],
+    "additionalProperties": false
+  }
+}

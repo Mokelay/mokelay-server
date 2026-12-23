@@ -1,0 +1,274 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__sso_callback_tenant",
+  "fragment": true,
+  "params": [
+    "state",
+    "protocol",
+    {
+      "key": "response"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "state": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{43}$"
+      },
+      "protocol": {
+        "enum": [
+          "oidc",
+          "saml"
+        ]
+      },
+      "response": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 131072
+      }
+    },
+    "required": [
+      "state",
+      "protocol",
+      "response"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "claim"
+    },
+    {
+      "uuid": "claim",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__sso_claim",
+        "params": {
+          "state": {
+            "template": "{{params.state}}"
+          },
+          "protocol": {
+            "template": "{{params.protocol}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "acquired"
+    },
+    {
+      "uuid": "acquired",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.claim.outputs.result.acquired}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "acquired_yes",
+          "value": true,
+          "nextBlock": "response"
+        },
+        {
+          "uuid": "acquired_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "response",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.response}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "response_yes",
+          "value": true,
+          "nextBlock": "profile"
+        },
+        {
+          "uuid": "response_no",
+          "value": false,
+          "nextBlock": "fail"
+        }
+      ]
+    },
+    {
+      "uuid": "profile",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__sso_profile",
+        "params": {
+          "provider": {
+            "template": "{{blocks.claim.outputs.result.provider}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "verify",
+      "errorNextBlock": "fail"
+    },
+    {
+      "uuid": "verify",
+      "functionName": "federationVerify",
+      "inputs": {
+        "profile": {
+          "template": "{{blocks.profile.outputs.result.profile}}"
+        },
+        "secretReference": {
+          "template": "{{blocks.claim.outputs.result.transaction.pkce_verifier_ref}}"
+        },
+        "request": {
+          "id": {
+            "template": "{{blocks.claim.outputs.result.transaction.saml_request_id}}"
+          },
+          "createdAt": {
+            "template": "{{blocks.claim.outputs.result.transaction.created_at}}",
+            "processors": [
+              "datetime_normalize"
+            ]
+          }
+        },
+        "state": {
+          "template": "{{params.state}}"
+        },
+        "response": {
+          "template": "{{params.response}}"
+        }
+      },
+      "outputs": [
+        "valid",
+        "proof"
+      ],
+      "nextBlock": "valid",
+      "errorNextBlock": "fail"
+    },
+    {
+      "uuid": "valid",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.verify.outputs.valid}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "valid_yes",
+          "value": true,
+          "nextBlock": "hash"
+        },
+        {
+          "uuid": "valid_no",
+          "value": false,
+          "nextBlock": "fail"
+        }
+      ]
+    },
+    {
+      "uuid": "hash",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__sso_replay_hash",
+        "params": {
+          "protocol": {
+            "template": "{{params.protocol}}"
+          },
+          "response": {
+            "template": "{{params.response}}"
+          },
+          "proof": {
+            "template": "{{blocks.verify.outputs.proof}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "commit",
+      "errorNextBlock": "fail"
+    },
+    {
+      "uuid": "commit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__sso_commit_proof",
+        "params": {
+          "transaction_id": {
+            "template": "{{blocks.claim.outputs.result.transaction.public_id}}"
+          },
+          "claim_token": {
+            "template": "{{blocks.claim.outputs.result.claim_token}}"
+          },
+          "protocol": {
+            "template": "{{params.protocol}}"
+          },
+          "response_hash": {
+            "template": "{{blocks.hash.outputs.result.hash}}"
+          },
+          "proof": {
+            "template": "{{blocks.verify.outputs.proof}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null,
+      "errorNextBlock": "fail"
+    },
+    {
+      "uuid": "fail",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__sso_fail_claim",
+        "params": {
+          "transaction_id": {
+            "template": "{{blocks.claim.outputs.result.transaction.public_id}}"
+          },
+          "claim_token": {
+            "template": "{{blocks.claim.outputs.result.claim_token}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "response": {
+    "handled": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "handled": {
+        "const": true
+      }
+    },
+    "required": [
+      "handled"
+    ],
+    "additionalProperties": false
+  }
+}

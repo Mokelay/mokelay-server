@@ -1,0 +1,228 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__attachment_get",
+  "fragment": true,
+  "params": [
+    "body"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "body": {
+        "type": "object",
+        "properties": {
+          "attachment_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "attachment_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "body"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "route": {
+        "type": "string",
+        "maxLength": 500
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "route",
+      "expires_at"
+    ]
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "route"
+    },
+    {
+      "uuid": "route",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_calendar_relation_target",
+        "args": [
+          "attachment",
+          {
+            "template": "{{params.body.attachment_id}}"
+          }
+        ],
+        "fields": [
+          "event_public_id",
+          "calendar_public_id",
+          "occurrence_public_id"
+        ],
+        "mode": "read",
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "route_found"
+    },
+    {
+      "uuid": "route_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.route.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "EVENT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "access"
+    },
+    {
+      "uuid": "access",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__event_access",
+        "params": {
+          "event_id": {
+            "template": "{{blocks.route.outputs.data.event_public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "file"
+    },
+    {
+      "uuid": "file",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__attachment_public",
+        "params": {
+          "event_id": {
+            "template": "{{blocks.route.outputs.data.event_public_id}}"
+          },
+          "event_pk": {
+            "template": "{{blocks.access.outputs.result.id}}"
+          },
+          "id": {
+            "template": "{{params.body.attachment_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "proof"
+    },
+    {
+      "uuid": "proof",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__files_read_authorize",
+        "params": {
+          "object_id": {
+            "template": "{{blocks.file.outputs.result.object_id}}"
+          },
+          "resource_kind": "calendar",
+          "resource_id": {
+            "template": "{{blocks.route.outputs.data.event_public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "same"
+    },
+    {
+      "uuid": "same",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.proof.outputs.result.binding.bindingPublicId}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.body.attachment_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "EVENT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "route": {
+      "template": "/api/lark/1889a3c5-83e8-52a6-abea-48022886a100?object_id={{blocks.file.outputs.result.object_id}}&resource_kind=calendar&resource_id={{blocks.route.outputs.data.event_public_id}}"
+    },
+    "expires_at": {
+      "template": "{{blocks.clock.outputs.data.at}}",
+      "processors": [
+        {
+          "processor": "datetime_normalize",
+          "param": {
+            "offsetSeconds": 300
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,438 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__field_option_write",
+  "fragment": true,
+  "params": [
+    "command",
+    "access",
+    "plan",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "command": {
+        "type": "object",
+        "properties": {
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "reject_if_used",
+              "clear",
+              "replace"
+            ]
+          },
+          "replacement_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "field_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "option_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "field_id",
+          "option_id",
+          "strategy"
+        ],
+        "oneOf": [
+          {
+            "properties": {
+              "strategy": {
+                "const": "replace"
+              }
+            },
+            "required": [
+              "replacement_id"
+            ]
+          },
+          {
+            "properties": {
+              "strategy": {
+                "enum": [
+                  "clear",
+                  "reject_if_used"
+                ]
+              }
+            },
+            "not": {
+              "required": [
+                "replacement_id"
+              ]
+            }
+          }
+        ]
+      },
+      "access": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "tenant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "public_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "enum": [
+              "task",
+              "list"
+            ]
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "owner": {
+            "type": "boolean"
+          },
+          "owner_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "id",
+          "tenant_id",
+          "public_id",
+          "kind",
+          "version",
+          "owner",
+          "owner_member_id"
+        ],
+        "additionalProperties": false
+      },
+      "plan": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "rows": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "rows"
+        ],
+        "additionalProperties": false
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "command",
+      "access",
+      "plan",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "restrict"
+    },
+    {
+      "uuid": "restrict",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.command.strategy}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "reject_if_used"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "restrict_yes",
+          "value": true,
+          "nextBlock": "unused"
+        },
+        {
+          "uuid": "restrict_no",
+          "value": false,
+          "nextBlock": "apply"
+        }
+      ]
+    },
+    {
+      "uuid": "unused",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.plan.rows.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 0
+              }
+            }
+          ]
+        },
+        "code": "OPTION_IN_USE"
+      },
+      "outputs": [],
+      "nextBlock": "apply"
+    },
+    {
+      "uuid": "apply",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{params.plan.rows}}"
+        },
+        "maxItems": 1000,
+        "fragmentUuid": "tasks__field_option_apply",
+        "params": {
+          "row": {
+            "template": "{{iteration.item}}"
+          },
+          "command": {
+            "template": "{{params.command}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "apply_done",
+          "value": "done",
+          "nextBlock": "delete"
+        }
+      ]
+    },
+    {
+      "uuid": "delete",
+      "functionName": "delete",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_field_option",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "field_id",
+            "fieldValue": {
+              "template": "{{params.plan.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.command.option_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "delete_one"
+    },
+    {
+      "uuid": "delete_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.delete.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "bump"
+    },
+    {
+      "uuid": "bump",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_field",
+        "fields": {
+          "updated_at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.plan.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.plan.version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": "1"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "bump_one"
+    },
+    {
+      "uuid": "bump_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.bump.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__grant_record",
+        "params": {
+          "access": {
+            "template": "{{params.access}}"
+          },
+          "action": "fieldOptionRemove",
+          "version": {
+            "template": "{{params.plan.version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      }
+    },
+    "required": [
+      "id",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "id": {
+      "template": "{{params.command.field_id}}"
+    },
+    "version": {
+      "template": "{{params.plan.version}}",
+      "processors": [
+        {
+          "processor": "integer_add",
+          "param": 1
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,448 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__grant_revoke_write",
+  "fragment": true,
+  "params": [
+    "access",
+    "grant_id",
+    "if_match",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "access": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "tenant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "public_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "enum": [
+              "task",
+              "list"
+            ]
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "owner": {
+            "type": "boolean"
+          },
+          "owner_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "id",
+          "tenant_id",
+          "public_id",
+          "kind",
+          "version",
+          "owner",
+          "owner_member_id"
+        ],
+        "additionalProperties": false
+      },
+      "grant_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "if_match": {
+        "type": "string",
+        "pattern": "^\"[1-9][0-9]{0,9}\"$"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "access",
+      "grant_id",
+      "if_match",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "edge"
+    },
+    {
+      "uuid": "edge",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_grant",
+        "fields": [
+          "id",
+          "task_id",
+          "list_id",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.grant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "edge_exists"
+    },
+    {
+      "uuid": "edge_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.edge.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "cas"
+    },
+    {
+      "uuid": "cas",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.if_match}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "\"{{blocks.edge.outputs.data.row_version}}\""
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "kind"
+    },
+    {
+      "uuid": "kind",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.access.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "task"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "kind_yes",
+          "value": true,
+          "nextBlock": "task"
+        },
+        {
+          "uuid": "kind_no",
+          "value": false,
+          "nextBlock": "list"
+        }
+      ]
+    },
+    {
+      "uuid": "task",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.edge.outputs.data.task_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{params.access.id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "revoke"
+    },
+    {
+      "uuid": "list",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.edge.outputs.data.list_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{params.access.id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "revoke"
+    },
+    {
+      "uuid": "revoke",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_grant",
+        "fields": {
+          "revoked_at": {
+            "template": "{{params.at}}"
+          },
+          "updated_at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.edge.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.edge.outputs.data.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": "1"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "revoke_one"
+    },
+    {
+      "uuid": "revoke_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.revoke.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "orphans"
+    },
+    {
+      "uuid": "orphans",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_task_orphan_notifications",
+        "args": [
+          {
+            "template": "{{params.grant_id}}"
+          }
+        ],
+        "mode": "read",
+        "fields": [
+          "notification_id"
+        ],
+        "limit": 1000
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "bounded"
+    },
+    {
+      "uuid": "bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.orphans.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "integer",
+                "value": 1000
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "cancel"
+    },
+    {
+      "uuid": "cancel",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.orphans.outputs.datas}}"
+        },
+        "maxItems": 1000,
+        "fragmentUuid": "tasks__grant_cancel_notice",
+        "params": {
+          "id": {
+            "template": "{{iteration.item.notification_id}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "cancel_done",
+          "value": "done",
+          "nextBlock": "advance"
+        }
+      ]
+    },
+    {
+      "uuid": "advance",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__grant_advance",
+        "params": {
+          "access": {
+            "template": "{{params.access}}"
+          },
+          "action": "grantRevoke",
+          "at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      }
+    },
+    "required": [
+      "id",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "id": {
+      "template": "{{params.grant_id}}"
+    },
+    "version": {
+      "template": "{{blocks.edge.outputs.data.row_version}}",
+      "processors": [
+        {
+          "processor": "integer_add",
+          "param": 1
+        }
+      ]
+    }
+  }
+}

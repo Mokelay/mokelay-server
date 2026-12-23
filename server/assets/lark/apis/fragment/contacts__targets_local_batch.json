@@ -1,0 +1,439 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__targets_local_batch",
+  "fragment": true,
+  "params": [
+    "member_ids"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "member_ids": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "maxItems": 1000,
+        "uniqueItems": true,
+        "minItems": 1
+      }
+    },
+    "required": [
+      "member_ids"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__require_active_tenant",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "members"
+    },
+    {
+      "uuid": "members",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__contacts_batch_members",
+        "params": {
+          "member_ids": {
+            "template": "{{params.member_ids}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "accounts"
+    },
+    {
+      "uuid": "accounts",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__contacts_batch_accounts",
+        "params": {
+          "member_ids": {
+            "template": "{{blocks.members.outputs.result.members}}",
+            "processors": [
+              {
+                "processor": "array_map",
+                "param": "/id"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "self_only"
+    },
+    {
+      "uuid": "self_only",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.members.outputs.result.members.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": 1,
+                "type": "strict"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "self_only_yes",
+          "value": true,
+          "nextBlock": "is_self"
+        },
+        {
+          "uuid": "self_only_no",
+          "value": false,
+          "nextBlock": "plan"
+        }
+      ]
+    },
+    {
+      "uuid": "is_self",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.members.outputs.result.members[0].id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": {
+                  "template": "{{identity.memberId}}"
+                },
+                "type": "strict"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "is_self_yes",
+          "value": true,
+          "nextBlock": "self_sources"
+        },
+        {
+          "uuid": "is_self_no",
+          "value": false,
+          "nextBlock": "plan"
+        }
+      ]
+    },
+    {
+      "uuid": "self_sources",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.members.outputs.result.members}}"
+        },
+        "fragmentUuid": "contacts__batch_self_source",
+        "params": {
+          "member": {
+            "template": "{{iteration.item}}"
+          },
+          "tenant_public_id": {
+            "template": "{{blocks.tenant.outputs.result.publicId}}"
+          }
+        },
+        "maxItems": 1000
+      },
+      "nodes": [
+        {
+          "uuid": "self_sources_done",
+          "value": "done",
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "plan",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__batch_visibility_plan",
+        "params": {
+          "member_ids": {
+            "template": "{{blocks.members.outputs.result.members}}",
+            "processors": [
+              {
+                "processor": "array_map",
+                "param": "/id"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "all_base"
+    },
+    {
+      "uuid": "targets",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.members.outputs.result.members}}"
+        },
+        "fragmentUuid": "contacts__batch_target_visible",
+        "params": {
+          "member": {
+            "template": "{{iteration.item}}"
+          },
+          "tenant_public_id": {
+            "template": "{{blocks.tenant.outputs.result.publicId}}"
+          },
+          "plan": {
+            "template": "{{blocks.plan.outputs.result}}"
+          }
+        },
+        "maxItems": 1000
+      },
+      "nodes": [
+        {
+          "uuid": "targets_done",
+          "value": "done",
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "all_base",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.plan.outputs.result.base}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": "all",
+                "type": "strict"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "all_base_yes",
+          "value": true,
+          "nextBlock": "no_rules"
+        },
+        {
+          "uuid": "all_base_no",
+          "value": false,
+          "nextBlock": "targets"
+        }
+      ]
+    },
+    {
+      "uuid": "no_rules",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.plan.outputs.result.rules.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": 0,
+                "type": "strict"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "no_rules_yes",
+          "value": true,
+          "nextBlock": "department_presence"
+        },
+        {
+          "uuid": "no_rules_no",
+          "value": false,
+          "nextBlock": "targets"
+        }
+      ]
+    },
+    {
+      "uuid": "department_presence",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__contacts_batch_department_presence",
+        "params": {
+          "member_ids": {
+            "template": "{{blocks.members.outputs.result.members}}",
+            "processors": [
+              {
+                "processor": "array_map",
+                "param": "/id"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "empty_departments"
+    },
+    {
+      "uuid": "empty_departments",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.department_presence.outputs.result.empty}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "empty_departments_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "empty_departments_no",
+          "value": false,
+          "nextBlock": "targets"
+        }
+      ]
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "sources": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "tenant_id": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "member_id": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "tenant_public_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "member_public_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          "required": [
+            "tenant_id",
+            "member_id",
+            "tenant_public_id",
+            "member_public_id"
+          ],
+          "additionalProperties": false
+        },
+        "maxItems": 1000
+      }
+    },
+    "required": [
+      "sources"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "self_sources_done": {
+      "sources": {
+        "template": "{{blocks.self_sources.outputs.results}}"
+      }
+    },
+    "targets_done": {
+      "sources": {
+        "template": "{{blocks.targets.outputs.results}}"
+      }
+    },
+    "empty_departments_yes": {
+      "sources": {
+        "template": "{{blocks.members.outputs.result.members}}",
+        "processors": [
+          {
+            "processor": "array_map",
+            "param": {
+              "fields": {
+                "tenant_id": {
+                  "constant": {
+                    "template": "{{identity.tenantId}}"
+                  }
+                },
+                "member_id": {
+                  "pointer": "/id"
+                },
+                "tenant_public_id": {
+                  "constant": {
+                    "template": "{{blocks.tenant.outputs.result.publicId}}"
+                  }
+                },
+                "member_public_id": {
+                  "pointer": "/public_id"
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

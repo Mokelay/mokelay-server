@@ -1,0 +1,282 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__sso_cleanup_prepare",
+  "fragment": true,
+  "params": [
+    "payload"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "transaction_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "load"
+    },
+    {
+      "uuid": "load",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__sso_cleanup_load",
+        "params": {
+          "transaction_id": {
+            "template": "{{params.payload.transaction_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "state"
+    },
+    {
+      "uuid": "state",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.load.outputs.result.state}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "state_skip",
+          "value": "skip",
+          "nextBlock": null
+        },
+        {
+          "uuid": "state_wait",
+          "value": "wait",
+          "nextBlock": null
+        },
+        {
+          "uuid": "state_delete",
+          "value": "delete",
+          "nextBlock": "provider"
+        },
+        {
+          "uuid": "state_default",
+          "type": "DEFAULT",
+          "nextBlock": "provider_failed"
+        }
+      ]
+    },
+    {
+      "uuid": "provider",
+      "functionName": "httpRequest",
+      "inputs": {
+        "targetRef": "lark.auth.ssoVaultDelete",
+        "idempotencyKey": {
+          "template": "sso-delete:{{params.payload.transaction_id}}"
+        },
+        "body": {
+          "reference": {
+            "template": "{{blocks.load.outputs.result.transaction.pkce_verifier_ref}}"
+          },
+          "tenant_id": {
+            "template": "{{blocks.load.outputs.result.transaction.tenant_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "status",
+        "data",
+        "errorCode"
+      ],
+      "nextBlock": "accepted",
+      "errorNextBlock": "provider_failed"
+    },
+    {
+      "uuid": "accepted",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.provider.outputs.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 200
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "accepted_yes",
+          "value": true,
+          "nextBlock": "response"
+        },
+        {
+          "uuid": "accepted_no",
+          "value": false,
+          "nextBlock": "provider_failed"
+        }
+      ]
+    },
+    {
+      "uuid": "response",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__vault_delete_response",
+        "params": {
+          "data": {
+            "template": "{{blocks.provider.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "reference",
+      "errorNextBlock": "provider_failed"
+    },
+    {
+      "uuid": "reference",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.response.outputs.result.deleted.reference}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.load.outputs.result.transaction.pkce_verifier_ref}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "reference_yes",
+          "value": true,
+          "nextBlock": "tenant"
+        },
+        {
+          "uuid": "reference_no",
+          "value": false,
+          "nextBlock": "provider_failed"
+        }
+      ]
+    },
+    {
+      "uuid": "tenant",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.response.outputs.result.deleted.tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.load.outputs.result.transaction.tenant_id}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "tenant_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "tenant_no",
+          "value": false,
+          "nextBlock": "provider_failed"
+        }
+      ]
+    },
+    {
+      "uuid": "provider_failed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": true,
+        "code": "UNAUTHENTICATED"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "responses": {
+    "state_skip": {
+      "state": "skip",
+      "reference": null
+    },
+    "state_wait": {
+      "state": "wait",
+      "reference": null
+    },
+    "provider_failed": {
+      "state": "failed",
+      "reference": null
+    },
+    "tenant_yes": {
+      "state": "deleted",
+      "reference": {
+        "template": "{{blocks.load.outputs.result.transaction.pkce_verifier_ref}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "state": {
+        "enum": [
+          "deleted",
+          "skip",
+          "wait",
+          "failed"
+        ]
+      },
+      "reference": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "state",
+      "reference"
+    ],
+    "additionalProperties": false
+  }
+}

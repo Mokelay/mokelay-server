@@ -1,0 +1,521 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__consent",
+  "fragment": true,
+  "params": [
+    "flow_id",
+    "agreement_ids",
+    "purpose",
+    "accepted",
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "flow_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "agreement_ids": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "maxItems": 100,
+        "uniqueItems": true
+      },
+      "purpose": {
+        "type": "string",
+        "enum": [
+          "register",
+          "join",
+          "reconfirm"
+        ]
+      },
+      "accepted": {
+        "type": "boolean"
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "flow_id",
+      "agreement_ids",
+      "purpose",
+      "accepted",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "browser"
+    },
+    {
+      "uuid": "browser",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_browser",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "flow"
+    },
+    {
+      "uuid": "flow",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow",
+        "fields": [
+          "id",
+          "public_id",
+          "intent",
+          "state",
+          "expires_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.flow_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "browser_session_id",
+            "fieldValue": {
+              "template": "{{browser.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "visible"
+    },
+    {
+      "uuid": "visible",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FLOW_NOT_VISIBLE"
+      },
+      "outputs": [],
+      "nextBlock": "idem"
+    },
+    {
+      "uuid": "idem",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_begin",
+        "params": {
+          "scope": {
+            "template": "auth.consent:{{browser.publicId}}:{{params.flow_id}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "requestHash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.idem.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "items"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "clock"
+        }
+      ]
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "fresh"
+    },
+    {
+      "uuid": "fresh",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.value}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FLOW_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.flow.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": [
+              "cancelled",
+              "completed",
+              "blocked",
+              "expired"
+            ],
+            "conditionType": "NOTIN"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "live_flow"
+    },
+    {
+      "uuid": "live_flow",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.live.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FLOW_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "accepted"
+    },
+    {
+      "uuid": "accepted",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.accepted}}"
+        },
+        "code": "CONSENT_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "nonempty"
+    },
+    {
+      "uuid": "nonempty",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.agreement_ids}}",
+          "processors": [
+            {
+              "processor": "schema_check",
+              "param": {
+                "type": "array",
+                "minItems": 1
+              }
+            },
+            "not_null"
+          ]
+        },
+        "code": "CONSENT_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "purpose"
+    },
+    {
+      "uuid": "purpose",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.purpose}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "purpose_reconfirm",
+          "value": "reconfirm",
+          "nextBlock": "reconfirm_flow"
+        },
+        {
+          "uuid": "purpose_default",
+          "type": "DEFAULT",
+          "nextBlock": "matching"
+        }
+      ]
+    },
+    {
+      "uuid": "matching",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.purpose}}",
+          "processors": [
+            {
+              "processor": "equals",
+              "param": {
+                "template": "{{blocks.flow.outputs.data.intent}}"
+              }
+            }
+          ]
+        },
+        "code": "CONSENT_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "items"
+    },
+    {
+      "uuid": "reconfirm_flow",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.intent}}",
+          "processors": [
+            {
+              "processor": "schema_check",
+              "param": {
+                "enum": [
+                  "login",
+                  "admin",
+                  "step_up"
+                ]
+              }
+            },
+            "not_null"
+          ]
+        },
+        "code": "CONSENT_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "items"
+    },
+    {
+      "uuid": "items",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{params.agreement_ids}}"
+        },
+        "fragmentUuid": "auth__consent_item",
+        "params": {
+          "flow_internal_id": {
+            "template": "{{blocks.flow.outputs.data.id}}"
+          },
+          "agreement_id": {
+            "template": "{{iteration.item}}"
+          },
+          "purpose": {
+            "template": "{{params.purpose}}"
+          },
+          "replay": {
+            "template": "{{blocks.idem.outputs.result.replay}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "items_done",
+          "value": "done",
+          "nextBlock": "replayed"
+        }
+      ]
+    },
+    {
+      "uuid": "replayed",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.idem.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replayed_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replayed_no",
+          "value": false,
+          "nextBlock": "audit"
+        }
+      ]
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_auth_event",
+        "params": {
+          "event_type": "agreement.confirmed",
+          "intent": {
+            "template": "{{blocks.flow.outputs.data.intent}}"
+          },
+          "outcome": "success",
+          "flow_public_id": {
+            "template": "{{params.flow_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_finish",
+        "params": {
+          "scope": {
+            "template": "auth.consent:{{browser.publicId}}:{{params.flow_id}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "result": "completed",
+          "resource": {
+            "template": "{{params.flow_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "replayed_yes": {
+      "consent_ids": {
+        "template": "{{blocks.items.outputs.results}}",
+        "processors": [
+          {
+            "processor": "array_map",
+            "param": "/consent_id"
+          }
+        ]
+      }
+    },
+    "finish": {
+      "consent_ids": {
+        "template": "{{blocks.items.outputs.results}}",
+        "processors": [
+          {
+            "processor": "array_map",
+            "param": "/consent_id"
+          }
+        ]
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "consent_ids": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "maxItems": 100,
+        "uniqueItems": true
+      }
+    },
+    "required": [
+      "consent_ids"
+    ],
+    "additionalProperties": false
+  }
+}

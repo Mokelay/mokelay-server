@@ -1,0 +1,327 @@
+{
+  "schemaVersion": 2,
+  "module": "files",
+  "uuid": "files__scan_result",
+  "fragment": true,
+  "params": [
+    "result"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "result": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lease_token": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "object_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "scan_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "result": {
+            "enum": [
+              "clean",
+              "rejected"
+            ]
+          }
+        },
+        "required": [
+          "job_id",
+          "lease_token",
+          "object_id",
+          "sha256",
+          "scan_version",
+          "result"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "result"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "service"
+    },
+    {
+      "uuid": "service",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{service.authentication}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "mtls"
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "binding"
+    },
+    {
+      "uuid": "binding",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{service.binding}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "files.scan.result"
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "check"
+    },
+    {
+      "uuid": "check",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__scan_callback_check",
+        "params": {
+          "result": {
+            "template": "{{params.result}}"
+          }
+        },
+        "routing": {
+          "fragmentUuid": "files__scan_route",
+          "params": {
+            "result": {
+              "template": "{{params.result}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replayed"
+    },
+    {
+      "uuid": "replayed",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.check.outputs.result.replayed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replayed_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replayed_no",
+          "value": false,
+          "nextBlock": "report"
+        }
+      ]
+    },
+    {
+      "uuid": "report",
+      "functionName": "httpRequest",
+      "inputs": {
+        "targetRef": "lark.files.scanReport",
+        "body": {
+          "job_id": {
+            "template": "{{params.result.job_id}}"
+          },
+          "lease_token": {
+            "template": "{{params.result.lease_token}}"
+          }
+        }
+      },
+      "outputs": [
+        "status",
+        "data",
+        "errorCode"
+      ],
+      "nextBlock": "available"
+    },
+    {
+      "uuid": "available",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.report.outputs.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 200
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "parsed"
+    },
+    {
+      "uuid": "parsed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.report.outputs.errorCode}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_RESULT_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "candidate"
+    },
+    {
+      "uuid": "candidate",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__scan_callback_candidate",
+        "params": {
+          "result": {
+            "template": "{{params.result}}"
+          },
+          "loaded": {
+            "template": "{{blocks.check.outputs.result.loaded}}"
+          },
+          "report": {
+            "template": "{{blocks.report.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "commit"
+    },
+    {
+      "uuid": "commit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__scan_callback_commit",
+        "params": {
+          "result": {
+            "template": "{{params.result}}"
+          },
+          "prepared": {
+            "template": "{{blocks.candidate.outputs.result}}"
+          }
+        },
+        "routing": {
+          "fragmentUuid": "files__scan_route",
+          "params": {
+            "result": {
+              "template": "{{params.result}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "responses": {
+    "replayed_yes": {
+      "template": "{{blocks.check.outputs.result.object}}"
+    },
+    "commit": {
+      "template": "{{blocks.commit.outputs.result}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "object_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 255
+      },
+      "bytes": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 104857600
+      },
+      "scan_state": {
+        "enum": [
+          "pending",
+          "scanning",
+          "clean",
+          "rejected"
+        ]
+      },
+      "object_state": {
+        "enum": [
+          "uploading",
+          "processing",
+          "ready",
+          "rejected",
+          "deleting",
+          "purged"
+        ]
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": [
+      "object_id",
+      "name",
+      "bytes",
+      "scan_state",
+      "object_state",
+      "version"
+    ],
+    "additionalProperties": false
+  }
+}

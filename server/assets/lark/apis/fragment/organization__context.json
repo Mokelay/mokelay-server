@@ -1,0 +1,604 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__context",
+  "fragment": true,
+  "params": [],
+  "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "guard"
+    },
+    {
+      "uuid": "guard",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_admin",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant",
+        "fields": [
+          "public_id",
+          "name"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "member"
+    },
+    {
+      "uuid": "member",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.member",
+        "fields": [
+          "public_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "owner"
+    },
+    {
+      "uuid": "owner",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_owner",
+        "fields": [
+          "member_id",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "owner_version"
+    },
+    {
+      "uuid": "assignments",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.admin_assignment",
+        "fields": [
+          "role_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          },
+          {
+            "group": true,
+            "groupType": "OR",
+            "groups": [
+              {
+                "group": false,
+                "fieldName": "expires_at",
+                "fieldValue": null,
+                "conditionType": "ISNULL"
+              },
+              {
+                "group": false,
+                "fieldName": "expires_at",
+                "fieldValue": {
+                  "template": "{{blocks.security_clock.outputs.value}}"
+                },
+                "conditionType": "GT"
+              }
+            ]
+          }
+        ],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "assignments_bounded"
+    },
+    {
+      "uuid": "assignments_bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.assignments.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "assigned"
+    },
+    {
+      "uuid": "assigned",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.assignments.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "strict",
+                "value": 0
+              }
+            }
+          ]
+        },
+        "code": "ADMIN_PERMISSION_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "roles"
+    },
+    {
+      "uuid": "roles",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.admin_role",
+        "fields": [
+          "id",
+          "kind"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.assignments.outputs.datas}}",
+              "processors": [
+                {
+                  "processor": "array_map",
+                  "param": "/role_id"
+                },
+                "array_unique"
+              ]
+            },
+            "conditionType": "IN"
+          },
+          {
+            "group": false,
+            "fieldName": "enabled",
+            "fieldValue": true,
+            "conditionType": "EQ"
+          }
+        ],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "roles_bounded"
+    },
+    {
+      "uuid": "roles_bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.roles.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "active"
+    },
+    {
+      "uuid": "active",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.roles.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "strict",
+                "value": 0
+              }
+            }
+          ]
+        },
+        "code": "ADMIN_PERMISSION_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "super"
+    },
+    {
+      "uuid": "super",
+      "functionName": "count",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.admin_role",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.roles.outputs.datas}}",
+              "processors": [
+                {
+                  "processor": "array_map",
+                  "param": "/id"
+                }
+              ]
+            },
+            "conditionType": "IN"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "super",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "enabled",
+            "fieldValue": true,
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "total"
+      ],
+      "nextBlock": "grants"
+    },
+    {
+      "uuid": "grants",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.admin_role_grant",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "role_id",
+            "fieldValue": {
+              "template": "{{blocks.roles.outputs.datas}}",
+              "processors": [
+                {
+                  "processor": "array_map",
+                  "param": "/id"
+                }
+              ]
+            },
+            "conditionType": "IN"
+          }
+        ],
+        "page": 1,
+        "pageSize": 1000,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ],
+        "relations": [
+          {
+            "type": "inner",
+            "table": "feishu_admin.permission",
+            "alias": "permission",
+            "localField": "permission_id",
+            "foreignField": "id",
+            "fields": [
+              {
+                "field": "code",
+                "as": "permission_code"
+              }
+            ]
+          },
+          {
+            "type": "inner",
+            "table": "feishu_admin.scope_set",
+            "alias": "scope",
+            "localField": "scope_id",
+            "foreignField": "id",
+            "fields": [
+              {
+                "field": "public_id",
+                "as": "scope_public_id"
+              }
+            ]
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "grants_bounded"
+    },
+    {
+      "uuid": "grants_bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.grants.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 1000
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "owner_version",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__owner_version",
+        "params": {
+          "value": {
+            "template": "{{blocks.owner.outputs.data.row_version}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  null,
+                  "missing"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "security_clock"
+    },
+    {
+      "uuid": "security_clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "assignments"
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "tenant_id": {
+      "template": "{{blocks.tenant.outputs.data.public_id}}"
+    },
+    "tenant_name": {
+      "template": "{{blocks.tenant.outputs.data.name}}"
+    },
+    "actor_member_id": {
+      "template": "{{blocks.member.outputs.data.public_id}}"
+    },
+    "is_tenant_owner": {
+      "template": "{{blocks.owner.outputs.data.member_id}}",
+      "processors": [
+        {
+          "processor": "compare",
+          "param": {
+            "operator": "eq",
+            "type": "strict",
+            "value": {
+              "template": "{{identity.memberId}}"
+            }
+          }
+        }
+      ]
+    },
+    "is_super_admin": {
+      "template": "{{blocks.super.outputs.total}}",
+      "processors": [
+        {
+          "processor": "compare",
+          "param": {
+            "operator": "gt",
+            "type": "strict",
+            "value": 0
+          }
+        }
+      ]
+    },
+    "permissions": {
+      "template": "{{blocks.grants.outputs.datas}}",
+      "processors": [
+        {
+          "processor": "array_map",
+          "param": "/permission_code"
+        },
+        "array_unique"
+      ]
+    },
+    "managed_scope_ids": {
+      "template": "{{blocks.grants.outputs.datas}}",
+      "processors": [
+        {
+          "processor": "array_map",
+          "param": "/scope_public_id"
+        },
+        "array_unique"
+      ]
+    },
+    "owner_version": {
+      "template": "{{blocks.owner_version.outputs.result.value}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "tenant_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "公开随机UUID，不暴露数据库自增主键"
+      },
+      "tenant_name": {
+        "type": "string",
+        "description": "企业名称",
+        "maxLength": 200,
+        "minLength": 1
+      },
+      "actor_member_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "description": "Organization.member.public_id"
+      },
+      "is_tenant_owner": {
+        "type": "boolean"
+      },
+      "owner_version": {
+        "anyOf": [
+          {
+            "type": "integer",
+            "minimum": 1,
+            "description": "tenant_owner 当前版本；转移所有者的 If-Match 及二次验证参数使用此值"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "is_super_admin": {
+        "type": "boolean"
+      },
+      "permissions": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "有效权限点编码",
+          "maxLength": 160
+        },
+        "maxItems": 200
+      },
+      "managed_scope_ids": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "format": "uuid",
+          "description": "公开随机UUID，不暴露数据库自增主键"
+        },
+        "maxItems": 100
+      }
+    },
+    "required": [
+      "tenant_id",
+      "tenant_name",
+      "actor_member_id",
+      "is_tenant_owner",
+      "owner_version",
+      "is_super_admin",
+      "permissions",
+      "managed_scope_ids"
+    ]
+  }
+}

@@ -1,0 +1,272 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__offboarding_transfer_event",
+  "fragment": true,
+  "params": [
+    "event",
+    "parties"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "event": {
+        "type": "object"
+      },
+      "parties": {
+        "type": "object",
+        "properties": {
+          "offboarding_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "transfer_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "from_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "to_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "actor_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "offboarding_id",
+          "transfer_id",
+          "from_member_id",
+          "to_member_id",
+          "actor_member_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "event",
+      "parties"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "write"
+    },
+    {
+      "uuid": "write",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_event",
+        "fields": {
+          "organizer_member_id": {
+            "template": "{{params.parties.to_member_id}}"
+          },
+          "row_version": {
+            "template": "{{params.event.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "updated_at": {
+            "template": "{{now}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.event.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "organizer_member_id",
+            "fieldValue": {
+              "template": "{{params.parties.from_member_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.event.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "updated"
+    },
+    {
+      "uuid": "updated",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.write.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "leave"
+    },
+    {
+      "uuid": "activity",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__offboarding_activity",
+        "params": {
+          "parties": {
+            "template": "{{params.parties}}"
+          },
+          "calendar_id": {
+            "template": "{{params.event.calendar_id}}"
+          },
+          "event_id": {
+            "template": "{{params.event.id}}"
+          },
+          "action": "event.organizer.transferred",
+          "changes": {
+            "event_id": {
+              "template": "{{params.event.public_id}}"
+            },
+            "from_member_id": {
+              "template": "{{params.parties.from_member_id}}"
+            },
+            "to_member_id": {
+              "template": "{{params.parties.to_member_id}}"
+            },
+            "historical_occurrences_unchanged": true
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "notice"
+    },
+    {
+      "uuid": "notice",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__offboarding_notify",
+        "params": {
+          "member_id": {
+            "template": "{{params.parties.to_member_id}}"
+          },
+          "key": {
+            "template": "{{blocks.activity.outputs.result.id}}"
+          },
+          "kind": "change",
+          "calendar_id": {
+            "template": "{{params.event.calendar_id}}"
+          },
+          "event_id": {
+            "template": "{{params.event.id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "leave",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__offboarding_attendee",
+        "params": {
+          "event_id": {
+            "template": "{{params.event.id}}"
+          },
+          "member_id": {
+            "template": "{{params.parties.from_member_id}}"
+          },
+          "leave": true
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "receiver"
+    },
+    {
+      "uuid": "receiver",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__offboarding_attendee",
+        "params": {
+          "event_id": {
+            "template": "{{params.event.id}}"
+          },
+          "member_id": {
+            "template": "{{params.parties.to_member_id}}"
+          },
+          "leave": false
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "activity"
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "updated": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "updated": {
+        "const": true
+      }
+    },
+    "required": [
+      "updated"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,229 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__native_session_get",
+  "fragment": true,
+  "params": [],
+  "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "identity"
+    },
+    {
+      "uuid": "identity",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_native_session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.login_session",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "tenant_account_id",
+          "member_id",
+          "browser_session_id",
+          "generation",
+          "auth_version",
+          "auth_method",
+          "auth_level",
+          "auth_time",
+          "mfa_at",
+          "remember_me",
+          "last_active_at",
+          "absolute_expires_at",
+          "idle_expires_at",
+          "expires_at",
+          "revoked_at",
+          "revoked_reason",
+          "token_family_id",
+          "token_hash",
+          "created_at",
+          "client_kind",
+          "device_id",
+          "native_client_id",
+          "sso_transaction_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{identity.sessionId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "policy"
+    },
+    {
+      "uuid": "policy",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__session_policy",
+        "params": {
+          "session": {
+            "template": "{{blocks.session.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "absolute"
+    },
+    {
+      "uuid": "absolute",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__earlier_deadline",
+        "params": {
+          "first": {
+            "template": "{{blocks.session.outputs.data.absolute_expires_at}}",
+            "processors": [
+              "datetime_normalize"
+            ]
+          },
+          "second": {
+            "template": "{{blocks.session.outputs.data.auth_time}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": {
+                  "template": "{{blocks.policy.outputs.result.caps.absolute_seconds}}"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "idle"
+    },
+    {
+      "uuid": "idle",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__earlier_deadline",
+        "params": {
+          "first": {
+            "template": "{{blocks.session.outputs.data.idle_expires_at}}",
+            "processors": [
+              "datetime_normalize"
+            ]
+          },
+          "second": {
+            "template": "{{blocks.session.outputs.data.last_active_at}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": {
+                  "template": "{{blocks.policy.outputs.result.caps.idle_seconds}}"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "deadline"
+    },
+    {
+      "uuid": "deadline",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__earlier_deadline",
+        "params": {
+          "first": {
+            "template": "{{blocks.absolute.outputs.result.value}}"
+          },
+          "second": {
+            "template": "{{blocks.idle.outputs.result.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "context_id": {
+      "template": "{{identity.sessionPublicId}}"
+    },
+    "device_id": {
+      "template": "{{identity.devicePublicId}}"
+    },
+    "auth_version": {
+      "template": "{{identity.authVersion}}",
+      "processors": [
+        {
+          "processor": "integer_add",
+          "param": 0
+        }
+      ]
+    },
+    "expires_at": {
+      "template": "{{blocks.deadline.outputs.result.value}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "context_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "device_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "auth_version": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "context_id",
+      "device_id",
+      "auth_version",
+      "expires_at"
+    ],
+    "additionalProperties": false
+  }
+}

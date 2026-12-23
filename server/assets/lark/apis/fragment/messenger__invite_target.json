@@ -1,0 +1,268 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__invite_target",
+  "fragment": true,
+  "params": [
+    "body",
+    "actor_id",
+    "conversation_id",
+    "external_allowed",
+    "owner_tenant_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "body": {
+        "type": "object"
+      },
+      "actor_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "conversation_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "external_allowed": {
+        "type": "boolean"
+      },
+      "owner_tenant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      }
+    },
+    "required": [
+      "body",
+      "actor_id",
+      "conversation_id",
+      "external_allowed",
+      "owner_tenant_id"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "tenant_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "member_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "tenant_id",
+      "member_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "target"
+    },
+    {
+      "uuid": "target",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.body.target_tenant_id}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                null,
+                "missing"
+              ]
+            },
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "target_yes",
+          "value": true,
+          "nextBlock": "candidate"
+        },
+        {
+          "uuid": "target_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "candidate",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__creation_target",
+        "params": {
+          "target": {
+            "tenant_id": {
+              "template": "{{params.body.target_tenant_id}}"
+            },
+            "member_id": {
+              "template": "{{params.body.target_member_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "existing"
+    },
+    {
+      "uuid": "existing",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_participant",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{params.conversation_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "identity_tenant_id",
+            "fieldValue": {
+              "template": "{{blocks.candidate.outputs.result.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{blocks.candidate.outputs.result.member_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "joined",
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "new"
+    },
+    {
+      "uuid": "new",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.existing.outputs.data}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "external"
+    },
+    {
+      "uuid": "external",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.candidate.outputs.result.tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.owner_tenant_id}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "external_yes",
+          "value": true,
+          "nextBlock": "allowed"
+        },
+        {
+          "uuid": "external_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "allowed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.external_allowed}}"
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "target_no": {
+      "tenant_id": null,
+      "member_id": null
+    },
+    "external_no": {
+      "tenant_id": {
+        "template": "{{blocks.candidate.outputs.result.tenant_id}}"
+      },
+      "member_id": {
+        "template": "{{blocks.candidate.outputs.result.member_id}}"
+      }
+    },
+    "allowed": {
+      "tenant_id": {
+        "template": "{{blocks.candidate.outputs.result.tenant_id}}"
+      },
+      "member_id": {
+        "template": "{{blocks.candidate.outputs.result.member_id}}"
+      }
+    }
+  }
+}

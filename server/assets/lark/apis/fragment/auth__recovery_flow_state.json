@@ -1,0 +1,547 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__recovery_flow_state",
+  "fragment": true,
+  "params": [
+    "flow_id",
+    "candidate",
+    {
+      "key": "batch_id"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "flow_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "candidate": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "tenant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "public_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "pending",
+              "restricted"
+            ]
+          }
+        },
+        "required": [
+          "account_id",
+          "tenant_id",
+          "member_id",
+          "public_id",
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "batch_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "flow_id",
+      "candidate",
+      "batch_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "flow"
+    },
+    {
+      "uuid": "flow",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow",
+        "fields": [
+          "id",
+          "intent",
+          "proof_version",
+          "first_factor_at",
+          "target_account_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.flow_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "browser_session_id",
+            "fieldValue": {
+              "template": "{{browser.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "visible"
+    },
+    {
+      "uuid": "visible",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FLOW_NOT_VISIBLE"
+      },
+      "outputs": [],
+      "nextBlock": "target"
+    },
+    {
+      "uuid": "target",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.target_account_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.candidate.account_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "ACCOUNT_OUTSIDE_PROOF"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "fresh"
+    },
+    {
+      "uuid": "fresh",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.first_factor_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ge",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.value}}",
+                  "processors": [
+                    {
+                      "processor": "datetime_normalize",
+                      "param": -300
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "PROOF_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "account"
+    },
+    {
+      "uuid": "account",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account",
+        "fields": [
+          "id",
+          "auth_version",
+          "recovery_batch_id",
+          "recovery_codes_acknowledged_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.candidate.account_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "batch_exists"
+    },
+    {
+      "uuid": "batch_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.account.outputs.data.recovery_batch_id}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RECOVERY_BATCH_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "batch_supplied"
+    },
+    {
+      "uuid": "batch_supplied",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.batch_id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "batch_supplied_yes",
+          "value": true,
+          "nextBlock": "same_batch"
+        },
+        {
+          "uuid": "batch_supplied_no",
+          "value": false,
+          "nextBlock": "credential"
+        }
+      ]
+    },
+    {
+      "uuid": "same_batch",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.account.outputs.data.recovery_batch_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.batch_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "RECOVERY_BATCH_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "credential"
+    },
+    {
+      "uuid": "credential",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account_credential",
+        "fields": [
+          "id",
+          "public_id",
+          "secret_ref",
+          "last_used_step"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_account_id",
+            "fieldValue": {
+              "template": "{{params.candidate.account_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "totp",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": "enabled",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          },
+          {
+            "group": false,
+            "fieldName": "enrollment_flow_id",
+            "fieldValue": {
+              "template": "{{blocks.flow.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "factor"
+    },
+    {
+      "uuid": "factor",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.credential.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "INVALID_FLOW_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "subject"
+    },
+    {
+      "uuid": "subject",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "hmac",
+        "credentialRef": "lark.auth.lookup",
+        "data": {
+          "template": "auth.recovery.batch.v1:{{params.flow_id}}:{{params.candidate.account_id}}:{{blocks.account.outputs.data.recovery_batch_id}}:{{blocks.account.outputs.data.auth_version}}:{{blocks.flow.outputs.data.proof_version}}"
+        }
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "fact"
+    },
+    {
+      "uuid": "fact",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__enrollment_fact",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "subject": {
+            "template": "{{blocks.subject.outputs.value}}"
+          },
+          "event_type": "mfa.recovery.created"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "origin"
+    },
+    {
+      "uuid": "origin",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.fact.outputs.result.valid}}"
+        },
+        "code": "PROOF_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "assess"
+    },
+    {
+      "uuid": "assess",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__assess_selected",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "candidate": {
+            "template": "{{params.candidate}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "flow": {
+      "id": {
+        "template": "{{blocks.flow.outputs.data.id}}"
+      },
+      "intent": {
+        "template": "{{blocks.flow.outputs.data.intent}}"
+      },
+      "proof_version": {
+        "template": "{{blocks.flow.outputs.data.proof_version}}"
+      },
+      "first_factor_at": {
+        "template": "{{blocks.flow.outputs.data.first_factor_at}}"
+      }
+    },
+    "account": {
+      "template": "{{blocks.account.outputs.data}}"
+    },
+    "credential": {
+      "template": "{{blocks.credential.outputs.data}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "flow": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "intent": {
+            "type": "string"
+          },
+          "proof_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "first_factor_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "intent",
+          "proof_version",
+          "first_factor_at"
+        ],
+        "additionalProperties": false
+      },
+      "account": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "auth_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "recovery_batch_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recovery_codes_acknowledged_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "auth_version",
+          "recovery_batch_id",
+          "recovery_codes_acknowledged_at"
+        ],
+        "additionalProperties": false
+      },
+      "credential": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "public_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "secret_ref": {
+            "type": "string"
+          },
+          "last_used_step": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "public_id",
+          "secret_ref",
+          "last_used_step"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "flow",
+      "account",
+      "credential"
+    ],
+    "additionalProperties": false
+  }
+}

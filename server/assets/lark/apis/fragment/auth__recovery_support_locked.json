@@ -1,0 +1,397 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__recovery_support_locked",
+  "fragment": true,
+  "params": [
+    "request_id",
+    "proof"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "request_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "proof": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "case_ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "issuer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "allowed": {
+            "const": true
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "target_account_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "allowed_action": {
+            "anyOf": [
+              {
+                "enum": [
+                  "reset_password",
+                  "replace_phone",
+                  "replace_email",
+                  "reset_mfa",
+                  "emergency_login"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 255
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "request_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "valid_review_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 100,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "request_id",
+          "case_ref",
+          "issuer",
+          "subject",
+          "allowed",
+          "verified",
+          "target_account_id",
+          "allowed_action",
+          "evidence_ref",
+          "expires_at",
+          "request_version",
+          "valid_review_ids"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "request_id",
+      "proof"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "reviewer"
+    },
+    {
+      "uuid": "reviewer",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_reviewer",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "request_bound"
+    },
+    {
+      "uuid": "request_bound",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.proof.request_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.request_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "TRUSTED_VERIFICATION_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "issuer"
+    },
+    {
+      "uuid": "issuer",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.proof.issuer}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{staff.issuer}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "TRUSTED_VERIFICATION_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "subject"
+    },
+    {
+      "uuid": "subject",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.proof.subject}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{staff.subject}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "TRUSTED_VERIFICATION_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.proof.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{now}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "TRUSTED_VERIFICATION_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "bounded"
+    },
+    {
+      "uuid": "bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.proof.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "datetime",
+                "value": {
+                  "template": "{{now}}",
+                  "processors": [
+                    {
+                      "processor": "datetime_normalize",
+                      "param": 30
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "TRUSTED_VERIFICATION_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "request"
+    },
+    {
+      "uuid": "request",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.account_recovery_request",
+        "fields": [
+          "id",
+          "public_id",
+          "flow_id",
+          "contact_identifier_id",
+          "contact_challenge_id",
+          "lookup_token_hash",
+          "status",
+          "target_tenant_id",
+          "target_account_id",
+          "allowed_action",
+          "required_reviews",
+          "evidence_ref",
+          "decision_summary",
+          "expires_at",
+          "row_version",
+          "work_case_ref",
+          "work_case_status",
+          "verification_hash",
+          "submitted_details_ciphertext",
+          "key_ref"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.request_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "visible"
+    },
+    {
+      "uuid": "visible",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.request.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "REQUEST_NOT_VISIBLE"
+      },
+      "outputs": [],
+      "nextBlock": "case"
+    },
+    {
+      "uuid": "case",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.request.outputs.data.work_case_ref}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.proof.case_ref}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "TRUSTED_VERIFICATION_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "proof_version"
+    },
+    {
+      "uuid": "proof_version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.request.outputs.data.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "integer",
+                "value": {
+                  "template": "{{params.proof.request_version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "reviewer": {
+      "template": "{{blocks.reviewer.outputs.result.reviewer}}"
+    },
+    "request": {
+      "template": "{{blocks.request.outputs.data}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "reviewer": {
+        "type": "object"
+      },
+      "request": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "reviewer",
+      "request"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -81,8 +81,21 @@ describe('collectServerBlockDocs', () => {
     const docs = await collectServerBlockDocs()
     const functionNames = docs.map((doc) => doc.function_name)
 
-    expect(docs).toHaveLength(48)
+    expect(docs).toHaveLength(66)
+    for (const name of ['headObject', 'deleteObject', 'putObject']) {
+      const doc = docs.find(doc => doc.function_name === name)
+      expect(doc).toBeDefined()
+      expect(doc.input_schema.map(input => input.key)).toEqual(expect.arrayContaining(['providerRef', 'objectKey']))
+      expect(doc.output_schema.map(output => output.key)).toContain('errorCode')
+    }
+    expect(functionNames).toEqual(expect.arrayContaining(['dnsLookup', 'treeQuery', 'httpRequest', 'callDbFunction', 'readCookie', 'readCookies', 'setCookie', 'secretCrypto', 'currentTime', 'federationCheck', 'federationAuthorize', 'federationVerify']))
+    for (const name of ['federationCheck', 'federationAuthorize', 'federationVerify']) {
+      expect(docs.find(doc => doc.function_name === name).input_schema.map(input => input.key)).toContain('profile')
+    }
     expect(functionNames).toContain('assert')
+    const totp = docs.find(doc => doc.function_name === 'verifyTotp')
+    expect(totp).toBeDefined()
+    expect(totp.input_schema.map(input => input.key)).toEqual(expect.arrayContaining(['credentialRef', 'code', 'at', 'window']))
     expect(functionNames).toContain('renderPage')
     expect(functionNames).toContain('sendEmail')
     expect(functionNames).toContain('requireTenantContext')
@@ -97,6 +110,7 @@ describe('collectServerBlockDocs', () => {
     expect(functionNames).toContain('read')
     expect(functionNames).toContain('createSchema')
     expect(functionNames).toContain('randomId')
+    expect(functionNames).toContain('aggregate')
     expect(functionNames).toContain('resolveLayoutBundle')
     expect(functionNames).toContain('executeFragment')
     expect(functionNames).toContain('linkOAuthIdentity')
@@ -107,6 +121,11 @@ describe('collectServerBlockDocs', () => {
     expect(docs.find((doc) => doc.function_name === 'list')).toMatchObject({
       requires_datasource: true,
       source_kind: 'core',
+    })
+    expect(docs.find((doc) => doc.function_name === 'aggregate')).toMatchObject({
+      requires_datasource: true,
+      source_kind: 'core',
+      raw_meta: { counts: { outputs: 1 } },
     })
   })
 

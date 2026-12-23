@@ -1,0 +1,589 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__group_create_apply",
+  "fragment": true,
+  "params": [
+    "input",
+    {
+      "key": "version"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "用户组名称",
+            "maxLength": 200,
+            "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "static",
+              "dynamic"
+            ]
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "说明",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "member_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "uniqueItems": true,
+            "maxItems": 500
+          },
+          "rule_ast": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "const": 1
+                  },
+                  "operator": {
+                    "enum": [
+                      "all",
+                      "any"
+                    ]
+                  },
+                  "conditions": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "enum": [
+                            "employee_no",
+                            "work_city",
+                            "employment_status"
+                          ]
+                        },
+                        "operator": {
+                          "enum": [
+                            "eq",
+                            "in"
+                          ]
+                        },
+                        "values": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          "minItems": 1,
+                          "maxItems": 100,
+                          "uniqueItems": true
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "operator",
+                        "values"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "minItems": 1,
+                    "maxItems": 32
+                  }
+                },
+                "required": [
+                  "version",
+                  "operator",
+                  "conditions"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ]
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "input",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "kind"
+    },
+    {
+      "uuid": "kind",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__group_kind_input",
+        "params": {
+          "kind": {
+            "template": "{{params.input.kind}}"
+          },
+          "members": {
+            "template": "{{params.input.member_ids}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  [],
+                  "missing"
+                ]
+              }
+            ]
+          },
+          "rule": {
+            "template": "{{params.input.rule_ast}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  null,
+                  "missing"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "duplicate"
+    },
+    {
+      "uuid": "duplicate",
+      "functionName": "count",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.user_group",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "name",
+            "fieldValue": {
+              "template": "{{params.input.name}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "total"
+      ],
+      "nextBlock": "unique"
+    },
+    {
+      "uuid": "unique",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.duplicate.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 0
+              }
+            }
+          ]
+        },
+        "code": "GROUP_NAME_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "uuid"
+    },
+    {
+      "uuid": "uuid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "write"
+    },
+    {
+      "uuid": "write",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.user_group",
+        "idField": "public_id",
+        "fields": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "public_id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "name": {
+            "template": "{{params.input.name}}"
+          },
+          "kind": {
+            "template": "{{params.input.kind}}"
+          },
+          "description": {
+            "template": "{{params.input.description}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  null,
+                  "missing"
+                ]
+              }
+            ]
+          },
+          "rule_ast": {
+            "template": "{{blocks.kind.outputs.result.rule}}"
+          },
+          "status": {
+            "template": "{{blocks.kind.outputs.result.status}}"
+          },
+          "computed_version": 0,
+          "rule_version": 1
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "row",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.user_group",
+        "fields": [
+          "id",
+          "public_id",
+          "name",
+          "kind",
+          "description",
+          "status",
+          "computed_version",
+          "computed_at",
+          "rule_version",
+          "rule_ast",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{blocks.uuid.outputs.value}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "members"
+    },
+    {
+      "uuid": "members",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{params.input.member_ids}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                [],
+                "missing"
+              ]
+            }
+          ]
+        },
+        "fragmentUuid": "organization__group_member_insert",
+        "params": {
+          "group_id": {
+            "template": "{{blocks.row.outputs.data.id}}"
+          },
+          "member_id": {
+            "template": "{{iteration.item}}"
+          }
+        },
+        "maxItems": 500
+      },
+      "nodes": [
+        {
+          "uuid": "members_done",
+          "value": "done",
+          "nextBlock": "public"
+        }
+      ]
+    },
+    {
+      "uuid": "public",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__group_public",
+        "params": {
+          "row": {
+            "template": "{{blocks.row.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_management",
+        "params": {
+          "action": "organization.group.created",
+          "kind": "user_group",
+          "id": {
+            "template": "{{blocks.row.outputs.data.public_id}}"
+          },
+          "changes": {
+            "version": {
+              "template": "{{blocks.row.outputs.data.row_version}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": 0
+                }
+              ]
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_management",
+        "params": {
+          "event": "organization.group.changed",
+          "kind": "user_group",
+          "id": {
+            "template": "{{blocks.row.outputs.data.public_id}}"
+          },
+          "payload": {
+            "group_id": {
+              "template": "{{blocks.row.outputs.data.public_id}}"
+            },
+            "version": {
+              "template": "{{blocks.row.outputs.data.row_version}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": 0
+                }
+              ]
+            },
+            "action": "created"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "template": "{{blocks.public.outputs.result}}"
+  },
+  "resultSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "公开随机UUID，不暴露数据库自增主键"
+      },
+      "name": {
+        "type": "string",
+        "description": "用户组名称",
+        "maxLength": 200,
+        "minLength": 1
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "static",
+          "dynamic"
+        ]
+      },
+      "description": {
+        "anyOf": [
+          {
+            "type": "string",
+            "description": "描述",
+            "maxLength": 500
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "active",
+          "recomputing",
+          "disabled"
+        ]
+      },
+      "member_ids": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Organization.member.public_id"
+        },
+        "maxItems": 500
+      },
+      "computed_version": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "rule_ast": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "version": {
+                "const": 1
+              },
+              "operator": {
+                "enum": [
+                  "all",
+                  "any"
+                ]
+              },
+              "conditions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "enum": [
+                        "employee_no",
+                        "work_city",
+                        "employment_status"
+                      ]
+                    },
+                    "operator": {
+                      "enum": [
+                        "eq",
+                        "in"
+                      ]
+                    },
+                    "values": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "maxLength": 200
+                      },
+                      "minItems": 1,
+                      "maxItems": 100,
+                      "uniqueItems": true
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "operator",
+                    "values"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 32
+              }
+            },
+            "required": [
+              "version",
+              "operator",
+              "conditions"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "rule_version": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "kind",
+      "description",
+      "status",
+      "member_ids",
+      "computed_version",
+      "version",
+      "rule_ast",
+      "rule_version"
+    ]
+  }
+}

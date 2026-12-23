@@ -1,0 +1,322 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__realtime_ticket",
+  "fragment": true,
+  "params": [
+    "device_id",
+    "idempotency_key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "device_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "idempotency_key": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "device_id",
+      "idempotency_key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "device"
+    },
+    {
+      "uuid": "device",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__realtime_current_device",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "matches"
+    },
+    {
+      "uuid": "matches",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.device.outputs.result.device_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{params.device_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "DEVICE_MISMATCH"
+      },
+      "outputs": [],
+      "nextBlock": "family"
+    },
+    {
+      "uuid": "family",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__realtime_family",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "digest"
+    },
+    {
+      "uuid": "digest",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__ticket_digest",
+        "params": {
+          "device_id": {
+            "template": "{{params.device_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__ticket_receipt",
+        "params": {
+          "key": {
+            "template": "{{params.idempotency_key}}"
+          },
+          "hash": {
+            "template": "{{blocks.digest.outputs.result.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "nonce"
+    },
+    {
+      "uuid": "nonce",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "token",
+        "bytes": 32,
+        "encoding": "base64url"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "claims"
+    },
+    {
+      "uuid": "claims",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__ticket_claims",
+        "params": {
+          "tenant": {
+            "template": "{{identity.tenantId}}"
+          },
+          "family": {
+            "template": "{{blocks.family.outputs.result.id}}"
+          },
+          "nonce": {
+            "template": "{{blocks.nonce.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "seal"
+    },
+    {
+      "uuid": "seal",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "credentialRef": "lark.messenger.ticket.route",
+        "operation": "encrypt",
+        "data": {
+          "template": "{{blocks.claims.outputs.result.value}}"
+        },
+        "aad": "mokelay.messenger.v1.json"
+      },
+      "outputs": [
+        "value",
+        "valid"
+      ],
+      "nextBlock": "hash"
+    },
+    {
+      "uuid": "hash",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "credentialRef": "lark.messenger.ticket.hash",
+        "operation": "hmac",
+        "data": {
+          "template": "mokelay.messenger.v1.json:{{blocks.seal.outputs.value}}"
+        }
+      },
+      "outputs": [
+        "value",
+        "valid"
+      ],
+      "nextBlock": "row_uuid"
+    },
+    {
+      "uuid": "row_uuid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "args": [],
+        "mode": "read",
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "insert"
+    },
+    {
+      "uuid": "insert",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_connection_ticket",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.row_uuid.outputs.value}}"
+          },
+          "device_id": {
+            "template": "{{params.device_id}}"
+          },
+          "context_id": {
+            "template": "{{identity.sessionPublicId}}"
+          },
+          "identity_tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "member_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "auth_version": {
+            "template": "{{identity.authVersion}}"
+          },
+          "ticket_hash": {
+            "template": "{{blocks.hash.outputs.value}}"
+          },
+          "created_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "expires_at": {
+            "template": "{{blocks.clock.outputs.data.at}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": {
+                  "offsetSeconds": 60,
+                  "precision": "microsecond"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "ticket": {
+        "type": "string",
+        "minLength": 32,
+        "maxLength": 512,
+        "pattern": "^v1[.][A-Za-z0-9_-]+$"
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "protocol": {
+        "const": "mokelay.messenger.v1.json"
+      },
+      "ws_path": {
+        "const": "/api/messenger/v1/realtime"
+      }
+    },
+    "required": [
+      "ticket",
+      "expires_at",
+      "protocol",
+      "ws_path"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0,
+    "mode": "root"
+  },
+  "response": {
+    "ticket": {
+      "template": "{{blocks.seal.outputs.value}}"
+    },
+    "expires_at": {
+      "template": "{{blocks.clock.outputs.data.at}}",
+      "processors": [
+        {
+          "processor": "datetime_normalize",
+          "param": {
+            "offsetSeconds": 60,
+            "precision": "microsecond"
+          }
+        }
+      ]
+    },
+    "protocol": "mokelay.messenger.v1.json",
+    "ws_path": "/api/messenger/v1/realtime"
+  }
+}

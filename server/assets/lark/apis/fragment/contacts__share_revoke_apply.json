@@ -1,0 +1,371 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__share_revoke_apply",
+  "fragment": true,
+  "params": [
+    "row",
+    "version"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "row": {
+        "type": "object"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      }
+    },
+    "required": [
+      "row",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "version"
+    },
+    {
+      "uuid": "version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "integer",
+                "value": {
+                  "template": "{{params.row.row_version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "bounded"
+    },
+    {
+      "uuid": "bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.row.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "integer",
+                "value": "2147483647"
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "revoked"
+    },
+    {
+      "uuid": "revoked",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.row.revoked_at}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "revoked_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "revoked_no",
+          "value": false,
+          "nextBlock": "room"
+        }
+      ]
+    },
+    {
+      "uuid": "room",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "strict",
+                "value": 2147483647
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "revoke"
+    },
+    {
+      "uuid": "revoke",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_share_token",
+        "fields": {
+          "revoked_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          },
+          "row_version": {
+            "template": "{{params.row.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.row.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.row.row_version}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "changed"
+    },
+    {
+      "uuid": "changed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.revoke.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "actor"
+    },
+    {
+      "uuid": "actor",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__actor_public",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_management",
+        "params": {
+          "action": "contacts.share.revoked",
+          "kind": "contact_share",
+          "id": {
+            "template": "{{params.row.public_id}}"
+          },
+          "changes": {
+            "version": {
+              "template": "{{params.version}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": 1
+                }
+              ]
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_management",
+        "params": {
+          "event": "contacts.share.revoked",
+          "kind": "contact_share",
+          "id": {
+            "template": "{{params.row.public_id}}"
+          },
+          "payload": {
+            "owner": {
+              "template": "{{blocks.actor.outputs.result}}"
+            },
+            "version": {
+              "template": "{{params.version}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": 1
+                }
+              ]
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "revoked_yes": {
+      "id": {
+        "template": "{{params.row.public_id}}"
+      },
+      "version": {
+        "template": "{{params.row.row_version}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      },
+      "replayed": false
+    },
+    "event": {
+      "id": {
+        "template": "{{params.row.public_id}}"
+      },
+      "version": {
+        "template": "{{params.version}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 1
+          }
+        ]
+      },
+      "replayed": false
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "单对象为对象ID；批量/无对象幂等成功为ct_idempotency公开ID，随后重读列表",
+        "example": "10000000-0000-4000-8000-000000000001"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647,
+        "description": "提交后版本",
+        "example": 1
+      },
+      "replayed": {
+        "type": "boolean",
+        "description": "是否幂等回放",
+        "default": false,
+        "example": false
+      }
+    },
+    "additionalProperties": false,
+    "description": "",
+    "required": [
+      "id",
+      "version",
+      "replayed"
+    ]
+  }
+}

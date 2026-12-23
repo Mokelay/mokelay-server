@@ -1,0 +1,313 @@
+{
+  "schemaVersion": 2,
+  "module": "docs",
+  "uuid": "docs__move_node",
+  "fragment": true,
+  "params": [
+    "node",
+    "target",
+    "space_id",
+    "sources"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "node": {
+        "type": "object"
+      },
+      "target": {
+        "type": "object"
+      },
+      "space_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "sources": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "maxItems": 100,
+        "minItems": 1,
+        "uniqueItems": true
+      }
+    },
+    "required": [
+      "node",
+      "target",
+      "space_id",
+      "sources"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "cycle"
+    },
+    {
+      "uuid": "cycle",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.node.node.id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.target.id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "TREE_CYCLE"
+      },
+      "outputs": [],
+      "nextBlock": "depth"
+    },
+    {
+      "uuid": "depth",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.node.depth}}",
+          "processors": [
+            {
+              "processor": "integer_add",
+              "param": {
+                "template": "{{params.target.depth}}"
+              }
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "strict",
+                "value": 20
+              }
+            }
+          ]
+        },
+        "code": "TREE_DEPTH_LIMIT"
+      },
+      "outputs": [],
+      "nextBlock": "child"
+    },
+    {
+      "uuid": "child",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.node.depth}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 0
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "child_yes",
+          "value": true,
+          "nextBlock": "access"
+        },
+        {
+          "uuid": "child_no",
+          "value": false,
+          "nextBlock": "overlap"
+        }
+      ]
+    },
+    {
+      "uuid": "overlap",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.sources}}",
+          "processors": [
+            {
+              "processor": "array_filter",
+              "param": {
+                "const": {
+                  "template": "{{params.node.node.id}}"
+                }
+              }
+            },
+            "canonical_json",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "[]"
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "access"
+    },
+    {
+      "uuid": "access",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__access",
+        "params": {
+          "resource_id": {
+            "template": "{{params.node.node.public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "rank"
+    },
+    {
+      "uuid": "rank",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.rank}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ge",
+                "type": "integer",
+                "value": 3
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.resource.tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{identity.tenantId}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "same"
+    },
+    {
+      "uuid": "same",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.resource.space_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{params.space_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "current",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.resource.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{params.node.node.row_version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "PREVIEW_STALE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "permission": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "id",
+      "version",
+      "permission"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "id": {
+      "template": "{{blocks.access.outputs.result.resource.id}}"
+    },
+    "version": {
+      "template": "{{blocks.access.outputs.result.resource.row_version}}"
+    },
+    "permission": {
+      "template": "{{blocks.access.outputs.result.permission}}"
+    }
+  }
+}

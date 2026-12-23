@@ -1,0 +1,253 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__admin_grade",
+  "fragment": true,
+  "params": [
+    "member_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "member_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "member_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "owner"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "assignments"
+    },
+    {
+      "uuid": "assignments",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.admin_assignment",
+        "fields": [
+          "role_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{params.member_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          },
+          {
+            "group": true,
+            "groupType": "OR",
+            "groups": [
+              {
+                "group": false,
+                "fieldName": "expires_at",
+                "fieldValue": null,
+                "conditionType": "ISNULL"
+              },
+              {
+                "group": false,
+                "fieldName": "expires_at",
+                "fieldValue": {
+                  "template": "{{blocks.clock.outputs.value}}"
+                },
+                "conditionType": "GT"
+              }
+            ]
+          }
+        ],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "assignments_bounded"
+    },
+    {
+      "uuid": "assignments_bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.assignments.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "roles"
+    },
+    {
+      "uuid": "roles",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.assignments.outputs.datas}}"
+        },
+        "fragmentUuid": "organization__role_grade",
+        "params": {
+          "role_id": {
+            "template": "{{iteration.item.role_id}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "roles_done",
+          "value": "done",
+          "nextBlock": "count"
+        }
+      ]
+    },
+    {
+      "uuid": "count",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__grade_result",
+        "params": {
+          "ranks": {
+            "template": "{{blocks.roles.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_sort",
+                "param": {
+                  "keys": [
+                    {
+                      "pointer": "/rank",
+                      "type": "number",
+                      "direction": "desc"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "owner",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_owner",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{params.member_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "is_owner"
+    },
+    {
+      "uuid": "is_owner",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.owner.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "is_owner_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "is_owner_no",
+          "value": false,
+          "nextBlock": "clock"
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "rank": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 4
+      }
+    },
+    "required": [
+      "rank"
+    ],
+    "additionalProperties": false
+  },
+  "responses": {
+    "is_owner_yes": {
+      "rank": 4
+    },
+    "count": {
+      "rank": {
+        "template": "{{blocks.count.outputs.result.rank}}"
+      }
+    }
+  }
+}

@@ -1,0 +1,473 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__offboarding_watch",
+  "fragment": true,
+  "params": [
+    "payload"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "offboarding_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "generation": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          }
+        },
+        "required": [
+          "offboarding_id",
+          "generation",
+          "sequence"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "worker"
+    },
+    {
+      "uuid": "worker",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{job.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "organization.offboarding_watch"
+              }
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "commit"
+    },
+    {
+      "uuid": "commit",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{job.phase}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "commit"
+              }
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_security_change",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "row",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.org_offboarding",
+        "fields": [
+          "id",
+          "public_id",
+          "member_id",
+          "receiver_member_id",
+          "initiated_by_id",
+          "transfer_id",
+          "job_id",
+          "state",
+          "docs_state",
+          "messenger_state",
+          "tasks_state",
+          "calendar_state",
+          "files_state",
+          "last_error_code",
+          "completed_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.offboarding_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.row.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "job"
+    },
+    {
+      "uuid": "job",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__offboarding_job",
+        "params": {
+          "id": {
+            "template": "{{blocks.row.outputs.data.job_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "generation"
+    },
+    {
+      "uuid": "generation",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.job.outputs.result.row.public_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.payload.generation}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "generation_yes",
+          "value": true,
+          "nextBlock": "sequence"
+        },
+        {
+          "uuid": "generation_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "sequence",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.job.outputs.result.row.parameters.sequence}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.payload.sequence}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "sequence_yes",
+          "value": true,
+          "nextBlock": "queued"
+        },
+        {
+          "uuid": "sequence_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "queued",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.job.outputs.result.row.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "queued"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "queued_yes",
+          "value": true,
+          "nextBlock": "state"
+        },
+        {
+          "uuid": "queued_no",
+          "value": false,
+          "nextBlock": "running"
+        }
+      ]
+    },
+    {
+      "uuid": "running",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.job.outputs.result.row.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "running"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "running_yes",
+          "value": true,
+          "nextBlock": "state"
+        },
+        {
+          "uuid": "running_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "state",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__offboarding_execution_state",
+        "params": {
+          "generation": {
+            "template": "{{params.payload.generation}}"
+          },
+          "sequence": {
+            "template": "{{blocks.job.outputs.result.row.parameters.sequence}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "exists_job"
+    },
+    {
+      "uuid": "exists_job",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.state.outputs.result.row}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "exists_job_yes",
+          "value": true,
+          "nextBlock": "execution"
+        },
+        {
+          "uuid": "exists_job_no",
+          "value": false,
+          "nextBlock": "failed"
+        }
+      ]
+    },
+    {
+      "uuid": "execution",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.state.outputs.result.row.state}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "execution_dead",
+          "value": "dead",
+          "nextBlock": "failed"
+        },
+        {
+          "uuid": "execution_cancelled",
+          "value": "cancelled",
+          "nextBlock": "failed"
+        },
+        {
+          "uuid": "execution_succeeded",
+          "value": "succeeded",
+          "nextBlock": "failed"
+        },
+        {
+          "uuid": "execution_pending",
+          "value": "pending",
+          "nextBlock": null
+        },
+        {
+          "uuid": "execution_running",
+          "value": "running",
+          "nextBlock": null
+        },
+        {
+          "uuid": "execution_invalid",
+          "type": "DEFAULT",
+          "nextBlock": "failed"
+        }
+      ]
+    },
+    {
+      "uuid": "failed",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__offboarding_watch_fail",
+        "params": {
+          "row": {
+            "template": "{{blocks.row.outputs.data}}"
+          },
+          "job": {
+            "template": "{{blocks.job.outputs.result.row}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "generation_no": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "sequence_no": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "running_no": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "execution_pending": {
+      "job": {
+        "state": "retry",
+        "code": "OFFBOARDING_PENDING",
+        "delaySeconds": 60
+      }
+    },
+    "execution_running": {
+      "job": {
+        "state": "retry",
+        "code": "OFFBOARDING_PENDING",
+        "delaySeconds": 60
+      }
+    },
+    "failed": {
+      "job": {
+        "state": "retry",
+        "code": "OFFBOARDING_PENDING",
+        "delaySeconds": 60
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "job": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "job"
+    ],
+    "additionalProperties": false
+  }
+}

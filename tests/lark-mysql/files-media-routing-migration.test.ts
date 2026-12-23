@@ -1,0 +1,96 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { gunzipSync } from 'node:zlib'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import mysql from 'mysql2/promise'
+import { afterAll, afterEach, beforeAll, expect, it } from 'vitest'
+import { closeDatasourceConnection } from 'mokelay-server-core/utils/db'
+import { createLarkMysqlTestDatabase } from '../helpers/lark-mysql'
+import { recordLarkEvidence } from '../helpers/lark-evidence'
+// @ts-expect-error This JavaScript migration exposes an isolated test executor.
+import { applyFilesMediaRoutingMigration } from '../../scripts/migrate-lark-mysql-files-media-routing.mjs'
+
+const sha = (v: unknown) => createHash('sha256').update(typeof v === 'string' ? v : JSON.stringify(v)).digest('hex')
+let db: Awaited<ReturnType<typeof createLarkMysqlTestDatabase>>, admin: mysql.Connection
+let directory: string, credentialsFile: string, migration: any, model: any, security: any, before: any
+async function query(sql: string, values: unknown[] = []): Promise<any[]> { return (await admin.query(sql, values))[0] as any[] }
+beforeAll(async () => {
+ directory = await mkdtemp(join(tmpdir(), 'lark-media-routing-migration-'))
+ const specs = join(directory, 'specs'), target = join(specs, 'design/platform/db/mysql')
+ await mkdir(target, { recursive: true })
+ const pinned = JSON.parse(gunzipSync(await readFile(new URL('../fixtures/lark-mysql/files-media-routing-v31.json.gz', import.meta.url))).toString('utf8'))
+ migration = JSON.parse(await readFile(resolve(process.env.LARK_SPEC_ROOT ?? '../../../mokelay-lark-workspace', 'design/platform/db/mysql/migrations/0031-files-media-routing.json'), 'utf8'))
+ model = pinned.schema; security = structuredClone(pinned.security)
+ expect(sha(model)).toBe(migration.modelSha256); expect(sha(security)).toBe(migration.toSecuritySha256)
+ const oldSecurity=structuredClone(security)
+ for(const patch of migration.securityReverseMetadata)oldSecurity[patch.path[0]]=patch.value
+ oldSecurity.statements=oldSecurity.statements.filter((s:any)=>!migration.additions.some((a:any)=>a.name===s.name&&a.kind===s.kind))
+ expect(sha(oldSecurity)).toBe(migration.fromSecuritySha256)
+ for(const[name,value]of[['schema',model],['security',oldSecurity],['seed',pinned.seed]])await writeFile(join(target,name+'.manifest.json'),JSON.stringify(value))
+ const prior = process.env.LARK_SPEC_ROOT; process.env.LARK_SPEC_ROOT = specs
+ try { db = await createLarkMysqlTestDatabase() } finally { if (prior === undefined) delete process.env.LARK_SPEC_ROOT; else process.env.LARK_SPEC_ROOT = prior }
+ await closeDatasourceConnection('Lark')
+ admin = await mysql.createConnection({ socketPath: db.socketPath, user: 'root', database: 'lark', supportBigNumbers: true, bigNumberStrings: true, dateStrings: true })
+ await query('CREATE TABLE _mokelay_schema_steps(step_key VARCHAR(150) PRIMARY KEY,statement_sha CHAR(64) NOT NULL,applied_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)) ENGINE=InnoDB')
+ for (const [domain, definition] of [['model', model], ['security', oldSecurity]] as const) {
+  const entries = definition.statements.map((s: any) => [(domain === 'security' ? 'security:' : '') + s.kind + ':' + s.name, s.sha256])
+  await query('INSERT INTO _mokelay_schema_steps(step_key,statement_sha) VALUES ' + entries.map(() => '(?,?)').join(','), entries.flat())
+ }
+ credentialsFile = join(directory, 'local.env')
+ await writeFile(credentialsFile, '# Original comments remain\nLARK_MYSQL_SECURITY_SHA256=' + migration.fromSecuritySha256 + '\nSYNTHETIC_SETTING="unchanged value"\n', { mode: 0o600 })
+ const [tenant] = await db.admin`INSERT INTO feishu_admin.tenant(code,name) VALUES(${randomUUID()},'Routing migration fixture') RETURNING id`
+ await db.admin`INSERT INTO feishu_admin.member(tenant_id,public_id,display_name,account_status) VALUES(${tenant!.id},${randomUUID()},'Unchanged historical member','active')`
+ before = await snapshot()
+}, 120_000)
+afterAll(async () => { await admin?.end(); await db?.close(); if (directory) await rm(directory, { recursive: true, force: true }) })
+afterEach(async () => { if (admin) recordLarkEvidence('database', { scope: 'Historical v30 to v31 private MySQL procedure migration', ...await snapshot() }) })
+async function snapshot() {
+ const grants = []
+ for (const row of await query('SELECT username,role FROM _mokelay_runtime_identities ORDER BY role')) grants.push({ role: row.role, grants: await query('SHOW GRANTS FOR ?@?', [row.username, '127.0.0.1']) })
+ return { members: await query('SELECT id,tenant_id,public_id,display_name,account_status,row_version FROM member ORDER BY id'),
+  tenants: await query('SELECT id,public_id,code,name,status,row_version FROM tenant ORDER BY id'),
+  identities: await query('SELECT * FROM _mokelay_runtime_identities ORDER BY role'),
+  locks: await query("SELECT User,account_locked FROM mysql.user WHERE User LIKE 'lark_test_%' ORDER BY User"),
+  procedures: await query("SELECT ROUTINE_NAME FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='lark_runtime' AND ROUTINE_TYPE='PROCEDURE' ORDER BY ROUTINE_NAME"),
+  ledger: await query('SELECT step_key,statement_sha FROM _mokelay_schema_steps ORDER BY step_key'), grants,
+  status: await query('SELECT security_sha256 FROM lark_runtime._mokelay_runtime_status'), credentials: sha(await readFile(credentialsFile, 'utf8')) }
+}
+const run = (fault?: (step: string) => void | Promise<void>) => applyFilesMediaRoutingMigration({ connection: admin, migration, model, security, credentialsFile, rollbackDirectory: join(directory, 'rollback'), fault })
+
+it('FILES-MEDIA-ROUTING-MIGRATION-001: refuses any active runtime role before changing procedures or grants', async () => {
+ for (const url of [process.env.Lark_DATABASE_URL!, db.workerUrl, db.retentionUrl, db.operatorUrl]) {
+  const peer = await mysql.createConnection(url)
+  try { await expect(run()).rejects.toMatchObject({ report: { maintenanceLocked: false, status: 'failed' } }); expect(await snapshot()).toEqual(before) }
+  finally { await peer.end() }
+ }
+})
+it('FILES-MEDIA-ROUTING-MIGRATION-002: rejects live ledger drift and an untracked routing procedure', async () => {
+ const step = model.statements[0], key = step.kind + ':' + step.name
+ await query('UPDATE _mokelay_schema_steps SET statement_sha=? WHERE step_key=?', ['0'.repeat(64), key])
+ await expect(run()).rejects.toMatchObject({ report: { maintenanceLocked: false } })
+ await query('UPDATE _mokelay_schema_steps SET statement_sha=? WHERE step_key=?', [step.sha256, key])
+ await query('CREATE PROCEDURE lark_runtime.resolve_file_media_owner() SQL SECURITY DEFINER SELECT 1')
+ await expect(run()).rejects.toMatchObject({ report: { maintenanceLocked: false } })
+ await query('DROP PROCEDURE lark_runtime.resolve_file_media_owner')
+ expect(await snapshot()).toEqual(before)
+})
+it('FILES-MEDIA-ROUTING-MIGRATION-003: restores data, grants, procedures, environment and role locks after every partial phase', async () => {
+ const phases = [...migration.additions.flatMap((s: any) => ['create:' + s.name, 'grant:' + s.name]), 'ledgers', 'status', 'credentials']
+ for (const phase of phases) {
+  await expect(run(async step => { if (step === phase) {
+   expect((await query("SELECT account_locked FROM mysql.user WHERE User LIKE 'lark_test_%'")).every(r => r.account_locked === 'Y')).toBe(true)
+   throw new Error('Controlled routing migration failure')
+  } })).rejects.toMatchObject({ report: { status: 'failed', rolledBack: true, maintenanceLocked: false } })
+  expect(await snapshot()).toEqual(before)
+ }
+}, 60_000)
+it('FILES-MEDIA-ROUTING-MIGRATION-004: installs exact Web-only routines with unchanged business data and is repeatable', async () => {
+ const result = await run(); expect(result.status).toBe('passed'); expect(result.applied).toHaveLength(1)
+ const after = await snapshot()
+ for (const name of ['members', 'tenants', 'identities', 'locks']) expect(after[name as keyof typeof after]).toEqual(before[name])
+ expect(after.procedures).toHaveLength(before.procedures.length + 1)
+ expect(after.status).toEqual([{ security_sha256: migration.toSecuritySha256 }])
+ expect(await readFile(credentialsFile, 'utf8')).toBe('# Original comments remain\nLARK_MYSQL_SECURITY_SHA256=' + migration.toSecuritySha256 + '\nSYNTHETIC_SETTING="unchanged value"\n')
+ expect((await run()).status).toBe('already_applied'); expect(await snapshot()).toEqual(after)
+})

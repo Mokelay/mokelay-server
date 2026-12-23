@@ -121,7 +121,7 @@ function requireTransactionRunner(value: TransactionRunner | undefined): Transac
 }
 
 function requireEnterpriseUuid(event: Parameters<BlockExecutor>[0]['event']) {
-  const user = readSessionValue(event, 'user')
+  const user = readSessionValue(requireHttpEvent(event), 'user')
   const value = typeof user === 'object' && user !== null && !Array.isArray(user)
     ? (user as Record<string, unknown>).enterprise_uuid
     : undefined
@@ -256,3 +256,4 @@ export const executeDeletePageRelationsBlock: BlockExecutor = async ({
     requireTransactionRunner(withTransaction),
   )
 }
+import { requireHttpEvent } from 'mokelay-server-core/utils/execution-context'

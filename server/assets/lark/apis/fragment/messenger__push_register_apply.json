@@ -1,0 +1,439 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__push_register_apply",
+  "fragment": true,
+  "params": [
+    "command"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "command": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "provider": {
+            "enum": [
+              "apns",
+              "fcm",
+              "huawei",
+              "xiaomi",
+              "oppo",
+              "vivo"
+            ]
+          },
+          "environment": {
+            "enum": [
+              "production",
+              "sandbox"
+            ]
+          },
+          "push_token": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "device_id",
+          "provider",
+          "environment",
+          "push_token"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "command"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "channel"
+    },
+    {
+      "uuid": "channel",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__push_channel",
+        "params": {
+          "matches": {
+            "template": "{{params.command.provider}}",
+            "processors": [
+              {
+                "processor": "env_value",
+                "param": "larkPushChannels"
+              },
+              {
+                "processor": "array_filter",
+                "param": {
+                  "const": {
+                    "template": "{{params.command.provider}}:{{params.command.environment}}"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "seal"
+    },
+    {
+      "uuid": "seal",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "credentialRef": "lark.messenger.push.v1",
+        "operation": "encrypt",
+        "data": {
+          "template": "{{params.command.push_token}}"
+        },
+        "aad": {
+          "template": "lark.push.v1:{{identity.tenantId}}:{{identity.memberId}}:{{params.command.device_id}}:{{identity.sessionPublicId}}:{{params.command.provider}}:{{params.command.environment}}"
+        }
+      },
+      "outputs": [
+        "value",
+        "valid"
+      ],
+      "nextBlock": "uuid"
+    },
+    {
+      "uuid": "uuid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "args": [],
+        "mode": "read",
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "insert"
+    },
+    {
+      "uuid": "insert",
+      "functionName": "upsert",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_device_push",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "identity_tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "member_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "device_id": {
+            "template": "{{params.command.device_id}}"
+          },
+          "context_id": {
+            "template": "{{identity.sessionPublicId}}"
+          },
+          "provider": {
+            "template": "{{params.command.provider}}"
+          },
+          "environment": {
+            "template": "{{params.command.environment}}"
+          },
+          "token_ciphertext": {
+            "template": "{{blocks.seal.outputs.value}}"
+          },
+          "key_ref": "lark.messenger.push.v1",
+          "active": true
+        },
+        "conflictFields": [
+          "identity_tenant_id",
+          "member_id",
+          "device_id"
+        ],
+        "conflictAction": "doNothing"
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "row",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_device_push",
+        "fields": [
+          "id",
+          "public_id",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "identity_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "device_id",
+            "fieldValue": {
+              "template": "{{params.command.device_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "row_exists"
+    },
+    {
+      "uuid": "row_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.row.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "fresh"
+    },
+    {
+      "uuid": "fresh",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.row.outputs.data.public_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{blocks.uuid.outputs.value}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "fresh_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "fresh_no",
+          "value": false,
+          "nextBlock": "replace"
+        }
+      ]
+    },
+    {
+      "uuid": "replace",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_device_push",
+        "fields": {
+          "context_id": {
+            "template": "{{identity.sessionPublicId}}"
+          },
+          "provider": {
+            "template": "{{params.command.provider}}"
+          },
+          "environment": {
+            "template": "{{params.command.environment}}"
+          },
+          "token_ciphertext": {
+            "template": "{{blocks.seal.outputs.value}}"
+          },
+          "key_ref": "lark.messenger.push.v1",
+          "active": true,
+          "row_version": {
+            "template": "{{blocks.row.outputs.data.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "identity_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "device_id",
+            "fieldValue": {
+              "template": "{{params.command.device_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.row.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.row.outputs.data.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "replace_one"
+    },
+    {
+      "uuid": "replace_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.replace.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": [
+      "id",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "fresh_yes": {
+      "id": {
+        "template": "{{params.command.device_id}}"
+      },
+      "version": 1
+    },
+    "replace_one": {
+      "id": {
+        "template": "{{params.command.device_id}}"
+      },
+      "version": {
+        "template": "{{blocks.row.outputs.data.row_version}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": {
+              "representation": "int64",
+              "addend": "1"
+            }
+          },
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      }
+    }
+  }
+}

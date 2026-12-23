@@ -1,0 +1,377 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__room_booking_decision",
+  "fragment": true,
+  "params": [
+    "room",
+    "booking",
+    "decision",
+    "organizer"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "room": {
+        "type": "object"
+      },
+      "booking": {
+        "type": "object"
+      },
+      "decision": {
+        "enum": [
+          "approve",
+          "reject"
+        ]
+      },
+      "organizer": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      }
+    },
+    "required": [
+      "room",
+      "booking",
+      "decision",
+      "organizer"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "approve"
+    },
+    {
+      "uuid": "approve",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.decision}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "approve"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "approve_yes",
+          "value": true,
+          "nextBlock": "eligibility"
+        },
+        {
+          "uuid": "approve_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "eligibility",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__room_eligibility",
+        "params": {
+          "room_id": {
+            "template": "{{params.room.public_id}}"
+          },
+          "actor_member_id": {
+            "template": "{{params.organizer}}"
+          },
+          "start_at": {
+            "template": "{{params.booking.start_at}}"
+          },
+          "end_at": {
+            "template": "{{params.booking.end_at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "allowed"
+    },
+    {
+      "uuid": "allowed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.eligibility.outputs.result.allowed}}"
+        },
+        "code": "ROOM_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "day"
+    },
+    {
+      "uuid": "day",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_room_day_lock",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "room_id",
+            "fieldValue": {
+              "template": "{{params.room.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "local_date",
+            "fieldValue": {
+              "template": "{{params.booking.start_at}}",
+              "processors": [
+                {
+                  "processor": "datetime_normalize",
+                  "param": {
+                    "format": "local_date",
+                    "timeZone": {
+                      "template": "{{params.room.timezone}}"
+                    }
+                  }
+                }
+              ]
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "locked"
+    },
+    {
+      "uuid": "locked",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.day.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "locked_yes",
+          "value": true,
+          "nextBlock": "competing"
+        },
+        {
+          "uuid": "locked_no",
+          "value": false,
+          "nextBlock": "uuid"
+        }
+      ]
+    },
+    {
+      "uuid": "uuid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "acquire"
+    },
+    {
+      "uuid": "acquire",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_room_day_lock",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "room_id": {
+            "template": "{{params.room.id}}"
+          },
+          "local_date": {
+            "template": "{{params.booking.start_at}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": {
+                  "format": "local_date",
+                  "timeZone": {
+                    "template": "{{params.room.timezone}}"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "competing"
+    },
+    {
+      "uuid": "competing",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_booking",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "room_id",
+            "fieldValue": {
+              "template": "{{params.room.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "confirmed",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "start_at",
+            "fieldValue": {
+              "template": "{{params.booking.end_at}}"
+            },
+            "conditionType": "LT"
+          },
+          {
+            "group": false,
+            "fieldName": "end_at",
+            "fieldValue": {
+              "template": "{{params.booking.start_at}}"
+            },
+            "conditionType": "GT"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "free"
+    },
+    {
+      "uuid": "free",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.competing.outputs.data}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": false
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "free_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "free_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "state": {
+        "enum": [
+          "confirmed",
+          "rejected",
+          "conflict"
+        ]
+      },
+      "failure_code": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "state",
+      "failure_code"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "approve_no": {
+      "state": "rejected",
+      "failure_code": "REJECTED"
+    },
+    "free_no": {
+      "state": "conflict",
+      "failure_code": "ROOM_CONFLICT"
+    },
+    "free_yes": {
+      "state": "confirmed",
+      "failure_code": null
+    }
+  }
+}

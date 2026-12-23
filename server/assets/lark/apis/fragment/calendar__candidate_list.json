@@ -1,0 +1,387 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__candidate_list",
+  "fragment": true,
+  "params": [
+    "command"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "command": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "search": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "event_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "limit",
+          "cursor",
+          "search"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "command"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "scoped"
+    },
+    {
+      "uuid": "scoped",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.command.event_id}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                null,
+                "missing"
+              ]
+            },
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "scoped_yes",
+          "value": true,
+          "nextBlock": "access"
+        },
+        {
+          "uuid": "scoped_no",
+          "value": false,
+          "nextBlock": "local"
+        }
+      ]
+    },
+    {
+      "uuid": "access",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__event_access",
+        "params": {
+          "event_id": {
+            "template": "{{params.command.event_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "can_invite"
+    },
+    {
+      "uuid": "can_invite",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.can_invite}}"
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "local"
+    },
+    {
+      "uuid": "local",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__member_list",
+        "params": {
+          "department_id": null,
+          "include_descendants": false,
+          "q": {
+            "template": "{{params.command.search}}"
+          },
+          "limit": 100,
+          "cursor": null
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "bounded"
+    },
+    {
+      "uuid": "bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.local.outputs.result.next_cursor}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": null
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "external"
+    },
+    {
+      "uuid": "external",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__external_list",
+        "params": {
+          "q": {
+            "template": "{{params.command.search}}"
+          },
+          "limit": 100,
+          "cursor": null
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "complete"
+    },
+    {
+      "uuid": "complete",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.external.outputs.result.next_cursor}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": null
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "combined"
+    },
+    {
+      "uuid": "combined",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__candidate_combine",
+        "params": {
+          "parts": [
+            {
+              "template": "{{blocks.local.outputs.result.items}}"
+            },
+            {
+              "template": "{{blocks.external.outputs.result.items}}"
+            }
+          ]
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "pick"
+    },
+    {
+      "uuid": "pick",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.combined.outputs.result.cards}}"
+        },
+        "maxItems": 200,
+        "fragmentUuid": "calendar__candidate_public",
+        "params": {
+          "card": {
+            "template": "{{iteration.item}}"
+          },
+          "search": {
+            "template": "{{params.command.search}}"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "pick_done",
+          "value": "done",
+          "nextBlock": "page"
+        }
+      ]
+    },
+    {
+      "uuid": "page",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__command_page",
+        "params": {
+          "scope": "candidateList",
+          "items": {
+            "template": "{{blocks.pick.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "properties": {
+                    "include": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "include"
+                  ]
+                }
+              }
+            ]
+          },
+          "filters": {
+            "search": {
+              "template": "{{params.command.search}}"
+            },
+            "event_id": {
+              "template": "{{params.command.event_id}}",
+              "processors": [
+                {
+                  "processor": "default_value",
+                  "param": [
+                    null,
+                    "missing"
+                  ]
+                }
+              ]
+            },
+            "limit": {
+              "template": "{{params.command.limit}}"
+            }
+          },
+          "cursor": {
+            "template": "{{params.command.cursor}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "identity": {
+              "type": "object",
+              "properties": {
+                "tenant_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "member_id": {
+                  "type": "string",
+                  "maxLength": 100
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "tenant_id",
+                "member_id"
+              ]
+            },
+            "display_name": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "external": {
+              "type": "boolean"
+            },
+            "can_invite": {
+              "type": "boolean"
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "identity",
+            "display_name",
+            "external",
+            "can_invite",
+            "reason"
+          ]
+        },
+        "maxItems": 200
+      },
+      "next_cursor": {
+        "type": "string",
+        "maxLength": 2048
+      },
+      "total_visible": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "items",
+      "next_cursor",
+      "total_visible"
+    ]
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0,
+    "mode": "root"
+  },
+  "response": {
+    "template": "{{blocks.page.outputs.result}}"
+  }
+}

@@ -1,0 +1,723 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__subscription_update",
+  "fragment": true,
+  "params": [
+    "body",
+    "key",
+    "if_match"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "body": {
+        "type": "object",
+        "properties": {
+          "visible": {
+            "type": "boolean"
+          },
+          "color": {
+            "type": "string",
+            "maxLength": 7,
+            "pattern": "^#[A-Fa-f0-9]{6}$"
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "subscription_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "subscription_id"
+        ],
+        "minProperties": 2
+      },
+      "key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "if_match": {
+        "type": "string",
+        "pattern": "^\"[1-9][0-9]{0,18}\"$"
+      }
+    },
+    "required": [
+      "body",
+      "key",
+      "if_match"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "calendar_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "visible": {
+        "type": "boolean"
+      },
+      "color": {
+        "type": "string",
+        "maxLength": 7
+      },
+      "position": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "calendar_id",
+      "visible",
+      "color",
+      "position",
+      "version"
+    ]
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "target"
+    },
+    {
+      "uuid": "target",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_calendar_relation_target",
+        "args": [
+          "subscription",
+          {
+            "template": "{{params.body.subscription_id}}"
+          }
+        ],
+        "fields": [
+          "event_public_id",
+          "calendar_public_id",
+          "occurrence_public_id"
+        ],
+        "mode": "read",
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "target_found"
+    },
+    {
+      "uuid": "target_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.target.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "CALENDAR_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "access"
+    },
+    {
+      "uuid": "access",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__access",
+        "params": {
+          "calendar_id": {
+            "template": "{{blocks.target.outputs.data.calendar_public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__request_begin",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "operation": "subscriptionUpdate",
+          "target_key": {
+            "template": "{{params.body.subscription_id}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "before"
+    },
+    {
+      "uuid": "before",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_subscription",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "calendar_id",
+          "visible",
+          "color",
+          "position",
+          "unsubscribed_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{blocks.access.outputs.result.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "calendar_id",
+            "fieldValue": {
+              "template": "{{blocks.access.outputs.result.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "subscriber_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "subscriber_member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "unsubscribed_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.body.subscription_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "before_found"
+    },
+    {
+      "uuid": "before_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.before.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "CALENDAR_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replayed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "current"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "version"
+        }
+      ]
+    },
+    {
+      "uuid": "current",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__subscription_view",
+        "params": {
+          "row": {
+            "template": "{{blocks.before.outputs.data}}"
+          },
+          "calendar_id": {
+            "template": "{{blocks.target.outputs.data.calendar_public_id}}"
+          },
+          "color": {
+            "template": "{{blocks.access.outputs.result.calendar.color}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.if_match}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "\"{{blocks.before.outputs.data.row_version}}\""
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "save"
+    },
+    {
+      "uuid": "save",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_subscription",
+        "fields": {
+          "row_version": {
+            "template": "{{blocks.before.outputs.data.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "visible": {
+            "template": "{{params.body.visible}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  {
+                    "template": "{{blocks.before.outputs.data.visible}}",
+                    "processors": [
+                      "boolean_value"
+                    ]
+                  },
+                  "missing"
+                ]
+              }
+            ]
+          },
+          "color": {
+            "template": "{{params.body.color}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  {
+                    "template": "{{blocks.before.outputs.data.color}}"
+                  },
+                  "missing"
+                ]
+              }
+            ]
+          },
+          "position": {
+            "template": "{{params.body.position}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  {
+                    "template": "{{blocks.before.outputs.data.position}}",
+                    "processors": [
+                      {
+                        "processor": "integer_add",
+                        "param": 0
+                      }
+                    ]
+                  },
+                  "missing"
+                ]
+              }
+            ]
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.before.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.before.outputs.data.row_version}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{blocks.access.outputs.result.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "calendar_id",
+            "fieldValue": {
+              "template": "{{blocks.access.outputs.result.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "subscriber_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "subscriber_member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "unsubscribed_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.body.subscription_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "save_one"
+    },
+    {
+      "uuid": "save_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.save.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "saved"
+    },
+    {
+      "uuid": "saved",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_subscription",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "calendar_id",
+          "visible",
+          "color",
+          "position",
+          "unsubscribed_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{blocks.access.outputs.result.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "calendar_id",
+            "fieldValue": {
+              "template": "{{blocks.access.outputs.result.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "subscriber_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "subscriber_member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "unsubscribed_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.body.subscription_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "saved_found"
+    },
+    {
+      "uuid": "saved_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.saved.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "CALENDAR_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "view"
+    },
+    {
+      "uuid": "view",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__subscription_view",
+        "params": {
+          "row": {
+            "template": "{{blocks.saved.outputs.data}}"
+          },
+          "calendar_id": {
+            "template": "{{blocks.target.outputs.data.calendar_public_id}}"
+          },
+          "color": {
+            "template": "{{blocks.access.outputs.result.calendar.color}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "activity"
+    },
+    {
+      "uuid": "activity",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__personal_change",
+        "params": {
+          "action": "subscriptionUpdate",
+          "id": {
+            "template": "{{params.body.subscription_id}}"
+          },
+          "version": {
+            "template": "{{blocks.view.outputs.result.version}}"
+          },
+          "changes": {
+            "calendar_id": {
+              "template": "{{blocks.target.outputs.data.calendar_public_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__request_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "result": {
+            "id": {
+              "template": "{{params.body.subscription_id}}"
+            },
+            "version": {
+              "template": "{{blocks.view.outputs.result.version}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 3
+  },
+  "responses": {
+    "current": {
+      "template": "{{blocks.current.outputs.result}}"
+    },
+    "finish": {
+      "template": "{{blocks.view.outputs.result}}"
+    }
+  }
+}

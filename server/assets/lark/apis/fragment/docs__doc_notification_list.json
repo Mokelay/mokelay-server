@@ -1,0 +1,353 @@
+{
+  "schemaVersion": 2,
+  "module": "docs",
+  "uuid": "docs__doc_notification_list",
+  "fragment": true,
+  "params": [
+    "body"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "body": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 2048
+          }
+        },
+        "required": [
+          "limit",
+          "cursor"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "body"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Notification"
+        },
+        "maxItems": 100
+      },
+      "next_cursor": {
+        "anyOf": [
+          {
+            "type": "string",
+            "maxLength": 2048
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "has_more": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "items",
+      "next_cursor",
+      "has_more"
+    ],
+    "additionalProperties": false,
+    "$defs": {
+      "Notification": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "resource_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "event_type": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "read": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "resource_id",
+          "event_type",
+          "summary",
+          "read",
+          "created_at"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "before"
+    },
+    {
+      "uuid": "before",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__extras_cursor",
+        "params": {
+          "scope": "docNotificationList",
+          "filters": {
+            "limit": {
+              "template": "{{params.body.limit}}"
+            }
+          },
+          "cursor": {
+            "template": "{{params.body.cursor}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "rows"
+    },
+    {
+      "uuid": "rows",
+      "functionName": "list",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_notification",
+        "fields": [
+          "id",
+          "public_id",
+          "resource_id",
+          "event_id",
+          "created_at",
+          "read_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "recipient_member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "channel",
+            "fieldValue": "inbox",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "delivered",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.before.outputs.result.before}}"
+            },
+            "conditionType": "LT"
+          }
+        ],
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "DESC"
+          }
+        ],
+        "limit": 101
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "projection"
+    },
+    {
+      "uuid": "projection",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.rows.outputs.datas}}"
+        },
+        "fragmentUuid": "docs__notification_view",
+        "params": {
+          "row": {
+            "template": "{{iteration.item}}"
+          },
+          "index": {
+            "template": "{{iteration.index}}"
+          },
+          "limit": {
+            "template": "{{params.body.limit}}"
+          }
+        },
+        "maxItems": 101
+      },
+      "nodes": [
+        {
+          "uuid": "projection_done",
+          "value": "done",
+          "nextBlock": "more"
+        }
+      ]
+    },
+    {
+      "uuid": "more",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.rows.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.body.limit}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "more_yes",
+          "value": true,
+          "nextBlock": "seal"
+        },
+        {
+          "uuid": "more_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "seal",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__extras_next",
+        "params": {
+          "scope": "docNotificationList",
+          "filters": {
+            "limit": {
+              "template": "{{params.body.limit}}"
+            }
+          },
+          "rows": {
+            "template": "{{blocks.rows.outputs.datas}}",
+            "processors": [
+              {
+                "processor": "array_slice",
+                "param": [
+                  {
+                    "template": "{{params.body.limit}}",
+                    "processors": [
+                      {
+                        "processor": "integer_add",
+                        "param": -1
+                      }
+                    ]
+                  },
+                  1
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "more_no": {
+      "items": {
+        "template": "{{blocks.projection.outputs.results}}",
+        "processors": [
+          {
+            "processor": "array_map",
+            "param": "/items"
+          },
+          "array_flatten"
+        ]
+      },
+      "next_cursor": null,
+      "has_more": false
+    },
+    "seal": {
+      "items": {
+        "template": "{{blocks.projection.outputs.results}}",
+        "processors": [
+          {
+            "processor": "array_map",
+            "param": "/items"
+          },
+          "array_flatten"
+        ]
+      },
+      "next_cursor": {
+        "template": "{{blocks.seal.outputs.result.cursor}}"
+      },
+      "has_more": true
+    }
+  }
+}

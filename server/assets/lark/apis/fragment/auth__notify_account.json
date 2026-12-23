@@ -1,0 +1,209 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__notify_account",
+  "fragment": true,
+  "params": [
+    "tenant_id",
+    "account_id",
+    "account_public_id",
+    "kind",
+    {
+      "key": "context_id"
+    },
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "tenant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "account_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "account_public_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "kind": {
+        "enum": [
+          "new_device",
+          "password_changed",
+          "binding_changed",
+          "mfa_changed",
+          "recovery_decision",
+          "recovery_executed"
+        ]
+      },
+      "context_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "uuid"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "tenant_id",
+      "account_id",
+      "account_public_id",
+      "kind",
+      "context_id",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "bindings"
+    },
+    {
+      "uuid": "bindings",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account_identifier",
+        "fields": [
+          "identifier_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_account_id",
+            "fieldValue": {
+              "template": "{{params.account_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "bindings_bounded"
+    },
+    {
+      "uuid": "bindings_bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.bindings.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "notify"
+    },
+    {
+      "uuid": "notify",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.bindings.outputs.datas}}"
+        },
+        "fragmentUuid": "auth__notify_identifier",
+        "params": {
+          "tenant_id": {
+            "template": "{{params.tenant_id}}"
+          },
+          "account_id": {
+            "template": "{{params.account_id}}"
+          },
+          "account_public_id": {
+            "template": "{{params.account_public_id}}"
+          },
+          "kind": {
+            "template": "{{params.kind}}"
+          },
+          "context_id": {
+            "template": "{{params.context_id}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          },
+          "identifier_id": {
+            "template": "{{iteration.item.identifier_id}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "notify_done",
+          "value": "done",
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "deliveries": {
+      "template": "{{blocks.notify.outputs.results}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "deliveries": {
+        "type": "array",
+        "maxItems": 100,
+        "items": {
+          "type": "object",
+          "properties": {
+            "delivery_id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "delivery_id"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "deliveries"
+    ],
+    "additionalProperties": false
+  }
+}

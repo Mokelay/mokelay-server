@@ -1,0 +1,929 @@
+{
+  "schemaVersion": 2,
+  "module": "files",
+  "uuid": "files__upload_complete_commit_scoped",
+  "fragment": true,
+  "params": [
+    "upload_id",
+    "sha256",
+    "selected",
+    "report"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "upload_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "sha256": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "selected": {
+        "type": "object",
+        "properties": {
+          "object_key": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "version_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "object_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "upload_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "object_key",
+          "version_key",
+          "object_version",
+          "upload_version"
+        ],
+        "additionalProperties": false
+      },
+      "report": {
+        "type": "object",
+        "properties": {
+          "object_key": {
+            "type": "string",
+            "maxLength": 256,
+            "pattern": "^lark/[1-9][0-9]{0,18}/objects/[a-f0-9-]{36}$",
+            "x-sensitive": true
+          },
+          "version_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]+$",
+            "x-sensitive": true
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 104857600
+          },
+          "actual_mime": {
+            "type": "string",
+            "maxLength": 160,
+            "pattern": "^[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+$"
+          }
+        },
+        "required": [
+          "object_key",
+          "version_key",
+          "sha256",
+          "bytes",
+          "actual_mime"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "upload_id",
+      "sha256",
+      "selected",
+      "report"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "rows"
+    },
+    {
+      "uuid": "rows",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__upload_action_rows",
+        "params": {
+          "upload_id": {
+            "template": "{{params.upload_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "transition"
+    },
+    {
+      "uuid": "transition",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__upload_transition_guard",
+        "params": {
+          "action": "complete",
+          "state": {
+            "template": "{{blocks.rows.outputs.result.upload.state}}"
+          },
+          "object_state": {
+            "template": "{{blocks.rows.outputs.result.object.object_state}}"
+          },
+          "expires_at": {
+            "template": "{{blocks.rows.outputs.result.upload.expires_at}}",
+            "processors": [
+              "datetime_normalize"
+            ]
+          },
+          "now": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "declared_hash"
+    },
+    {
+      "uuid": "declared_hash",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.sha256}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.rows.outputs.result.upload.expected_sha256}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "physical_hash"
+    },
+    {
+      "uuid": "physical_hash",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.sha256}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.rows.outputs.result.object.sha256}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "uploaded"
+    },
+    {
+      "uuid": "uploaded",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.rows.outputs.result.upload.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "uploaded"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "uploaded_yes",
+          "value": true,
+          "nextBlock": "versions"
+        },
+        {
+          "uuid": "uploaded_no",
+          "value": false,
+          "nextBlock": "public"
+        }
+      ]
+    },
+    {
+      "uuid": "versions",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__upload_candidate_guard",
+        "params": {
+          "reserved_upload_version": {
+            "template": "{{params.selected.upload_version}}"
+          },
+          "reserved_object_version": {
+            "template": "{{params.selected.object_version}}"
+          },
+          "upload_version": {
+            "template": "{{blocks.rows.outputs.result.upload.row_version}}"
+          },
+          "object_version": {
+            "template": "{{blocks.rows.outputs.result.object.row_version}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "candidate"
+    },
+    {
+      "uuid": "candidate",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__inspect_candidate",
+        "params": {
+          "expected": {
+            "object_key": {
+              "template": "{{blocks.rows.outputs.result.object.object_key}}"
+            },
+            "version_key": {
+              "template": "{{blocks.rows.outputs.result.object.version_key}}"
+            }
+          },
+          "report": {
+            "template": "{{params.report}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "bytes"
+    },
+    {
+      "uuid": "bytes",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__uploaded_bytes_guard",
+        "params": {
+          "expected_bytes": {
+            "template": "{{blocks.rows.outputs.result.upload.expected_bytes}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 0
+              }
+            ]
+          },
+          "expected_sha256": {
+            "template": "{{blocks.rows.outputs.result.upload.expected_sha256}}"
+          },
+          "actual_bytes": {
+            "template": "{{params.report.bytes}}"
+          },
+          "actual_sha256": {
+            "template": "{{params.report.sha256}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "size"
+    },
+    {
+      "uuid": "size",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__check_size",
+        "params": {
+          "purpose": {
+            "template": "{{blocks.rows.outputs.result.upload.purpose}}"
+          },
+          "mime_type": {
+            "template": "{{params.report.actual_mime}}"
+          },
+          "bytes": {
+            "template": "{{params.report.bytes}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "object_update"
+    },
+    {
+      "uuid": "object_update",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.stored_object",
+        "fields": {
+          "scan_state": "scanning",
+          "object_state": "processing",
+          "scan_version": {
+            "template": "{{blocks.rows.outputs.result.object.scan_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "content_type": {
+            "template": "{{params.report.actual_mime}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.rows.outputs.result.object.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.rows.outputs.result.object.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "object_update_affected"
+    },
+    {
+      "uuid": "object_update_affected",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object_update.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "upload_update"
+    },
+    {
+      "uuid": "upload_update",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.file_upload",
+        "fields": {
+          "state": "scanning",
+          "completed_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "row_version": {
+            "template": "{{blocks.rows.outputs.result.upload.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.rows.outputs.result.upload.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.rows.outputs.result.upload.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "upload_update_affected"
+    },
+    {
+      "uuid": "upload_update_affected",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.upload_update.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "messenger_sync"
+    },
+    {
+      "uuid": "messenger_sync",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.rows.outputs.result.upload.purpose}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "messenger"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "messenger_sync_yes",
+          "value": true,
+          "nextBlock": "sync"
+        },
+        {
+          "uuid": "messenger_sync_no",
+          "value": false,
+          "nextBlock": "job"
+        }
+      ]
+    },
+    {
+      "uuid": "sync",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__file_upload_scanning",
+        "params": {
+          "upload_id": {
+            "template": "{{params.upload_id}}"
+          },
+          "tenant_id": {
+            "template": "{{subject.tenantId}}"
+          },
+          "actual_mime": {
+            "template": "{{params.report.actual_mime}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "job"
+    },
+    {
+      "uuid": "job",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__enqueue_file_upload",
+        "params": {
+          "tenant_id": {
+            "template": "{{subject.tenantId}}"
+          },
+          "object_id": {
+            "template": "{{blocks.rows.outputs.result.object.public_id}}"
+          },
+          "scan_version": {
+            "template": "{{blocks.rows.outputs.result.object.scan_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "reason": "scan",
+          "at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "expiry"
+    },
+    {
+      "uuid": "expiry",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__enqueue_file_upload",
+        "params": {
+          "tenant_id": {
+            "template": "{{subject.tenantId}}"
+          },
+          "object_id": {
+            "template": "{{blocks.rows.outputs.result.object.public_id}}"
+          },
+          "scan_version": {
+            "template": "{{blocks.rows.outputs.result.object.scan_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "reason": "expiry",
+          "at": {
+            "template": "{{blocks.rows.outputs.result.upload.expires_at}}",
+            "processors": [
+              "datetime_normalize"
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event_id"
+    },
+    {
+      "uuid": "event_id",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_file_upload",
+        "params": {
+          "event_id": {
+            "template": "{{blocks.event_id.outputs.value}}"
+          },
+          "tenant_id": {
+            "template": "{{subject.tenantId}}"
+          },
+          "resource_id": {
+            "template": "{{blocks.rows.outputs.result.resource.id}}"
+          },
+          "upload_id": {
+            "template": "{{params.upload_id}}"
+          },
+          "object_id": {
+            "template": "{{blocks.rows.outputs.result.object.public_id}}"
+          },
+          "scan_version": {
+            "template": "{{blocks.rows.outputs.result.object.scan_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "action": "files.upload.scanning",
+          "at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_file_upload",
+        "params": {
+          "event_id": {
+            "template": "{{blocks.event_id.outputs.value}}"
+          },
+          "tenant_id": {
+            "template": "{{subject.tenantId}}"
+          },
+          "resource_id": {
+            "template": "{{blocks.rows.outputs.result.resource.id}}"
+          },
+          "upload_id": {
+            "template": "{{params.upload_id}}"
+          },
+          "object_id": {
+            "template": "{{blocks.rows.outputs.result.object.public_id}}"
+          },
+          "scan_version": {
+            "template": "{{blocks.rows.outputs.result.object.scan_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "action": "files.upload.scanning",
+          "at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "current",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__upload_rows_read",
+        "params": {
+          "upload_id": {
+            "template": "{{params.upload_id}}"
+          },
+          "owner_tenant_id": {
+            "template": "{{subject.tenantId}}"
+          },
+          "owner_member_id": {
+            "template": "{{subject.memberId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "changed_public"
+    },
+    {
+      "uuid": "changed_public",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__upload_public",
+        "params": {
+          "upload": {
+            "template": "{{blocks.current.outputs.result.upload}}"
+          },
+          "object": {
+            "template": "{{blocks.current.outputs.result.object}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "public",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__upload_public",
+        "params": {
+          "upload": {
+            "template": "{{blocks.rows.outputs.result.upload}}"
+          },
+          "object": {
+            "template": "{{blocks.rows.outputs.result.object}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "public": {
+      "upload_id": {
+        "template": "{{blocks.public.outputs.result.upload_id}}"
+      },
+      "object": {
+        "template": "{{blocks.public.outputs.result.object}}"
+      },
+      "state": {
+        "template": "{{blocks.public.outputs.result.state}}"
+      },
+      "upload_url": {
+        "template": "{{blocks.public.outputs.result.upload_url}}"
+      },
+      "expires_at": {
+        "template": "{{blocks.public.outputs.result.expires_at}}"
+      }
+    },
+    "changed_public": {
+      "upload_id": {
+        "template": "{{blocks.changed_public.outputs.result.upload_id}}"
+      },
+      "object": {
+        "template": "{{blocks.changed_public.outputs.result.object}}"
+      },
+      "state": {
+        "template": "{{blocks.changed_public.outputs.result.state}}"
+      },
+      "upload_url": {
+        "template": "{{blocks.changed_public.outputs.result.upload_url}}"
+      },
+      "expires_at": {
+        "template": "{{blocks.changed_public.outputs.result.expires_at}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "upload_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "object": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 104857600
+          },
+          "scan_state": {
+            "enum": [
+              "pending",
+              "scanning",
+              "clean",
+              "rejected"
+            ]
+          },
+          "object_state": {
+            "enum": [
+              "uploading",
+              "processing",
+              "ready",
+              "rejected",
+              "deleting",
+              "purged"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "object_id",
+          "name",
+          "bytes",
+          "scan_state",
+          "object_state",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "state": {
+        "enum": [
+          "issued",
+          "uploaded",
+          "scanning",
+          "processing",
+          "ready",
+          "rejected",
+          "cancelled"
+        ]
+      },
+      "upload_url": {
+        "type": "string",
+        "maxLength": 2048
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "upload_id",
+      "object",
+      "state",
+      "upload_url",
+      "expires_at"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,384 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__assignment_revoke",
+  "fragment": true,
+  "params": [
+    "input",
+    "key",
+    {
+      "key": "version"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "assignment_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "公开随机UUID，不暴露数据库自增主键"
+          }
+        },
+        "required": [
+          "assignment_id"
+        ],
+        "additionalProperties": false
+      },
+      "key": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 128
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "input",
+      "key",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_security_change",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "guard"
+    },
+    {
+      "uuid": "guard",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__require_permission",
+        "params": {
+          "permission": "organization.role.manage"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "row",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.admin_assignment",
+        "fields": [
+          "id",
+          "public_id",
+          "role_id",
+          "member_id",
+          "expires_at",
+          "revoked_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.input.assignment_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.row.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "role_ref"
+    },
+    {
+      "uuid": "role_ref",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.admin_role",
+        "fields": [
+          "public_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.row.outputs.data.role_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "member_ref"
+    },
+    {
+      "uuid": "member_ref",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.member",
+        "fields": [
+          "public_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.row.outputs.data.member_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "role"
+    },
+    {
+      "uuid": "role",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__role_load",
+        "params": {
+          "public_id": {
+            "template": "{{blocks.role_ref.outputs.data.public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "authority"
+    },
+    {
+      "uuid": "authority",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__role_grants_authority",
+        "params": {
+          "grants": {
+            "template": "{{blocks.role.outputs.result.role.grants}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "super"
+    },
+    {
+      "uuid": "super",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__assignment_super_authority",
+        "params": {
+          "role": {
+            "template": "{{blocks.role.outputs.result.role}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "member"
+    },
+    {
+      "uuid": "member",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__assignment_member",
+        "params": {
+          "public_id": {
+            "template": "{{blocks.member_ref.outputs.data.public_id}}"
+          },
+          "active": false
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "digest"
+    },
+    {
+      "uuid": "digest",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__request_digest",
+        "params": {
+          "operation": "adminAssignmentRevoke",
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "request": {
+            "input": {
+              "template": "{{params.input}}"
+            },
+            "version": {
+              "template": "{{params.version}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__idempotency_begin",
+        "params": {
+          "operation": "adminAssignmentRevoke",
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "hash": {
+            "template": "{{blocks.digest.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "apply"
+        }
+      ]
+    },
+    {
+      "uuid": "apply",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__assignment_revoke_apply",
+        "params": {
+          "row": {
+            "template": "{{blocks.row.outputs.data}}"
+          },
+          "role": {
+            "template": "{{blocks.role.outputs.result.role}}"
+          },
+          "version": {
+            "template": "{{params.version}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__idempotency_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "data": {
+            "template": "{{blocks.apply.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "replay_yes": {
+      "template": "{{blocks.receipt.outputs.result.data}}"
+    },
+    "finish": {
+      "template": "{{blocks.apply.outputs.result}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "ok": {
+        "const": true
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "ok",
+      "version"
+    ]
+  }
+}

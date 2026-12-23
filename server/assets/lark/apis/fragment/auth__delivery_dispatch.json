@@ -1,0 +1,275 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__delivery_dispatch",
+  "fragment": true,
+  "params": [
+    "delivery",
+    "dead"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "delivery": {
+        "type": "object"
+      },
+      "dead": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "delivery",
+      "dead"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "idle"
+    },
+    {
+      "uuid": "idle",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__delivery_idle",
+        "params": {
+          "event_key": {
+            "template": "{{params.delivery.event_key}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "dead"
+    },
+    {
+      "uuid": "dead",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.dead}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "dead_yes",
+          "value": true,
+          "nextBlock": "exhausted"
+        },
+        {
+          "uuid": "dead_no",
+          "value": false,
+          "nextBlock": "queue"
+        }
+      ]
+    },
+    {
+      "uuid": "exhausted",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_delivery",
+        "fields": {
+          "dispatch_version": {
+            "template": "{{params.delivery.dispatch_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          },
+          "attempt_lease_token": null,
+          "available_at": {
+            "template": "{{now}}"
+          },
+          "status": "failed",
+          "last_error_code": "DELIVERY_RETRIES_EXHAUSTED",
+          "payload_ciphertext": null,
+          "key_ref": null
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.delivery.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "queue",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_delivery",
+        "fields": {
+          "dispatch_version": {
+            "template": "{{params.delivery.dispatch_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          },
+          "attempt_lease_token": null,
+          "available_at": {
+            "template": "{{now}}"
+          },
+          "status": "queued",
+          "last_error_code": null
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.delivery.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "current",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_delivery",
+        "fields": [
+          "id",
+          "public_id",
+          "event_key",
+          "dispatch_version",
+          "attempts"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.delivery.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "budget"
+    },
+    {
+      "uuid": "budget",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.dead}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "budget_yes",
+          "value": true,
+          "nextBlock": "dead_job"
+        },
+        {
+          "uuid": "budget_no",
+          "value": false,
+          "nextBlock": "remaining"
+        }
+      ]
+    },
+    {
+      "uuid": "dead_job",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__delivery_dispatch",
+        "params": {
+          "delivery": {
+            "template": "{{blocks.current.outputs.data}}"
+          },
+          "dead": true,
+          "max_attempts": 1
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "remaining",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__delivery_remaining",
+        "params": {
+          "attempts": {
+            "template": "{{params.delivery.attempts}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "job"
+    },
+    {
+      "uuid": "job",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__delivery_dispatch",
+        "params": {
+          "delivery": {
+            "template": "{{blocks.current.outputs.data}}"
+          },
+          "dead": false,
+          "max_attempts": {
+            "template": "{{blocks.remaining.outputs.result.remaining}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "scheduled": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "scheduled": {
+        "const": true
+      }
+    },
+    "required": [
+      "scheduled"
+    ],
+    "additionalProperties": false
+  }
+}

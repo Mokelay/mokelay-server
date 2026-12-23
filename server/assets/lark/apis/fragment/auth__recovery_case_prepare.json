@@ -1,0 +1,245 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__recovery_case_prepare",
+  "fragment": true,
+  "params": [
+    "payload"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "request_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "load"
+    },
+    {
+      "uuid": "load",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__recovery_case_load",
+        "params": {
+          "request_id": {
+            "template": "{{params.payload.request_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "eligible"
+    },
+    {
+      "uuid": "eligible",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.load.outputs.result.eligible}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "eligible_yes",
+          "value": true,
+          "nextBlock": "provider"
+        },
+        {
+          "uuid": "eligible_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "provider",
+      "functionName": "httpRequest",
+      "inputs": {
+        "targetRef": "lark.auth.recoveryCaseRegister",
+        "idempotencyKey": {
+          "template": "recovery-case:{{params.payload.request_id}}"
+        },
+        "body": {
+          "request_id": {
+            "template": "{{params.payload.request_id}}"
+          },
+          "problem_type": {
+            "template": "{{blocks.load.outputs.result.record.problem_type}}"
+          },
+          "expires_at": {
+            "template": "{{blocks.load.outputs.result.record.expires_at}}",
+            "processors": [
+              "datetime_normalize"
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "status",
+        "data",
+        "errorCode"
+      ],
+      "nextBlock": "status",
+      "errorNextBlock": "failed"
+    },
+    {
+      "uuid": "status",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.provider.outputs.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 200
+              }
+            }
+          ]
+        },
+        "code": "TRUSTED_VERIFICATION_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "network",
+      "errorNextBlock": "failed"
+    },
+    {
+      "uuid": "network",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.provider.outputs.errorCode}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "TRUSTED_VERIFICATION_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "shape",
+      "errorNextBlock": "failed"
+    },
+    {
+      "uuid": "shape",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__recovery_case_response",
+        "params": {
+          "data": {
+            "template": "{{blocks.provider.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "bound",
+      "errorNextBlock": "failed"
+    },
+    {
+      "uuid": "bound",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.shape.outputs.result.record.request_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.payload.request_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "TRUSTED_VERIFICATION_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": null,
+      "errorNextBlock": "failed"
+    },
+    {
+      "uuid": "failed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": true,
+        "code": "TRUSTED_VERIFICATION_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "responses": {
+    "eligible_no": {
+      "state": "skip",
+      "case_ref": null
+    },
+    "bound": {
+      "state": "registered",
+      "case_ref": {
+        "template": "{{blocks.shape.outputs.result.record.case_ref}}"
+      }
+    },
+    "failed": {
+      "state": "failed",
+      "case_ref": null
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "state": {
+        "enum": [
+          "skip",
+          "registered",
+          "failed"
+        ]
+      },
+      "case_ref": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 255
+      }
+    },
+    "required": [
+      "state",
+      "case_ref"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,236 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__message_body_public",
+  "fragment": true,
+  "params": [
+    {
+      "key": "status"
+    },
+    {
+      "key": "body"
+    },
+    {
+      "key": "summary"
+    },
+    "message_id",
+    "conversation_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "status": {
+        "type": "string"
+      },
+      "body": {
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "summary": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "message_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "conversation_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      }
+    },
+    "required": [
+      "status",
+      "body",
+      "summary",
+      "message_id",
+      "conversation_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "active"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "live_yes",
+          "value": true,
+          "nextBlock": "body"
+        },
+        {
+          "uuid": "live_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "body",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.body}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "CONTENT_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "attachments"
+    },
+    {
+      "uuid": "attachments",
+      "functionName": "list",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_attachment",
+        "fields": [
+          "public_id",
+          "owner_tenant_id",
+          "upload_id",
+          "stored_object_id",
+          "state"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "message_id",
+            "fieldValue": {
+              "template": "{{params.message_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{params.conversation_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "orderBy": [
+          {
+            "fieldName": "ordinal",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 11
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "bounded"
+    },
+    {
+      "uuid": "bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.attachments.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 10
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "views"
+    },
+    {
+      "uuid": "views",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.attachments.outputs.datas}}"
+        },
+        "fragmentUuid": "messenger__message_attachment_public",
+        "params": {
+          "item": {
+            "template": "{{iteration.item}}"
+          },
+          "conversation_id": {
+            "template": "{{params.conversation_id}}"
+          },
+          "message_id": {
+            "template": "{{params.message_id}}"
+          }
+        },
+        "maxItems": 10
+      },
+      "nodes": [
+        {
+          "uuid": "views_done",
+          "value": "done",
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "resultSchema": {
+    "type": "object"
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "live_no": {
+      "part": {}
+    },
+    "views_done": {
+      "part": {
+        "content": {
+          "template": "{{params.body}}"
+        },
+        "fallback_text": {
+          "template": "{{params.summary}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": ""
+            }
+          ]
+        },
+        "attachments": {
+          "template": "{{blocks.views.outputs.results}}"
+        }
+      }
+    }
+  }
+}

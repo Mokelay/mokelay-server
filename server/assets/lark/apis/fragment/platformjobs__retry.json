@@ -1,0 +1,856 @@
+{
+  "schemaVersion": 2,
+  "module": "platformjobs",
+  "uuid": "platformjobs__retry",
+  "fragment": true,
+  "params": [
+    "job_id",
+    "expected_version",
+    "key",
+    "reason"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "job_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "expected_version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "key": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "reason": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500
+      }
+    },
+    "required": [
+      "job_id",
+      "expected_version",
+      "key",
+      "reason"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "actor"
+    },
+    {
+      "uuid": "actor",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{operator.policy}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "platform.jobs.retry"
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "identity"
+    },
+    {
+      "uuid": "identity",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__retry_identity",
+        "params": {
+          "job_id": {
+            "template": "{{params.job_id}}"
+          },
+          "expected_version": {
+            "template": "{{params.expected_version}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "reason": {
+            "template": "{{params.reason}}"
+          },
+          "actor": {
+            "template": "{{operator.id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "job"
+    },
+    {
+      "uuid": "job",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.platform_job",
+        "fields": [
+          "id",
+          "public_id",
+          "kind",
+          "payload",
+          "state",
+          "attempts",
+          "retry_base_attempts",
+          "manual_retry_generation",
+          "row_version",
+          "tenant_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.job_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.job.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "JOB_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "registered"
+    },
+    {
+      "uuid": "registered",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.job.outputs.data.kind}}",
+          "processors": [
+            {
+              "processor": "regex",
+              "param": [
+                "^(auth\\.(recovery_case|vault_cleanup|refresh_cleanup|sso_cleanup|retention)|contacts\\.(channel_sync|member_departure)|files\\.scan|messenger\\.media)$",
+                "test"
+              ]
+            }
+          ]
+        },
+        "code": "JOB_RETRY_UNSUPPORTED"
+      },
+      "outputs": [],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__retry_receipt",
+        "params": {
+          "key": {
+            "template": "{{blocks.identity.outputs.result.receipt_key}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.record}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "replay_hash"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "dead"
+        }
+      ]
+    },
+    {
+      "uuid": "replay_hash",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.receipt.outputs.result.record.result_hash}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.identity.outputs.result.hash}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_KEY_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "dead",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.job.outputs.data.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "dead"
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_NOT_DEAD"
+      },
+      "outputs": [],
+      "nextBlock": "version"
+    },
+    {
+      "uuid": "version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.job.outputs.data.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.expected_version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "recompute_kind"
+    },
+    {
+      "uuid": "recompute_kind",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.job.outputs.data.kind}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "recompute_kind_files.scan",
+          "value": "files.scan",
+          "nextBlock": "file_receipt"
+        },
+        {
+          "uuid": "recompute_kind_messenger.media",
+          "value": "messenger.media",
+          "nextBlock": "file_receipt"
+        },
+        {
+          "uuid": "recompute_kind_contacts.channel_sync",
+          "value": "contacts.channel_sync",
+          "nextBlock": "recompute"
+        },
+        {
+          "uuid": "recompute_kind_contacts.member_departure",
+          "value": "contacts.member_departure",
+          "nextBlock": "departure"
+        },
+        {
+          "uuid": "recompute_kind_default",
+          "type": "DEFAULT",
+          "nextBlock": "domain"
+        }
+      ]
+    },
+    {
+      "uuid": "recompute",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__retry_contact_channels",
+        "params": {
+          "payload": {
+            "template": "{{blocks.job.outputs.data.payload}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "locked"
+    },
+    {
+      "uuid": "domain",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__job_retry_eligibility",
+        "params": {
+          "kind": {
+            "template": "{{blocks.job.outputs.data.kind}}"
+          },
+          "payload": {
+            "template": "{{blocks.job.outputs.data.payload}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "locked"
+    },
+    {
+      "uuid": "locked",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.platform_job",
+        "fields": [
+          "id",
+          "public_id",
+          "kind",
+          "payload",
+          "state",
+          "attempts",
+          "retry_base_attempts",
+          "manual_retry_generation",
+          "row_version",
+          "tenant_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.job.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "second"
+    },
+    {
+      "uuid": "second",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__retry_receipt",
+        "params": {
+          "key": {
+            "template": "{{blocks.identity.outputs.result.receipt_key}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "second_replay"
+    },
+    {
+      "uuid": "second_replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.second.outputs.result.record}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "second_replay_yes",
+          "value": true,
+          "nextBlock": "second_hash"
+        },
+        {
+          "uuid": "second_replay_no",
+          "value": false,
+          "nextBlock": "locked_version"
+        }
+      ]
+    },
+    {
+      "uuid": "second_hash",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.second.outputs.result.record.result_hash}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.identity.outputs.result.hash}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_KEY_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "locked_version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.locked.outputs.data.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.expected_version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "locked_dead"
+    },
+    {
+      "uuid": "locked_dead",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.locked.outputs.data.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "dead"
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_NOT_DEAD"
+      },
+      "outputs": [],
+      "nextBlock": "same_payload"
+    },
+    {
+      "uuid": "limit",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.locked.outputs.data.manual_retry_generation}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_LIMIT"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "queue"
+    },
+    {
+      "uuid": "queue",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.platform_job",
+        "fields": {
+          "state": "pending",
+          "retry_base_attempts": {
+            "template": "{{blocks.locked.outputs.data.attempts}}"
+          },
+          "manual_retry_generation": {
+            "template": "{{blocks.locked.outputs.data.manual_retry_generation}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          },
+          "retry_window_started_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          },
+          "available_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          },
+          "last_error_code": null,
+          "finished_at": null,
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          },
+          "row_version": {
+            "template": "{{blocks.locked.outputs.data.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.locked.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.expected_version}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "dead",
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "changed"
+    },
+    {
+      "uuid": "changed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.queue.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__job_retry",
+        "params": {
+          "job_id": {
+            "template": "{{params.job_id}}"
+          },
+          "reason_digest": {
+            "template": "{{blocks.identity.outputs.result.reason_digest}}"
+          },
+          "clock": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "record"
+    },
+    {
+      "uuid": "record",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.platform_consumer_receipt",
+        "idField": "public_id",
+        "fields": {
+          "consumer": "platformjobs.manual_retry",
+          "source_event_id": {
+            "template": "{{blocks.identity.outputs.result.receipt_key}}"
+          },
+          "result_hash": {
+            "template": "{{blocks.identity.outputs.result.hash}}"
+          },
+          "resource_version": {
+            "template": "{{blocks.locked.outputs.data.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "departure",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__retry_contact_departure",
+        "params": {
+          "payload": {
+            "template": "{{blocks.job.outputs.data.payload}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "locked"
+    },
+    {
+      "uuid": "file_receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__file_retry_uncompleted",
+        "params": {
+          "job_id": {
+            "template": "{{params.job_id}}"
+          },
+          "kind": {
+            "template": "{{blocks.job.outputs.data.kind}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "files"
+    },
+    {
+      "uuid": "files",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__job_retry_eligibility",
+        "params": {
+          "kind": {
+            "template": "{{blocks.job.outputs.data.kind}}"
+          },
+          "payload": {
+            "template": "{{blocks.job.outputs.data.payload}}"
+          },
+          "tenant_id": {
+            "template": "{{blocks.job.outputs.data.tenant_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "locked"
+    },
+    {
+      "uuid": "same_payload",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.locked.outputs.data.payload}}",
+          "processors": [
+            "canonical_json",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": {
+                  "template": "{{blocks.job.outputs.data.payload}}",
+                  "processors": [
+                    "canonical_json"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "same_tenant"
+    },
+    {
+      "uuid": "same_tenant",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.locked.outputs.data.tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.job.outputs.data.tenant_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "limit"
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "replay_hash": {
+      "accepted": true,
+      "job_id": {
+        "template": "{{params.job_id}}"
+      },
+      "queued_version": {
+        "template": "{{blocks.receipt.outputs.result.record.resource_version}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      }
+    },
+    "second_hash": {
+      "accepted": true,
+      "job_id": {
+        "template": "{{params.job_id}}"
+      },
+      "queued_version": {
+        "template": "{{blocks.second.outputs.result.record.resource_version}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      }
+    },
+    "record": {
+      "accepted": true,
+      "job_id": {
+        "template": "{{params.job_id}}"
+      },
+      "queued_version": {
+        "template": "{{blocks.locked.outputs.data.row_version}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 1
+          }
+        ]
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "accepted": {
+        "const": true
+      },
+      "job_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "queued_version": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "accepted",
+      "job_id",
+      "queued_version"
+    ],
+    "additionalProperties": false
+  }
+}

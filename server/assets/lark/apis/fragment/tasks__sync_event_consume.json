@@ -1,0 +1,1042 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__sync_event_consume",
+  "fragment": true,
+  "params": [
+    "body",
+    "actor"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "body": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "auth",
+              "contacts",
+              "messenger"
+            ]
+          },
+          "event_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+          },
+          "event_type": {
+            "type": "string",
+            "enum": [
+              "identity.changed",
+              "contacts.relationship.changed",
+              "contacts.policy.changed",
+              "messenger.participant.changed"
+            ]
+          },
+          "source_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "identity": {
+            "type": "object",
+            "properties": {
+              "tenant_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "member_id": {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "tenant_id",
+              "member_id"
+            ]
+          },
+          "resource_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "provider",
+          "event_id",
+          "event_type",
+          "source_version",
+          "identity",
+          "resource_id"
+        ]
+      },
+      "actor": {
+        "type": "object",
+        "properties": {
+          "tenantId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "provider": {
+            "enum": [
+              "auth",
+              "contacts",
+              "messenger"
+            ]
+          }
+        },
+        "required": [
+          "tenantId",
+          "provider"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "body",
+      "actor"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "replayed": {
+        "type": "boolean"
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "version",
+      "replayed"
+    ]
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "service"
+    },
+    {
+      "uuid": "service",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{service.binding}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "tasks.sync.consume"
+              }
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "certificate"
+    },
+    {
+      "uuid": "certificate",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{service.authentication}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "mtls"
+              }
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "registered"
+    },
+    {
+      "uuid": "registered",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.body.provider}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.actor.provider}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "auth"
+    },
+    {
+      "uuid": "auth",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.body.provider}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "auth"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "auth_yes",
+          "value": true,
+          "nextBlock": "identity"
+        },
+        {
+          "uuid": "auth_no",
+          "value": false,
+          "nextBlock": "contacts"
+        }
+      ]
+    },
+    {
+      "uuid": "identity",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.body.event_type}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "identity.changed"
+              }
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "subject"
+    },
+    {
+      "uuid": "subject",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.body.resource_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.body.identity.member_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "person"
+    },
+    {
+      "uuid": "contacts",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.body.provider}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "contacts"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "contacts_yes",
+          "value": true,
+          "nextBlock": "pair_type"
+        },
+        {
+          "uuid": "contacts_no",
+          "value": false,
+          "nextBlock": "participant_type"
+        }
+      ]
+    },
+    {
+      "uuid": "pair_type",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.body.event_type}}",
+          "processors": [
+            {
+              "processor": "regex",
+              "param": [
+                "^contacts\\.(relationship|policy)\\.changed$",
+                "test"
+              ]
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "person"
+    },
+    {
+      "uuid": "participant_type",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.body.event_type}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "messenger.participant.changed"
+              }
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "person"
+    },
+    {
+      "uuid": "person",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__task_sync_person",
+        "params": {
+          "owner": {
+            "template": "{{params.actor.tenantId}}"
+          },
+          "identity": {
+            "template": "{{params.body.identity}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "uuid"
+    },
+    {
+      "uuid": "uuid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "insert"
+    },
+    {
+      "uuid": "insert",
+      "functionName": "upsert",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_inbox",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "tenant_id": {
+            "template": "{{params.actor.tenantId}}"
+          },
+          "provider": {
+            "template": "{{params.body.provider}}"
+          },
+          "event_key": {
+            "template": "{{params.body.event_id}}"
+          },
+          "request_hash": {
+            "template": "{{params.body}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "source_version": {
+            "template": "{{params.body.source_version}}"
+          },
+          "processed_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "conflictFields": [
+          "provider",
+          "event_key"
+        ],
+        "conflictAction": "doNothing"
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "inbox"
+    },
+    {
+      "uuid": "inbox",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_inbox",
+        "fields": [
+          "public_id",
+          "row_version",
+          "request_hash"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.actor.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "provider",
+            "fieldValue": {
+              "template": "{{params.body.provider}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_key",
+            "fieldValue": {
+              "template": "{{params.body.event_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "inbox_found"
+    },
+    {
+      "uuid": "inbox_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.inbox.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "same"
+    },
+    {
+      "uuid": "same",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.inbox.outputs.data.request_hash}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.body}}",
+                  "processors": [
+                    "canonical_json",
+                    {
+                      "processor": "digest",
+                      "param": "hex"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "IDEMPOTENCY_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "new"
+    },
+    {
+      "uuid": "new",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.inbox.outputs.data.public_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.uuid.outputs.value}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "new_yes",
+          "value": true,
+          "nextBlock": "change"
+        },
+        {
+          "uuid": "new_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "change",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.body.provider}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "auth"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "change_yes",
+          "value": true,
+          "nextBlock": "enabled"
+        },
+        {
+          "uuid": "change_no",
+          "value": false,
+          "nextBlock": "contact"
+        }
+      ]
+    },
+    {
+      "uuid": "enabled",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.person.outputs.result.active}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "enabled_yes",
+          "value": true,
+          "nextBlock": "outbox"
+        },
+        {
+          "uuid": "enabled_no",
+          "value": false,
+          "nextBlock": "pause"
+        }
+      ]
+    },
+    {
+      "uuid": "pause",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_subscription",
+        "fields": {
+          "state": "paused",
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.actor.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "subscriber_tenant_id",
+            "fieldValue": {
+              "template": "{{params.actor.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "subscriber_member_id",
+            "fieldValue": {
+              "template": "{{blocks.person.outputs.result.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "active",
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": 1
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "cancel"
+    },
+    {
+      "uuid": "cancel",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_notification",
+        "fields": {
+          "state": "cancelled",
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.actor.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "recipient_tenant_id",
+            "fieldValue": {
+              "template": "{{params.actor.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "recipient_member_id",
+            "fieldValue": {
+              "template": "{{blocks.person.outputs.result.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "pending",
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": 1
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "outbox"
+    },
+    {
+      "uuid": "contact",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.body.provider}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "contacts"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "contact_yes",
+          "value": true,
+          "nextBlock": "pair"
+        },
+        {
+          "uuid": "contact_no",
+          "value": false,
+          "nextBlock": "membership"
+        }
+      ]
+    },
+    {
+      "uuid": "pair",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.body.event_type}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "contacts.relationship.changed"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "pair_yes",
+          "value": true,
+          "nextBlock": "outbox"
+        },
+        {
+          "uuid": "pair_no",
+          "value": false,
+          "nextBlock": "policy"
+        }
+      ]
+    },
+    {
+      "uuid": "policy",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__task_sync_policy",
+        "params": {
+          "owner": {
+            "template": "{{params.actor.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "external"
+    },
+    {
+      "uuid": "external",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.policy.outputs.result.enabled}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "external_yes",
+          "value": true,
+          "nextBlock": "outbox"
+        },
+        {
+          "uuid": "external_no",
+          "value": false,
+          "nextBlock": "cancel_foreign"
+        }
+      ]
+    },
+    {
+      "uuid": "cancel_foreign",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_notification",
+        "fields": {
+          "state": "cancelled",
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.actor.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "recipient_tenant_id",
+            "fieldValue": {
+              "template": "{{params.actor.tenantId}}"
+            },
+            "conditionType": "NEQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "pending",
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": 1
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "outbox"
+    },
+    {
+      "uuid": "membership",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__task_sync_membership",
+        "params": {
+          "owner": {
+            "template": "{{params.actor.tenantId}}"
+          },
+          "actor_id": {
+            "template": "{{blocks.person.outputs.result.id}}"
+          },
+          "resource_id": {
+            "template": "{{params.body.resource_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "joined"
+    },
+    {
+      "uuid": "joined",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.membership.outputs.result.joined}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "joined_yes",
+          "value": true,
+          "nextBlock": "outbox"
+        },
+        {
+          "uuid": "joined_no",
+          "value": false,
+          "nextBlock": "pause_group"
+        }
+      ]
+    },
+    {
+      "uuid": "pause_group",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_subscription",
+        "fields": {
+          "state": "paused",
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.actor.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "subscriber_tenant_id",
+            "fieldValue": {
+              "template": "{{params.actor.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "subscriber_member_id",
+            "fieldValue": {
+              "template": "{{blocks.person.outputs.result.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "active",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{blocks.membership.outputs.result.conversation_pk}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": 1
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "outbox"
+    },
+    {
+      "uuid": "outbox",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__task_sync_invalidation",
+        "params": {
+          "owner": {
+            "template": "{{params.actor.tenantId}}"
+          },
+          "id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "event_type": {
+            "template": "{{params.body.event_type}}"
+          },
+          "resource_id": {
+            "template": "{{params.body.resource_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 3
+  },
+  "responses": {
+    "new_no": {
+      "id": {
+        "template": "{{blocks.inbox.outputs.data.public_id}}"
+      },
+      "version": {
+        "template": "{{blocks.inbox.outputs.data.row_version}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      },
+      "replayed": true
+    },
+    "outbox": {
+      "id": {
+        "template": "{{blocks.uuid.outputs.value}}"
+      },
+      "version": 1,
+      "replayed": false
+    }
+  }
+}

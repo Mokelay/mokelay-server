@@ -1,0 +1,591 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__grant_upsert",
+  "fragment": true,
+  "params": [
+    "command",
+    "key",
+    "if_match"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "command": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "object",
+            "properties": {
+              "tenant_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "member_id": {
+                "type": "string",
+                "maxLength": 100
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "tenant_id",
+              "member_id"
+            ]
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "free_busy",
+              "reader",
+              "editor",
+              "manager"
+            ]
+          },
+          "confirm_private_access": {
+            "type": "boolean"
+          },
+          "calendar_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "subject",
+          "role",
+          "calendar_id"
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "if_match": {
+        "type": "string",
+        "pattern": "^\"[1-9][0-9]{0,9}\"$"
+      }
+    },
+    "required": [
+      "command",
+      "key",
+      "if_match"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_tenant_exclusive",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "access"
+    },
+    {
+      "uuid": "access",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__access",
+        "params": {
+          "calendar_id": {
+            "template": "{{params.command.calendar_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "owner"
+    },
+    {
+      "uuid": "owner",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.access.outputs.result.role}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "owner"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "owner_yes",
+          "value": true,
+          "nextBlock": "receipt"
+        },
+        {
+          "uuid": "owner_no",
+          "value": false,
+          "nextBlock": "manager"
+        }
+      ]
+    },
+    {
+      "uuid": "manager",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.role}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "manager"
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__request_begin",
+        "params": {
+          "operation": "grantUpsert",
+          "target_key": {
+            "template": "{{params.command.calendar_id}}"
+          },
+          "tenant_id": {
+            "template": "{{blocks.access.outputs.result.tenant_id}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replayed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "existing"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "version"
+        }
+      ]
+    },
+    {
+      "uuid": "existing",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_calendar_grant_target",
+        "mode": "read",
+        "fields": [
+          "calendar_public_id",
+          "grant_id",
+          "public_id",
+          "subject_tenant_id",
+          "subject_member_id",
+          "role",
+          "row_version"
+        ],
+        "args": [
+          {
+            "template": "{{blocks.receipt.outputs.result.result.id}}"
+          }
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "present"
+    },
+    {
+      "uuid": "present",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.existing.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "unchanged"
+    },
+    {
+      "uuid": "unchanged",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.existing.outputs.data.row_version}}",
+          "processors": [
+            {
+              "processor": "integer_add",
+              "param": 0
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": {
+                  "template": "{{blocks.receipt.outputs.result.result.version}}"
+                },
+                "type": "strict"
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.if_match}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "\"{{blocks.access.outputs.result.row_version}}\""
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "editor"
+    },
+    {
+      "uuid": "editor",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.command.role}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "editor"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "editor_yes",
+          "value": true,
+          "nextBlock": "confirm"
+        },
+        {
+          "uuid": "editor_no",
+          "value": false,
+          "nextBlock": "privileged"
+        }
+      ]
+    },
+    {
+      "uuid": "privileged",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.command.role}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "manager"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "privileged_yes",
+          "value": true,
+          "nextBlock": "confirm"
+        },
+        {
+          "uuid": "privileged_no",
+          "value": false,
+          "nextBlock": "participant"
+        }
+      ]
+    },
+    {
+      "uuid": "confirm",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.command.confirm_private_access}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                false,
+                "missing"
+              ]
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "participant"
+    },
+    {
+      "uuid": "participant",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__participant",
+        "params": {
+          "identity": {
+            "template": "{{params.command.subject}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "write"
+    },
+    {
+      "uuid": "write",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__grant_owned",
+        "params": {
+          "command": {
+            "template": "{{params.command}}"
+          },
+          "access": {
+            "template": "{{blocks.access.outputs.result}}"
+          },
+          "participant": {
+            "template": "{{blocks.participant.outputs.result}}"
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "calendar__subject",
+          "params": {
+            "calendar_id": {
+              "template": "{{params.command.calendar_id}}"
+            },
+            "subject": "owner"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__request_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "result": {
+            "id": {
+              "template": "{{blocks.write.outputs.result.id}}"
+            },
+            "version": {
+              "template": "{{blocks.write.outputs.result.version}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "calendar_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "subject": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "member_id": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "tenant_id",
+          "member_id"
+        ]
+      },
+      "role": {
+        "type": "string",
+        "enum": [
+          "free_busy",
+          "reader",
+          "editor",
+          "manager"
+        ]
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "calendar_id",
+      "subject",
+      "role",
+      "version"
+    ]
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0,
+    "mode": "root"
+  },
+  "responses": {
+    "unchanged": {
+      "id": {
+        "template": "{{blocks.receipt.outputs.result.result.id}}"
+      },
+      "version": {
+        "template": "{{blocks.receipt.outputs.result.result.version}}"
+      },
+      "role": {
+        "template": "{{params.command.role}}"
+      },
+      "calendar_id": {
+        "template": "{{params.command.calendar_id}}"
+      },
+      "subject": {
+        "template": "{{params.command.subject}}"
+      }
+    },
+    "finish": {
+      "id": {
+        "template": "{{blocks.write.outputs.result.id}}"
+      },
+      "calendar_id": {
+        "template": "{{blocks.write.outputs.result.calendar_id}}"
+      },
+      "subject": {
+        "template": "{{blocks.write.outputs.result.subject}}"
+      },
+      "role": {
+        "template": "{{blocks.write.outputs.result.role}}"
+      },
+      "version": {
+        "template": "{{blocks.write.outputs.result.version}}"
+      }
+    }
+  }
+}

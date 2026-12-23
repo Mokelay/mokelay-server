@@ -1,0 +1,227 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__reminder_plan",
+  "fragment": true,
+  "params": [
+    "payload"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "reminder_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "event_key": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "reminder_id",
+          "event_key",
+          "generation"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "send": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "send"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "phase"
+    },
+    {
+      "uuid": "phase",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{job.phase}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "prepare"
+              }
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "lease"
+    },
+    {
+      "uuid": "lease",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__calendar_reminder_lease",
+        "params": {
+          "payload": {
+            "template": "{{params.payload}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "row",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_reminder",
+        "fields": [
+          "row_version",
+          "state"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.reminder_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "row_found"
+    },
+    {
+      "uuid": "row_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.row.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "fresh"
+    },
+    {
+      "uuid": "fresh",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.row.outputs.data.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.payload.generation}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "fresh_yes",
+          "value": true,
+          "nextBlock": "pending"
+        },
+        {
+          "uuid": "fresh_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "pending",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.row.outputs.data.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "pending"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "pending_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "pending_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "fresh_no": {
+      "send": false
+    },
+    "pending_yes": {
+      "send": true
+    },
+    "pending_no": {
+      "send": false
+    }
+  }
+}

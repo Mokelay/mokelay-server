@@ -1,0 +1,1041 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__preference_update",
+  "fragment": true,
+  "params": [
+    "command",
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "command": {
+        "type": "object",
+        "properties": {
+          "default_view": {
+            "type": "string",
+            "enum": [
+              "week",
+              "day",
+              "month",
+              "agenda"
+            ]
+          },
+          "week_start": {
+            "type": "string",
+            "enum": [
+              "sun",
+              "mon",
+              "sat"
+            ]
+          },
+          "timezone": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "secondary_zones": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "maxItems": 2,
+            "uniqueItems": true
+          },
+          "working_hours": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "weekday": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 7
+                },
+                "start": {
+                  "type": "string",
+                  "maxLength": 5,
+                  "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"
+                },
+                "end": {
+                  "type": "string",
+                  "maxLength": 5,
+                  "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "weekday",
+                "start",
+                "end"
+              ]
+            },
+            "maxItems": 21
+          },
+          "default_minutes": {
+            "type": "integer",
+            "minimum": 15,
+            "maximum": 120,
+            "enum": [
+              15,
+              30,
+              45,
+              60,
+              90,
+              120
+            ]
+          },
+          "reminders": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "before",
+                    "all_day"
+                  ]
+                },
+                "minutes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 10080
+                },
+                "day_offset": {
+                  "type": "string",
+                  "enum": [
+                    "0",
+                    "-1"
+                  ]
+                },
+                "hour": {
+                  "type": "string",
+                  "enum": [
+                    "8",
+                    "9",
+                    "10"
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ],
+              "oneOf": [
+                {
+                  "properties": {
+                    "kind": {
+                      "const": "before"
+                    }
+                  },
+                  "required": [
+                    "minutes"
+                  ],
+                  "maxProperties": 2
+                },
+                {
+                  "properties": {
+                    "kind": {
+                      "const": "all_day"
+                    }
+                  },
+                  "required": [
+                    "day_offset",
+                    "hour"
+                  ],
+                  "maxProperties": 3
+                }
+              ]
+            },
+            "maxItems": 5,
+            "uniqueItems": true
+          },
+          "show_declined": {
+            "type": "boolean"
+          },
+          "notifications_enabled": {
+            "type": "boolean"
+          },
+          "reminders_enabled": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "default_view",
+          "week_start",
+          "timezone",
+          "secondary_zones",
+          "working_hours",
+          "default_minutes",
+          "reminders",
+          "show_declined",
+          "notifications_enabled",
+          "reminders_enabled"
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "command",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_tenant_exclusive",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "zone"
+    },
+    {
+      "uuid": "zone",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.command.timezone}}",
+          "processors": [
+            "timezone_check",
+            "not_null"
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "secondary"
+    },
+    {
+      "uuid": "secondary",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{params.command.secondary_zones}}"
+        },
+        "maxItems": 2,
+        "fragmentUuid": "calendar__zone",
+        "params": {
+          "zone": {
+            "template": "{{iteration.item}}"
+          },
+          "primary": {
+            "template": "{{params.command.timezone}}"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "secondary_done",
+          "value": "done",
+          "nextBlock": "hours"
+        }
+      ]
+    },
+    {
+      "uuid": "hours",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{params.command.working_hours}}"
+        },
+        "maxItems": 21,
+        "fragmentUuid": "calendar__work_period",
+        "params": {
+          "period": {
+            "template": "{{iteration.item}}"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "hours_done",
+          "value": "done",
+          "nextBlock": "receipt"
+        }
+      ]
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__request_begin",
+        "params": {
+          "operation": "preferenceUpdate",
+          "target_key": {
+            "template": "{{identity.memberId}}"
+          },
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replayed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "clock"
+        }
+      ]
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "args": [],
+        "mode": "read",
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "uid"
+    },
+    {
+      "uuid": "uid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "before"
+    },
+    {
+      "uuid": "before",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_preference",
+        "fields": [
+          "public_id",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "viewer_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "viewer_member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.before.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "exists_yes",
+          "value": true,
+          "nextBlock": "update"
+        },
+        {
+          "uuid": "exists_no",
+          "value": false,
+          "nextBlock": "insert"
+        }
+      ]
+    },
+    {
+      "uuid": "insert",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_preference",
+        "fields": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "viewer_tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "viewer_member_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "default_view": {
+            "template": "{{params.command.default_view}}"
+          },
+          "week_start": {
+            "template": "{{params.command.week_start}}"
+          },
+          "timezone": {
+            "template": "{{params.command.timezone}}"
+          },
+          "secondary_zones": {
+            "template": "{{params.command.secondary_zones}}"
+          },
+          "working_hours": {
+            "template": "{{params.command.working_hours}}"
+          },
+          "default_minutes": {
+            "template": "{{params.command.default_minutes}}"
+          },
+          "reminders": {
+            "template": "{{params.command.reminders}}"
+          },
+          "show_declined": {
+            "template": "{{params.command.show_declined}}"
+          },
+          "notifications_enabled": {
+            "template": "{{params.command.notifications_enabled}}"
+          },
+          "reminders_enabled": {
+            "template": "{{params.command.reminders_enabled}}"
+          },
+          "public_id": {
+            "template": "{{blocks.uid.outputs.value}}"
+          }
+        },
+        "idField": "public_id"
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "reminders"
+    },
+    {
+      "uuid": "update",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_preference",
+        "fields": {
+          "default_view": {
+            "template": "{{params.command.default_view}}"
+          },
+          "week_start": {
+            "template": "{{params.command.week_start}}"
+          },
+          "timezone": {
+            "template": "{{params.command.timezone}}"
+          },
+          "secondary_zones": {
+            "template": "{{params.command.secondary_zones}}"
+          },
+          "working_hours": {
+            "template": "{{params.command.working_hours}}"
+          },
+          "default_minutes": {
+            "template": "{{params.command.default_minutes}}"
+          },
+          "reminders": {
+            "template": "{{params.command.reminders}}"
+          },
+          "show_declined": {
+            "template": "{{params.command.show_declined}}"
+          },
+          "notifications_enabled": {
+            "template": "{{params.command.notifications_enabled}}"
+          },
+          "reminders_enabled": {
+            "template": "{{params.command.reminders_enabled}}"
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "viewer_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "viewer_member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.before.outputs.data.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": "1"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "update_one"
+    },
+    {
+      "uuid": "update_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.update.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "reminders"
+    },
+    {
+      "uuid": "reminders",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.command.reminders_enabled}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "reminders_yes",
+          "value": true,
+          "nextBlock": "saved"
+        },
+        {
+          "uuid": "reminders_no",
+          "value": false,
+          "nextBlock": "cancel"
+        }
+      ]
+    },
+    {
+      "uuid": "cancel",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_reminder",
+        "fields": {
+          "state": "cancelled",
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "recipient_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "recipient_member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "pending",
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": "1"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "saved"
+    },
+    {
+      "uuid": "saved",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_preference",
+        "fields": [
+          "public_id",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "viewer_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "viewer_member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_calendar_change",
+        "params": {
+          "id": {
+            "template": "{{blocks.saved.outputs.data.public_id}}"
+          },
+          "action": "calendar.preference.update",
+          "changes": {
+            "version": {
+              "template": "{{blocks.saved.outputs.data.row_version}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": 0
+                }
+              ]
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "outbox"
+    },
+    {
+      "uuid": "outbox",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_management",
+        "params": {
+          "event": "calendar.preference.update",
+          "kind": "cal_preference",
+          "id": {
+            "template": "{{blocks.saved.outputs.data.public_id}}"
+          },
+          "payload": {
+            "version": {
+              "template": "{{blocks.saved.outputs.data.row_version}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": 0
+                }
+              ]
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__request_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "result": {
+            "id": {
+              "template": "{{blocks.saved.outputs.data.public_id}}"
+            },
+            "version": {
+              "template": "{{blocks.saved.outputs.data.row_version}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": 0
+                }
+              ]
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "default_view": {
+        "type": "string",
+        "enum": [
+          "week",
+          "day",
+          "month",
+          "agenda"
+        ]
+      },
+      "week_start": {
+        "type": "string",
+        "enum": [
+          "sun",
+          "mon",
+          "sat"
+        ]
+      },
+      "timezone": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "secondary_zones": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "maxItems": 2
+      },
+      "working_hours": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "weekday": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 7
+            },
+            "start": {
+              "type": "string",
+              "maxLength": 5
+            },
+            "end": {
+              "type": "string",
+              "maxLength": 5
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "weekday",
+            "start",
+            "end"
+          ]
+        },
+        "maxItems": 21
+      },
+      "default_minutes": {
+        "type": "integer",
+        "minimum": 15,
+        "maximum": 120,
+        "enum": [
+          15,
+          30,
+          45,
+          60,
+          90,
+          120
+        ]
+      },
+      "reminders": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "before",
+                "all_day"
+              ]
+            },
+            "minutes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10080
+            },
+            "day_offset": {
+              "type": "string",
+              "enum": [
+                "0",
+                "-1"
+              ]
+            },
+            "hour": {
+              "type": "string",
+              "enum": [
+                "8",
+                "9",
+                "10"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        "maxItems": 5
+      },
+      "show_declined": {
+        "type": "boolean"
+      },
+      "notifications_enabled": {
+        "type": "boolean"
+      },
+      "reminders_enabled": {
+        "type": "boolean"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "default_view",
+      "week_start",
+      "timezone",
+      "secondary_zones",
+      "working_hours",
+      "default_minutes",
+      "reminders",
+      "show_declined",
+      "notifications_enabled",
+      "reminders_enabled",
+      "version"
+    ]
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0,
+    "mode": "root"
+  },
+  "responses": {
+    "replay_yes": {
+      "default_view": {
+        "template": "{{params.command.default_view}}"
+      },
+      "week_start": {
+        "template": "{{params.command.week_start}}"
+      },
+      "timezone": {
+        "template": "{{params.command.timezone}}"
+      },
+      "secondary_zones": {
+        "template": "{{params.command.secondary_zones}}"
+      },
+      "working_hours": {
+        "template": "{{params.command.working_hours}}"
+      },
+      "default_minutes": {
+        "template": "{{params.command.default_minutes}}"
+      },
+      "reminders": {
+        "template": "{{params.command.reminders}}"
+      },
+      "show_declined": {
+        "template": "{{params.command.show_declined}}"
+      },
+      "notifications_enabled": {
+        "template": "{{params.command.notifications_enabled}}"
+      },
+      "reminders_enabled": {
+        "template": "{{params.command.reminders_enabled}}"
+      },
+      "version": {
+        "template": "{{blocks.receipt.outputs.result.result.version}}"
+      }
+    },
+    "finish": {
+      "default_view": {
+        "template": "{{params.command.default_view}}"
+      },
+      "week_start": {
+        "template": "{{params.command.week_start}}"
+      },
+      "timezone": {
+        "template": "{{params.command.timezone}}"
+      },
+      "secondary_zones": {
+        "template": "{{params.command.secondary_zones}}"
+      },
+      "working_hours": {
+        "template": "{{params.command.working_hours}}"
+      },
+      "default_minutes": {
+        "template": "{{params.command.default_minutes}}"
+      },
+      "reminders": {
+        "template": "{{params.command.reminders}}"
+      },
+      "show_declined": {
+        "template": "{{params.command.show_declined}}"
+      },
+      "notifications_enabled": {
+        "template": "{{params.command.notifications_enabled}}"
+      },
+      "reminders_enabled": {
+        "template": "{{params.command.reminders_enabled}}"
+      },
+      "version": {
+        "template": "{{blocks.saved.outputs.data.row_version}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,485 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__offboarding_event",
+  "fragment": true,
+  "params": [
+    "row",
+    "cursor",
+    "parties"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "row": {
+        "type": "object"
+      },
+      "cursor": {
+        "type": "object",
+        "properties": {
+          "phase": {
+            "enum": [
+              "calendars",
+              "events",
+              "bookings",
+              "grants",
+              "subscriptions",
+              "reminders",
+              "notifications"
+            ]
+          },
+          "after_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "event_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "probe": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "phase"
+        ],
+        "additionalProperties": false
+      },
+      "parties": {
+        "type": "object",
+        "properties": {
+          "offboarding_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "transfer_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "from_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "to_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "actor_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "offboarding_id",
+          "transfer_id",
+          "from_member_id",
+          "to_member_id",
+          "actor_member_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "row",
+      "cursor",
+      "parties"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "calendar"
+    },
+    {
+      "uuid": "calendar",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_calendar",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.row.calendar_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "calendar_exists"
+    },
+    {
+      "uuid": "calendar_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.calendar.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_event",
+        "fields": [
+          "id",
+          "public_id",
+          "calendar_id",
+          "organizer_member_id",
+          "state",
+          "row_version",
+          "time_kind",
+          "timezone",
+          "start_at",
+          "end_at",
+          "start_date",
+          "end_date"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.row.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "event_exists"
+    },
+    {
+      "uuid": "event_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.event.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "same_calendar"
+    },
+    {
+      "uuid": "same_calendar",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.event.outputs.data.calendar_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.row.calendar_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "source"
+    },
+    {
+      "uuid": "source",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.event.outputs.data.organizer_member_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.parties.from_member_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "scan"
+    },
+    {
+      "uuid": "scan",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__offboarding_scan_context",
+        "params": {
+          "event": {
+            "template": "{{blocks.event.outputs.data}}"
+          },
+          "cursor": {
+            "template": "{{params.cursor}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "probe"
+    },
+    {
+      "uuid": "probe",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__offboarding_event_probe",
+        "params": {
+          "event": {
+            "template": "{{blocks.event.outputs.data}}"
+          },
+          "at": {
+            "template": "{{blocks.scan.outputs.result.at}}"
+          },
+          "cursor": {
+            "template": "{{blocks.scan.outputs.result.probe}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finished"
+    },
+    {
+      "uuid": "finished",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.probe.outputs.result.finished}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "finished_yes",
+          "value": true,
+          "nextBlock": "future"
+        },
+        {
+          "uuid": "finished_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "future",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.probe.outputs.result.future}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "future_yes",
+          "value": true,
+          "nextBlock": "transfer"
+        },
+        {
+          "uuid": "future_no",
+          "value": false,
+          "nextBlock": "clock"
+        }
+      ]
+    },
+    {
+      "uuid": "transfer",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__offboarding_transfer_event",
+        "params": {
+          "event": {
+            "template": "{{blocks.event.outputs.data}}"
+          },
+          "parties": {
+            "template": "{{params.parties}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "stop"
+    },
+    {
+      "uuid": "stop",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__offboarding_stop_rooms",
+        "params": {
+          "event_id": {
+            "template": "{{params.row.id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "finished_no": {
+      "done": false,
+      "cursor": {
+        "phase": "events",
+        "after_id": {
+          "template": "{{params.cursor.after_id}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                null,
+                "missing"
+              ]
+            }
+          ]
+        },
+        "event_id": {
+          "template": "{{params.row.id}}"
+        },
+        "version": {
+          "template": "{{blocks.event.outputs.data.row_version}}"
+        },
+        "at": {
+          "template": "{{blocks.scan.outputs.result.at}}"
+        },
+        "probe": {
+          "template": "{{blocks.probe.outputs.result.cursor}}"
+        }
+      },
+      "processed": 0
+    },
+    "stop": {
+      "done": false,
+      "cursor": {
+        "phase": "bookings",
+        "event_id": {
+          "template": "{{params.row.id}}"
+        }
+      },
+      "processed": 1
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "done": {
+        "type": "boolean"
+      },
+      "cursor": {
+        "type": "object",
+        "properties": {
+          "phase": {
+            "enum": [
+              "calendars",
+              "events",
+              "bookings",
+              "grants",
+              "subscriptions",
+              "reminders",
+              "notifications"
+            ]
+          },
+          "after_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "event_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "probe": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "phase"
+        ],
+        "additionalProperties": false
+      },
+      "processed": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100
+      }
+    },
+    "required": [
+      "done",
+      "cursor",
+      "processed"
+    ],
+    "additionalProperties": false
+  }
+}

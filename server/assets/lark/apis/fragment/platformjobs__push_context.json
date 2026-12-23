@@ -1,0 +1,297 @@
+{
+  "schemaVersion": 2,
+  "module": "platformjobs",
+  "uuid": "platformjobs__push_context",
+  "fragment": true,
+  "params": [
+    "payload"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "notification_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "event_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "participant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "membership_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "binding_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "binding_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "delivery_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "notification_id",
+          "event_id",
+          "conversation_id",
+          "participant_id",
+          "membership_version",
+          "member_id",
+          "binding_id",
+          "binding_version",
+          "delivery_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "kind"
+    },
+    {
+      "uuid": "kind",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{job.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "messenger.push"
+              }
+            }
+          ]
+        },
+        "code": "PUSH_SOURCE_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "job"
+    },
+    {
+      "uuid": "job",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.platform_job",
+        "fields": [
+          "public_id",
+          "lease_token",
+          "lease_until",
+          "payload"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{job.publicId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "messenger.push",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "running",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "lease_owner",
+            "fieldValue": {
+              "template": "{{job.owner}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "lease_token",
+            "fieldValue": {
+              "template": "{{job.token}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "lease_until",
+            "fieldValue": {
+              "template": "{{blocks.clock.outputs.data.at}}"
+            },
+            "conditionType": "GT"
+          },
+          {
+            "group": false,
+            "fieldName": "dedupe_key",
+            "fieldValue": {
+              "template": "{{params.payload.delivery_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "source_event_id",
+            "fieldValue": {
+              "template": "{{params.payload.event_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.job.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "PUSH_SOURCE_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "payload"
+    },
+    {
+      "uuid": "payload",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.job.outputs.data.payload}}",
+          "processors": [
+            "canonical_json",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": {
+                  "template": "{{params.payload}}",
+                  "processors": [
+                    "canonical_json"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "PUSH_SOURCE_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "job_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "lease_token": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "lease_until": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "job_id",
+      "lease_token",
+      "lease_until",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "job_id": {
+      "template": "{{blocks.job.outputs.data.public_id}}"
+    },
+    "lease_token": {
+      "template": "{{blocks.job.outputs.data.lease_token}}"
+    },
+    "lease_until": {
+      "template": "{{blocks.job.outputs.data.lease_until}}",
+      "processors": [
+        "datetime_normalize"
+      ]
+    },
+    "at": {
+      "template": "{{blocks.clock.outputs.data.at}}"
+    }
+  }
+}

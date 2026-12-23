@@ -90,8 +90,8 @@ describe('collectServerControllerDocs', () => {
     const docs = await collectServerControllerDocs()
     const functionNames = docs.map((doc) => doc.function_name)
 
-    expect(docs).toHaveLength(2)
-    expect(functionNames).toEqual(['if_controller', 'switch_controller'])
+    expect(docs).toHaveLength(3)
+    expect(functionNames).toEqual(['for_each_controller', 'if_controller', 'switch_controller'])
     expect(docs.find((doc) => doc.function_name === 'if_controller')).toMatchObject({
       source_kind: 'core',
       source_package: 'mokelay-server-core',

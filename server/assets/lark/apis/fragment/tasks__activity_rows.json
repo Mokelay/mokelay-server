@@ -1,0 +1,169 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__activity_rows",
+  "fragment": true,
+  "params": [
+    "resource",
+    "kind",
+    {
+      "key": "search"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "resource": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "kind": {
+        "enum": [
+          "task",
+          "list"
+        ]
+      },
+      "search": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "resource",
+      "kind",
+      "search"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "rows": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        },
+        "maxItems": 1000
+      }
+    },
+    "required": [
+      "rows"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "events"
+    },
+    {
+      "uuid": "events",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_task_activity_facts",
+        "fields": [
+          "id",
+          "public_id",
+          "action",
+          "actor_tenant_public_id",
+          "actor_member_public_id",
+          "created_at"
+        ],
+        "args": [
+          {
+            "template": "{{params.kind}}"
+          },
+          {
+            "template": "{{params.resource}}"
+          }
+        ],
+        "limit": 1000,
+        "mode": "read"
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "budget"
+    },
+    {
+      "uuid": "budget",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.events.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "strict",
+                "value": 1000
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "projection"
+    },
+    {
+      "uuid": "projection",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.events.outputs.datas}}"
+        },
+        "fragmentUuid": "tasks__activity_item",
+        "params": {
+          "kind": {
+            "template": "{{params.kind}}"
+          },
+          "resource": {
+            "template": "{{params.resource}}"
+          },
+          "row": {
+            "template": "{{iteration.item}}"
+          },
+          "search": {
+            "template": "{{params.search}}"
+          }
+        },
+        "maxItems": 1000
+      },
+      "nodes": [
+        {
+          "uuid": "projection_done",
+          "value": "done",
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "rows": {
+      "template": "{{blocks.projection.outputs.results}}",
+      "processors": [
+        {
+          "processor": "array_map",
+          "param": "/value"
+        },
+        {
+          "processor": "array_filter",
+          "param": {
+            "type": "object"
+          }
+        }
+      ]
+    }
+  }
+}

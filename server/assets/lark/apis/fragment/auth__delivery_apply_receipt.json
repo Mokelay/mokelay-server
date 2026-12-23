@@ -1,0 +1,556 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__delivery_apply_receipt",
+  "fragment": true,
+  "params": [
+    "delivery",
+    "has_payload",
+    "outcome",
+    "event_time"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "delivery": {
+        "type": "object"
+      },
+      "has_payload": {
+        "type": "boolean"
+      },
+      "outcome": {
+        "enum": [
+          "accepted",
+          "delivered",
+          "failed"
+        ]
+      },
+      "event_time": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "delivery",
+      "has_payload",
+      "outcome",
+      "event_time"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "delivered"
+    },
+    {
+      "uuid": "delivered",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.delivery.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "delivered"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "delivered_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "delivered_no",
+          "value": false,
+          "nextBlock": "expired"
+        }
+      ]
+    },
+    {
+      "uuid": "expired",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.delivery.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "expired"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "expired_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "expired_no",
+          "value": false,
+          "nextBlock": "time_set"
+        }
+      ]
+    },
+    {
+      "uuid": "time_set",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.delivery.provider_event_at}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "time_set_yes",
+          "value": true,
+          "nextBlock": "newer"
+        },
+        {
+          "uuid": "time_set_no",
+          "value": false,
+          "nextBlock": "stamp"
+        }
+      ]
+    },
+    {
+      "uuid": "newer",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.event_time}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{params.delivery.provider_event_at}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "newer_yes",
+          "value": true,
+          "nextBlock": "stamp"
+        },
+        {
+          "uuid": "newer_no",
+          "value": false,
+          "nextBlock": "equal_delivered"
+        }
+      ]
+    },
+    {
+      "uuid": "equal_delivered",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.outcome}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "delivered"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "equal_delivered_yes",
+          "value": true,
+          "nextBlock": "not_older"
+        },
+        {
+          "uuid": "equal_delivered_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "not_older",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.event_time}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ge",
+                "type": "datetime",
+                "value": {
+                  "template": "{{params.delivery.provider_event_at}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "not_older_yes",
+          "value": true,
+          "nextBlock": "stamp"
+        },
+        {
+          "uuid": "not_older_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "stamp",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_delivery",
+        "fields": {
+          "provider_event_at": {
+            "template": "{{params.event_time}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.delivery.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.delivery.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{now}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "live_yes",
+          "value": true,
+          "nextBlock": "outcome"
+        },
+        {
+          "uuid": "live_no",
+          "value": false,
+          "nextBlock": "expire"
+        }
+      ]
+    },
+    {
+      "uuid": "expire",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_delivery",
+        "fields": {
+          "status": "expired",
+          "payload_ciphertext": null,
+          "key_ref": null
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.delivery.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "outcome",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.outcome}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "outcome_delivered",
+          "value": "delivered",
+          "nextBlock": "settle"
+        },
+        {
+          "uuid": "outcome_failed",
+          "value": "failed",
+          "nextBlock": "accepted_state"
+        },
+        {
+          "uuid": "outcome_accepted",
+          "value": "accepted",
+          "nextBlock": null
+        },
+        {
+          "uuid": "outcome_default",
+          "type": "DEFAULT",
+          "nextBlock": "invalid"
+        }
+      ]
+    },
+    {
+      "uuid": "settle",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_delivery",
+        "fields": {
+          "status": "delivered",
+          "payload_ciphertext": null,
+          "key_ref": null,
+          "last_error_code": null
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.delivery.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "accepted_state",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.delivery.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "accepted"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "accepted_state_yes",
+          "value": true,
+          "nextBlock": "fail"
+        },
+        {
+          "uuid": "accepted_state_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "fail",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_delivery",
+        "fields": {
+          "status": "failed",
+          "last_error_code": "PROVIDER_DELIVERY_FAILED"
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.delivery.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "non_otp"
+    },
+    {
+      "uuid": "non_otp",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.delivery.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": "otp"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "non_otp_yes",
+          "value": true,
+          "nextBlock": "payload"
+        },
+        {
+          "uuid": "non_otp_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "payload",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.has_payload}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "payload_yes",
+          "value": true,
+          "nextBlock": "schedule"
+        },
+        {
+          "uuid": "payload_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "schedule",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__delivery_dispatch",
+        "params": {
+          "delivery": {
+            "template": "{{params.delivery}}"
+          },
+          "dead": {
+            "template": "{{params.delivery.attempts}}",
+            "processors": [
+              {
+                "processor": "compare",
+                "param": {
+                  "operator": "ge",
+                  "type": "strict",
+                  "value": 5
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "invalid",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "INVALID_ARGUMENT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "applied": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "applied": {
+        "const": true
+      }
+    },
+    "required": [
+      "applied"
+    ],
+    "additionalProperties": false
+  }
+}

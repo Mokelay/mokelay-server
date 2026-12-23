@@ -1,0 +1,211 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__reset_receipt",
+  "fragment": true,
+  "params": [
+    "scope",
+    "key",
+    "hash"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "scope": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      },
+      "hash": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      }
+    },
+    "required": [
+      "scope",
+      "key",
+      "hash"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_idempotency",
+        "fields": [
+          "status",
+          "request_hash",
+          "result_type"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "scope_hash",
+            "fieldValue": {
+              "template": "{{params.scope}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "idempotency_key",
+            "fieldValue": {
+              "template": "{{params.key}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "expires_at",
+            "fieldValue": {
+              "template": "{{blocks.clock.outputs.value}}"
+            },
+            "conditionType": "GT"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "has"
+    },
+    {
+      "uuid": "has",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "has_yes",
+          "value": true,
+          "nextBlock": "same"
+        },
+        {
+          "uuid": "has_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "same",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.receipt.outputs.data.request_hash}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.hash}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "IDEMPOTENCY_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "success"
+    },
+    {
+      "uuid": "success",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.receipt.outputs.data.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "succeeded"
+              }
+            }
+          ]
+        },
+        "code": "OPERATION_IN_PROGRESS"
+      },
+      "outputs": [],
+      "nextBlock": "type"
+    },
+    {
+      "uuid": "type",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.receipt.outputs.data.result_type}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "completed"
+              }
+            }
+          ]
+        },
+        "code": "IDEMPOTENCY_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "has_no": {
+      "replay": false
+    },
+    "type": {
+      "replay": true
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "replay": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "replay"
+    ],
+    "additionalProperties": false
+  }
+}

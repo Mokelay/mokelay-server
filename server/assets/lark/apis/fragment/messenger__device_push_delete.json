@@ -1,0 +1,255 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__device_push_delete",
+  "fragment": true,
+  "params": [
+    "command",
+    "idempotency_key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "command": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "device_id"
+        ],
+        "additionalProperties": false
+      },
+      "idempotency_key": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "command",
+      "idempotency_key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "device"
+    },
+    {
+      "uuid": "device",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__realtime_current_device",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "native"
+    },
+    {
+      "uuid": "native",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{identity.credentialKind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "bearer"
+              }
+            }
+          ]
+        },
+        "code": "DEVICE_MISMATCH"
+      },
+      "outputs": [],
+      "nextBlock": "same_device"
+    },
+    {
+      "uuid": "same_device",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.device.outputs.result.device_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{params.command.device_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "DEVICE_MISMATCH"
+      },
+      "outputs": [],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__push_idempotency_begin",
+        "params": {
+          "operation": "devicePushDelete",
+          "target_key": {
+            "template": "{{params.command.device_id}}"
+          },
+          "request_hash": {
+            "template": "{{params.command}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.idempotency_key}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "completed"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "apply"
+        }
+      ]
+    },
+    {
+      "uuid": "apply",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__push_delete_apply",
+        "params": {
+          "command": {
+            "template": "{{params.command}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__push_idempotency_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "request_hash": {
+            "template": "{{params.command}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "result": {
+            "kind": "mutation",
+            "value": {
+              "template": "{{blocks.apply.outputs.result}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": [
+      "id",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0,
+    "mode": "root"
+  },
+  "responses": {
+    "replay_yes": {
+      "id": {
+        "template": "{{params.command.device_id}}"
+      },
+      "version": {
+        "template": "{{blocks.receipt.outputs.result.result.value.version}}"
+      }
+    },
+    "finish": {
+      "id": {
+        "template": "{{blocks.apply.outputs.result.id}}"
+      },
+      "version": {
+        "template": "{{blocks.apply.outputs.result.version}}"
+      }
+    }
+  }
+}

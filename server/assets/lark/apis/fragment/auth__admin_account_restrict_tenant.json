@@ -1,0 +1,733 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__admin_account_restrict_tenant",
+  "fragment": true,
+  "params": [
+    "action",
+    "reason",
+    "expected_version",
+    "account_id",
+    "proof",
+    "key",
+    "context_id",
+    "token_hash",
+    "tenant_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "description": "仅账号安全状态",
+        "enum": [
+          "lock",
+          "unlock"
+        ],
+        "example": "lock"
+      },
+      "reason": {
+        "type": "string",
+        "description": "必要审计原因，不公开内部风控细节",
+        "minLength": 1,
+        "maxLength": 500,
+        "example": "合成测试说明"
+      },
+      "expected_version": {
+        "type": "integer",
+        "description": "提交前读取的 row_version，不匹配返回 409",
+        "minimum": 1,
+        "maximum": 2147483647,
+        "example": 1
+      },
+      "account_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "proof": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "grant_secret": {
+            "type": "string",
+            "minLength": 43,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "grant_id",
+          "grant_secret"
+        ],
+        "additionalProperties": false
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      },
+      "context_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "token_hash": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "tenant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "action",
+      "reason",
+      "expected_version",
+      "account_id",
+      "proof",
+      "key",
+      "context_id",
+      "token_hash",
+      "tenant_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "state"
+    },
+    {
+      "uuid": "state",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__restrict_state",
+        "params": {
+          "action": {
+            "template": "{{params.action}}"
+          },
+          "reason": {
+            "template": "{{params.reason}}"
+          },
+          "expected_version": {
+            "template": "{{params.expected_version}}"
+          },
+          "account_id": {
+            "template": "{{params.account_id}}"
+          },
+          "proof": {
+            "template": "{{params.proof}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "context_id": {
+            "template": "{{params.context_id}}"
+          },
+          "token_hash": {
+            "template": "{{params.token_hash}}"
+          },
+          "tenant_id": {
+            "template": "{{params.tenant_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.state.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "target"
+        }
+      ]
+    },
+    {
+      "uuid": "target",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account",
+        "fields": [
+          "id",
+          "public_id",
+          "member_id",
+          "status",
+          "auth_version",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.account_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.target.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "permission"
+    },
+    {
+      "uuid": "permission",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__member_permission",
+        "params": {
+          "actor_id": {
+            "template": "{{blocks.state.outputs.result.account.member_id}}"
+          },
+          "member_id": {
+            "template": "{{blocks.target.outputs.data.member_id}}"
+          },
+          "permission": "auth.account.restrict"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "allowed"
+    },
+    {
+      "uuid": "allowed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.permission.outputs.result.allowed}}"
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "actor_grade"
+    },
+    {
+      "uuid": "actor_grade",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__admin_grade",
+        "params": {
+          "member_id": {
+            "template": "{{blocks.state.outputs.result.account.member_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "target_grade"
+    },
+    {
+      "uuid": "target_grade",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__admin_grade",
+        "params": {
+          "member_id": {
+            "template": "{{blocks.target.outputs.data.member_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "hierarchy"
+    },
+    {
+      "uuid": "hierarchy",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.actor_grade.outputs.result.rank}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ge",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.target_grade.outputs.result.rank}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "PRIVILEGE_ESCALATION_DENIED"
+      },
+      "outputs": [],
+      "nextBlock": "version"
+    },
+    {
+      "uuid": "version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.target.outputs.data.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "integer",
+                "value": {
+                  "template": "{{params.expected_version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "status"
+    },
+    {
+      "uuid": "status",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__restrict_status",
+        "params": {
+          "action": {
+            "template": "{{params.action}}"
+          },
+          "status": {
+            "template": "{{blocks.target.outputs.data.status}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "begin"
+    },
+    {
+      "uuid": "begin",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_begin",
+        "params": {
+          "scope": {
+            "template": "auth.account.restrict:{{browser.publicId}}:{{params.proof.grant_id}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "requestHash": {
+            "template": "{{blocks.state.outputs.result.grant.payload_hash}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.action}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "lock"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "lock_yes",
+          "value": true,
+          "nextBlock": "lock_account"
+        },
+        {
+          "uuid": "lock_no",
+          "value": false,
+          "nextBlock": "unlock_account"
+        }
+      ]
+    },
+    {
+      "uuid": "lock_account",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account",
+        "fields": {
+          "status": "locked",
+          "auth_version": {
+            "template": "{{blocks.target.outputs.data.auth_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.target.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.target.outputs.data.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "revoke"
+    },
+    {
+      "uuid": "revoke",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__restrict_revoke",
+        "params": {
+          "account_id": {
+            "template": "{{blocks.target.outputs.data.id}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          },
+          "grant_id": {
+            "template": "{{blocks.state.outputs.result.grant.id}}"
+          },
+          "flow_id": {
+            "template": "{{blocks.state.outputs.result.flow_public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "unlock_account",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account",
+        "fields": {
+          "status": "active"
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.target.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.target.outputs.data.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_account_restriction",
+        "params": {
+          "tenant_id": {
+            "template": "{{params.tenant_id}}"
+          },
+          "actor_id": {
+            "template": "{{blocks.state.outputs.result.account.member_id}}"
+          },
+          "account_id": {
+            "template": "{{params.account_id}}"
+          },
+          "action": {
+            "template": "{{params.action}}"
+          },
+          "reason": {
+            "template": "{{params.reason}}"
+          },
+          "before": {
+            "template": "{{blocks.target.outputs.data.status}}"
+          },
+          "after": {
+            "template": "{{blocks.status.outputs.result.status}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "consume"
+    },
+    {
+      "uuid": "consume",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_grant",
+        "fields": {
+          "consumed_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.state.outputs.result.grant.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "consumed_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "once"
+    },
+    {
+      "uuid": "once",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.consume.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "GRANT_CONSUMED"
+      },
+      "outputs": [],
+      "nextBlock": "finish_flow"
+    },
+    {
+      "uuid": "finish_flow",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow",
+        "fields": {
+          "state": "completed",
+          "next_action": "COMPLETE",
+          "completed_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{blocks.state.outputs.result.flow_public_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "proof_version",
+            "fieldValue": {
+              "template": "{{blocks.state.outputs.result.proof_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "flow_once"
+    },
+    {
+      "uuid": "flow_once",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.finish_flow.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "PROOF_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_finish",
+        "params": {
+          "scope": {
+            "template": "auth.account.restrict:{{browser.publicId}}:{{params.proof.grant_id}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "result": "completed",
+          "resource": {
+            "template": "{{params.account_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "result": "completed",
+    "resource_id": {
+      "template": "{{params.account_id}}"
+    },
+    "next_action": null
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "result": {
+        "const": "completed"
+      },
+      "resource_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "next_action": {
+        "type": "null"
+      }
+    },
+    "required": [
+      "result",
+      "resource_id",
+      "next_action"
+    ],
+    "additionalProperties": false
+  }
+}

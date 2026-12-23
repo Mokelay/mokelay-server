@@ -1,0 +1,292 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__owner_transfer",
+  "fragment": true,
+  "params": [
+    "input",
+    "key",
+    {
+      "key": "version"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "new_owner_member_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "Organization.member.public_id"
+          },
+          "step_up_grant": {
+            "type": "string",
+            "description": "Auth签发的5分钟单次二次验证令牌",
+            "maxLength": 512,
+            "minLength": 8,
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "new_owner_member_id",
+          "step_up_grant"
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 128
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "input",
+      "key",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_security_change",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "guard"
+    },
+    {
+      "uuid": "guard",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__require_permission",
+        "params": {
+          "permission": "organization.role.manage"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "member"
+    },
+    {
+      "uuid": "member",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__assignment_member",
+        "params": {
+          "public_id": {
+            "template": "{{params.input.new_owner_member_id}}"
+          },
+          "active": true
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "super"
+    },
+    {
+      "uuid": "super",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__assignment_active_super",
+        "params": {
+          "member_id": {
+            "template": "{{blocks.member.outputs.result.row.id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "target_super"
+    },
+    {
+      "uuid": "target_super",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.super.outputs.result.active}}"
+        },
+        "code": "TARGET_NOT_SUPER_ADMIN"
+      },
+      "outputs": [],
+      "nextBlock": "digest"
+    },
+    {
+      "uuid": "digest",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__request_digest",
+        "params": {
+          "operation": "tenantOwnerTransfer",
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "request": {
+            "input": {
+              "template": "{{params.input}}"
+            },
+            "version": {
+              "template": "{{params.version}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__idempotency_begin",
+        "params": {
+          "operation": "tenantOwnerTransfer",
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "hash": {
+            "template": "{{blocks.digest.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "apply"
+        }
+      ]
+    },
+    {
+      "uuid": "apply",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__owner_transfer_apply",
+        "params": {
+          "input": {
+            "template": "{{params.input}}"
+          },
+          "version": {
+            "template": "{{params.version}}"
+          },
+          "member": {
+            "template": "{{blocks.member.outputs.result.row}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__idempotency_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "data": {
+            "template": "{{blocks.apply.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "replay_yes": {
+      "template": "{{blocks.receipt.outputs.result.data}}"
+    },
+    "finish": {
+      "template": "{{blocks.apply.outputs.result}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "previous_owner_member_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "description": "Organization.member.public_id"
+      },
+      "new_owner_member_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "description": "Organization.member.public_id"
+      },
+      "transferred_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "previous_owner_member_id",
+      "new_owner_member_id",
+      "transferred_at",
+      "version"
+    ]
+  }
+}

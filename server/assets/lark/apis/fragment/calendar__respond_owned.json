@@ -1,0 +1,1666 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__respond_owned",
+  "fragment": true,
+  "params": [
+    "event",
+    "person",
+    "scope",
+    {
+      "key": "original_key"
+    },
+    "response"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "event": {
+        "type": "object"
+      },
+      "person": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "tenant_id",
+          "member_id"
+        ],
+        "additionalProperties": false
+      },
+      "scope": {
+        "enum": [
+          "single",
+          "following",
+          "all"
+        ]
+      },
+      "original_key": {
+        "type": "string",
+        "maxLength": 128
+      },
+      "response": {
+        "enum": [
+          "accepted",
+          "tentative",
+          "declined",
+          "left"
+        ]
+      }
+    },
+    "required": [
+      "event",
+      "person",
+      "scope",
+      "original_key",
+      "response"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "args": [],
+        "mode": "read",
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "not_organizer"
+    },
+    {
+      "uuid": "not_organizer",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.person.member_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "value": {
+                  "template": "{{params.event.organizer_member_id}}"
+                },
+                "type": "strict"
+              }
+            }
+          ]
+        },
+        "code": "INVALID_ORGANIZER"
+      },
+      "outputs": [],
+      "nextBlock": "attendee"
+    },
+    {
+      "uuid": "attendee",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_attendee",
+        "fields": [
+          "id",
+          "response"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "attendee_member_id",
+            "fieldValue": {
+              "template": "{{params.person.member_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "attendee_tenant_id",
+            "fieldValue": {
+              "template": "{{params.person.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_id",
+            "fieldValue": {
+              "template": "{{params.event.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "left_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.attendee.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "series"
+    },
+    {
+      "uuid": "series",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.scope}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "all"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "series_yes",
+          "value": true,
+          "nextBlock": "set_default"
+        },
+        {
+          "uuid": "series_no",
+          "value": false,
+          "nextBlock": "required"
+        }
+      ]
+    },
+    {
+      "uuid": "required",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.original_key}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "value": "",
+                "type": "strict"
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "occurrence"
+    },
+    {
+      "uuid": "occurrence",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_occurrence",
+        "fields": [
+          "id",
+          "schedule_version",
+          "state"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_id",
+            "fieldValue": {
+              "template": "{{params.event.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "original_key",
+            "fieldValue": {
+              "template": "{{params.original_key}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "instance"
+    },
+    {
+      "uuid": "instance",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.occurrence.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "EVENT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "active"
+    },
+    {
+      "uuid": "active",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.occurrence.outputs.data.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "active"
+              }
+            }
+          ]
+        },
+        "code": "EVENT_CANCELLED"
+      },
+      "outputs": [],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "current",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.occurrence.outputs.data.schedule_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{params.event.schedule_version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "single"
+    },
+    {
+      "uuid": "single",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.scope}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "single"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "single_yes",
+          "value": true,
+          "nextBlock": "override"
+        },
+        {
+          "uuid": "single_no",
+          "value": false,
+          "nextBlock": "truncate"
+        }
+      ]
+    },
+    {
+      "uuid": "override",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_rsvp",
+        "fields": [
+          "id",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "attendee_member_id",
+            "fieldValue": {
+              "template": "{{params.person.member_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "attendee_tenant_id",
+            "fieldValue": {
+              "template": "{{params.person.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "occurrence_id",
+            "fieldValue": {
+              "template": "{{blocks.occurrence.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "already"
+    },
+    {
+      "uuid": "already",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.override.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "already_yes",
+          "value": true,
+          "nextBlock": "replace"
+        },
+        {
+          "uuid": "already_no",
+          "value": false,
+          "nextBlock": "uid"
+        }
+      ]
+    },
+    {
+      "uuid": "uid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "create"
+    },
+    {
+      "uuid": "create",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_rsvp",
+        "fields": {
+          "tenant_id": {
+            "template": "{{subject.tenantId}}"
+          },
+          "attendee_member_id": {
+            "template": "{{params.person.member_id}}"
+          },
+          "attendee_tenant_id": {
+            "template": "{{params.person.tenant_id}}"
+          },
+          "public_id": {
+            "template": "{{blocks.uid.outputs.value}}"
+          },
+          "occurrence_id": {
+            "template": "{{blocks.occurrence.outputs.data.id}}"
+          },
+          "response": {
+            "template": "{{params.response}}"
+          },
+          "responded_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "responding_schedule_version": {
+            "template": "{{params.event.schedule_version}}"
+          }
+        },
+        "idField": "public_id"
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "single_stop"
+    },
+    {
+      "uuid": "replace",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_rsvp",
+        "fields": {
+          "response": {
+            "template": "{{params.response}}"
+          },
+          "responded_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "responding_schedule_version": {
+            "template": "{{params.event.schedule_version}}"
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "attendee_member_id",
+            "fieldValue": {
+              "template": "{{params.person.member_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "attendee_tenant_id",
+            "fieldValue": {
+              "template": "{{params.person.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.override.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.override.outputs.data.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": "1"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "replace_one"
+    },
+    {
+      "uuid": "replace_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.replace.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "single_stop"
+    },
+    {
+      "uuid": "truncate",
+      "functionName": "delete",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_response_rule",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "attendee_member_id",
+            "fieldValue": {
+              "template": "{{params.person.member_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "attendee_tenant_id",
+            "fieldValue": {
+              "template": "{{params.person.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_id",
+            "fieldValue": {
+              "template": "{{params.event.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "start_key",
+            "fieldValue": {
+              "template": "{{params.original_key}}"
+            },
+            "conditionType": "GE"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "close"
+    },
+    {
+      "uuid": "close",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_response_rule",
+        "fields": {
+          "end_key": {
+            "template": "{{params.original_key}}"
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "attendee_member_id",
+            "fieldValue": {
+              "template": "{{params.person.member_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "attendee_tenant_id",
+            "fieldValue": {
+              "template": "{{params.person.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_id",
+            "fieldValue": {
+              "template": "{{params.event.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "start_key",
+            "fieldValue": {
+              "template": "{{params.original_key}}"
+            },
+            "conditionType": "LT"
+          },
+          {
+            "group": false,
+            "fieldName": "end_key",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "increments": {
+          "row_version": "1"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "intersect"
+    },
+    {
+      "uuid": "intersect",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_response_rule",
+        "fields": {
+          "end_key": {
+            "template": "{{params.original_key}}"
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "attendee_member_id",
+            "fieldValue": {
+              "template": "{{params.person.member_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "attendee_tenant_id",
+            "fieldValue": {
+              "template": "{{params.person.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_id",
+            "fieldValue": {
+              "template": "{{params.event.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "start_key",
+            "fieldValue": {
+              "template": "{{params.original_key}}"
+            },
+            "conditionType": "LT"
+          },
+          {
+            "group": false,
+            "fieldName": "end_key",
+            "fieldValue": {
+              "template": "{{params.original_key}}"
+            },
+            "conditionType": "GT"
+          }
+        ],
+        "increments": {
+          "row_version": "1"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "rule_id"
+    },
+    {
+      "uuid": "rule_id",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "rule"
+    },
+    {
+      "uuid": "rule",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_response_rule",
+        "fields": {
+          "tenant_id": {
+            "template": "{{subject.tenantId}}"
+          },
+          "attendee_member_id": {
+            "template": "{{params.person.member_id}}"
+          },
+          "attendee_tenant_id": {
+            "template": "{{params.person.tenant_id}}"
+          },
+          "public_id": {
+            "template": "{{blocks.rule_id.outputs.value}}"
+          },
+          "event_id": {
+            "template": "{{params.event.id}}"
+          },
+          "response": {
+            "template": "{{params.response}}"
+          },
+          "start_key": {
+            "template": "{{params.original_key}}"
+          },
+          "schedule_version": {
+            "template": "{{params.event.schedule_version}}"
+          }
+        },
+        "idField": "public_id"
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "instances"
+    },
+    {
+      "uuid": "set_default",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.response}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "left"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "set_default_yes",
+          "value": true,
+          "nextBlock": "depart"
+        },
+        {
+          "uuid": "set_default_no",
+          "value": false,
+          "nextBlock": "default"
+        }
+      ]
+    },
+    {
+      "uuid": "depart",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_attendee",
+        "fields": {
+          "left_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "response": "left",
+          "responded_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "attendee_member_id",
+            "fieldValue": {
+              "template": "{{params.person.member_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "attendee_tenant_id",
+            "fieldValue": {
+              "template": "{{params.person.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_id",
+            "fieldValue": {
+              "template": "{{params.event.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "left_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "increments": {
+          "row_version": "1"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "depart_one"
+    },
+    {
+      "uuid": "depart_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.depart.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "clear_rules"
+    },
+    {
+      "uuid": "default",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_attendee",
+        "fields": {
+          "response": {
+            "template": "{{params.response}}"
+          },
+          "responded_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "attendee_member_id",
+            "fieldValue": {
+              "template": "{{params.person.member_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "attendee_tenant_id",
+            "fieldValue": {
+              "template": "{{params.person.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_id",
+            "fieldValue": {
+              "template": "{{params.event.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "left_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "increments": {
+          "row_version": "1"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "default_one"
+    },
+    {
+      "uuid": "default_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.default.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "clear_rules"
+    },
+    {
+      "uuid": "clear_rules",
+      "functionName": "delete",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_response_rule",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "attendee_member_id",
+            "fieldValue": {
+              "template": "{{params.person.member_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "attendee_tenant_id",
+            "fieldValue": {
+              "template": "{{params.person.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_id",
+            "fieldValue": {
+              "template": "{{params.event.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "instances"
+    },
+    {
+      "uuid": "instances",
+      "functionName": "list",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_occurrence",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_id",
+            "fieldValue": {
+              "template": "{{params.event.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "original_key",
+            "fieldValue": {
+              "template": "{{params.original_key}}"
+            },
+            "conditionType": "GE"
+          }
+        ],
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 1000
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "budget"
+    },
+    {
+      "uuid": "budget",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.instances.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "value": 1000,
+                "type": "strict"
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "empty"
+    },
+    {
+      "uuid": "empty",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.instances.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 0
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "empty_yes",
+          "value": true,
+          "nextBlock": "bump"
+        },
+        {
+          "uuid": "empty_no",
+          "value": false,
+          "nextBlock": "clear_overrides"
+        }
+      ]
+    },
+    {
+      "uuid": "clear_overrides",
+      "functionName": "delete",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_rsvp",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "attendee_member_id",
+            "fieldValue": {
+              "template": "{{params.person.member_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "attendee_tenant_id",
+            "fieldValue": {
+              "template": "{{params.person.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "occurrence_id",
+            "fieldValue": {
+              "template": "{{blocks.instances.outputs.datas}}",
+              "processors": [
+                {
+                  "processor": "array_map",
+                  "param": "/id"
+                }
+              ]
+            },
+            "conditionType": "IN"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "stop"
+    },
+    {
+      "uuid": "stop",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.response}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "left"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "stop_yes",
+          "value": true,
+          "nextBlock": "cancel"
+        },
+        {
+          "uuid": "stop_no",
+          "value": false,
+          "nextBlock": "declined"
+        }
+      ]
+    },
+    {
+      "uuid": "declined",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.response}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "declined"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "declined_yes",
+          "value": true,
+          "nextBlock": "cancel"
+        },
+        {
+          "uuid": "declined_no",
+          "value": false,
+          "nextBlock": "bump"
+        }
+      ]
+    },
+    {
+      "uuid": "cancel",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_reminder",
+        "fields": {
+          "state": "cancelled",
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "occurrence_id",
+            "fieldValue": {
+              "template": "{{blocks.instances.outputs.datas}}",
+              "processors": [
+                {
+                  "processor": "array_map",
+                  "param": "/id"
+                }
+              ]
+            },
+            "conditionType": "IN"
+          },
+          {
+            "group": false,
+            "fieldName": "recipient_tenant_id",
+            "fieldValue": {
+              "template": "{{params.person.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "recipient_member_id",
+            "fieldValue": {
+              "template": "{{params.person.member_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "pending",
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": "1"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "bump"
+    },
+    {
+      "uuid": "single_stop",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.response}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "left"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "single_stop_yes",
+          "value": true,
+          "nextBlock": "cancel_one"
+        },
+        {
+          "uuid": "single_stop_no",
+          "value": false,
+          "nextBlock": "declined_one"
+        }
+      ]
+    },
+    {
+      "uuid": "declined_one",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.response}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "declined"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "declined_one_yes",
+          "value": true,
+          "nextBlock": "cancel_one"
+        },
+        {
+          "uuid": "declined_one_no",
+          "value": false,
+          "nextBlock": "bump"
+        }
+      ]
+    },
+    {
+      "uuid": "cancel_one",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_reminder",
+        "fields": {
+          "state": "cancelled",
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "occurrence_id",
+            "fieldValue": {
+              "template": "{{blocks.occurrence.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "recipient_tenant_id",
+            "fieldValue": {
+              "template": "{{params.person.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "recipient_member_id",
+            "fieldValue": {
+              "template": "{{params.person.member_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "pending",
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": "1"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "bump"
+    },
+    {
+      "uuid": "bump",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_event",
+        "fields": {
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.event.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.event.row_version}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "active",
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": "1"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "bump_one"
+    },
+    {
+      "uuid": "bump_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.bump.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "record"
+    },
+    {
+      "uuid": "record",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__record_subject_change",
+        "params": {
+          "id": {
+            "template": "{{params.event.public_id}}"
+          },
+          "version": {
+            "template": "{{params.event.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          },
+          "event_id": {
+            "template": "{{params.event.id}}"
+          },
+          "calendar_id": {
+            "template": "{{params.event.calendar_id}}"
+          },
+          "action": "calendar.attendee.respond",
+          "changes": {
+            "version": {
+              "template": "{{params.event.row_version}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": 1
+                }
+              ]
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      }
+    },
+    "required": [
+      "id",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "id": {
+      "template": "{{params.event.public_id}}"
+    },
+    "version": {
+      "template": "{{params.event.row_version}}",
+      "processors": [
+        {
+          "processor": "integer_add",
+          "param": 1
+        }
+      ]
+    }
+  }
+}

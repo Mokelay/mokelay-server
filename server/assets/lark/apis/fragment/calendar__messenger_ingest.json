@@ -1,0 +1,657 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__messenger_ingest",
+  "fragment": true,
+  "params": [
+    "actor",
+    "command",
+    "conversation"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "actor": {
+        "type": "object",
+        "properties": {
+          "serviceId": {
+            "type": "string"
+          },
+          "tenantId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "memberId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "provider": {
+            "enum": [
+              "mokelay.tasks",
+              "mokelay.calendar",
+              "mokelay.docs"
+            ]
+          }
+        },
+        "required": [
+          "serviceId",
+          "tenantId",
+          "memberId",
+          "provider"
+        ],
+        "additionalProperties": false
+      },
+      "command": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "enum": [
+              "mokelay.tasks",
+              "mokelay.calendar",
+              "mokelay.docs"
+            ]
+          },
+          "event_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "service_member_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "content": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "const": 1
+              },
+              "blocks": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 1,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "node_id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+                      "minLength": 1
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "resource_card"
+                      ]
+                    },
+                    "resource": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/$defs/TaskResourceRef"
+                        },
+                        {
+                          "$ref": "#/$defs/CalendarResourceRef"
+                        },
+                        {
+                          "$ref": "#/$defs/DocResourceRef"
+                        }
+                      ]
+                    },
+                    "provider": {
+                      "type": "string",
+                      "enum": [
+                        "mokelay.tasks",
+                        "mokelay.calendar",
+                        "mokelay.docs"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "node_id",
+                    "type",
+                    "resource",
+                    "provider"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "schema_version",
+              "blocks"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "provider",
+          "event_id",
+          "conversation_id",
+          "service_member_id",
+          "summary",
+          "content"
+        ],
+        "additionalProperties": false
+      },
+      "conversation": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "actor",
+      "command",
+      "conversation"
+    ],
+    "additionalProperties": false,
+    "$defs": {
+      "TaskResourceRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "resource_id",
+          "version"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "task",
+              "task_list"
+            ]
+          },
+          "resource_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          }
+        }
+      },
+      "CalendarResourceRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "resource_id",
+          "version"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "calendar",
+              "event"
+            ]
+          },
+          "resource_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          },
+          "occurrence_key": {
+            "type": "string",
+            "maxLength": 128
+          }
+        }
+      },
+      "DocResourceRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "resource_id",
+          "version"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "document",
+              "folder",
+              "file",
+              "wiki"
+            ]
+          },
+          "resource_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          }
+        }
+      }
+    }
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "delivery"
+    },
+    {
+      "uuid": "delivery",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_card_delivery",
+        "fields": [
+          "state",
+          "message_id",
+          "event_id",
+          "calendar_id",
+          "original_key"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.actor.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_key",
+            "fieldValue": {
+              "template": "{{params.command.event_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{params.conversation.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "delivery_exists"
+    },
+    {
+      "uuid": "delivery_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.delivery.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.delivery.outputs.data.state}}",
+          "processors": [
+            {
+              "processor": "regex",
+              "param": [
+                "^(pending|sent|failed)$",
+                "test"
+              ]
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "occurrence"
+    },
+    {
+      "uuid": "occurrence",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.delivery.outputs.data.original_key}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.command.content.blocks[0].resource.occurrence_key}}",
+                  "processors": [
+                    {
+                      "processor": "default_value",
+                      "param": [
+                        null,
+                        "missing"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "first"
+    },
+    {
+      "uuid": "first",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.command.content.blocks[0].resource.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "event"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "first_yes",
+          "value": true,
+          "nextBlock": "summary0"
+        },
+        {
+          "uuid": "first_no",
+          "value": false,
+          "nextBlock": "kind"
+        }
+      ]
+    },
+    {
+      "uuid": "summary0",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.command.summary}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "查看日程"
+              }
+            }
+          ]
+        },
+        "code": "CONTENT_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "source0"
+    },
+    {
+      "uuid": "source0",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.delivery.outputs.data.event_id}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "object0"
+    },
+    {
+      "uuid": "object0",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_event",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.actor.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.command.content.blocks[0].resource.resource_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.delivery.outputs.data.event_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "active",
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "object0_exists"
+    },
+    {
+      "uuid": "object0_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object0.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "kind",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.command.content.blocks[0].resource.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "calendar"
+              }
+            }
+          ]
+        },
+        "code": "CONTENT_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "summary1"
+    },
+    {
+      "uuid": "summary1",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.command.summary}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "查看日历"
+              }
+            }
+          ]
+        },
+        "code": "CONTENT_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "source1"
+    },
+    {
+      "uuid": "source1",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.delivery.outputs.data.calendar_id}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "object1"
+    },
+    {
+      "uuid": "object1",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_calendar",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.actor.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.command.content.blocks[0].resource.resource_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.delivery.outputs.data.calendar_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "archived_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "object1_exists"
+    },
+    {
+      "uuid": "object1_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object1.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "prior": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "state": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "prior",
+      "state"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "prior": {
+      "template": "{{blocks.delivery.outputs.data.message_id}}"
+    },
+    "state": {
+      "template": "{{blocks.delivery.outputs.data.state}}"
+    }
+  }
+}

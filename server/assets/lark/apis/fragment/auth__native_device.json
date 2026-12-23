@@ -1,0 +1,321 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__native_device",
+  "fragment": true,
+  "params": [
+    "client_id",
+    "platform",
+    "installation_id",
+    "member_id",
+    "tenant_id",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "client_id": {
+        "type": "string",
+        "maxLength": 100
+      },
+      "platform": {
+        "enum": [
+          "ios",
+          "android"
+        ]
+      },
+      "installation_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "member_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "tenant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "client_id",
+      "platform",
+      "installation_id",
+      "member_id",
+      "tenant_id",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "key"
+    },
+    {
+      "uuid": "key",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "hmac",
+        "credentialRef": "lark.auth.lookup",
+        "data": {
+          "template": "auth.native.device.v1:{{params.client_id}}:{{params.tenant_id}}:{{params.member_id}}:{{params.installation_id}}"
+        }
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "existing"
+    },
+    {
+      "uuid": "existing",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.managed_device",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "device_key",
+            "fieldValue": {
+              "template": "{{blocks.key.outputs.value}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "found"
+    },
+    {
+      "uuid": "found",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.existing.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "found_yes",
+          "value": true,
+          "nextBlock": "device"
+        },
+        {
+          "uuid": "found_no",
+          "value": false,
+          "nextBlock": "create"
+        }
+      ]
+    },
+    {
+      "uuid": "create",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.managed_device",
+        "idField": "public_id",
+        "fields": {
+          "tenant_id": {
+            "template": "{{params.tenant_id}}"
+          },
+          "member_id": {
+            "template": "{{params.member_id}}"
+          },
+          "device_key": {
+            "template": "{{blocks.key.outputs.value}}"
+          },
+          "platform": {
+            "template": "{{params.platform}}"
+          },
+          "last_seen_at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "device"
+    },
+    {
+      "uuid": "device",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.managed_device",
+        "fields": [
+          "id",
+          "public_id",
+          "member_id",
+          "platform",
+          "trust_status"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "device_key",
+            "fieldValue": {
+              "template": "{{blocks.key.outputs.value}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "owned"
+    },
+    {
+      "uuid": "owned",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.device.outputs.data.member_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.member_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "platform"
+    },
+    {
+      "uuid": "platform",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.device.outputs.data.platform}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.platform}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "allowed"
+    },
+    {
+      "uuid": "allowed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.device.outputs.data.trust_status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": "blocked"
+              }
+            }
+          ]
+        },
+        "code": "DEVICE_BLOCKED"
+      },
+      "outputs": [],
+      "nextBlock": "seen"
+    },
+    {
+      "uuid": "seen",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.managed_device",
+        "fields": {
+          "last_seen_at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.device.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "device": {
+      "template": "{{blocks.device.outputs.data}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "device": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "device"
+    ],
+    "additionalProperties": false
+  }
+}

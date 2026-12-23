@@ -1,0 +1,225 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__idempotency_finish",
+  "fragment": true,
+  "params": [
+    "id",
+    "operation",
+    "target",
+    "hash",
+    {
+      "key": "result_ref"
+    },
+    "data"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "operation": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "target": {
+        "type": "string",
+        "maxLength": 160
+      },
+      "hash": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "result_ref": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 160
+      },
+      "data": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "id",
+      "operation",
+      "target",
+      "hash",
+      "result_ref",
+      "data"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "binding"
+    },
+    {
+      "uuid": "binding",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__receipt_binding",
+        "params": {
+          "operation": {
+            "template": "{{params.operation}}"
+          },
+          "target": {
+            "template": "{{params.target}}"
+          },
+          "hash": {
+            "template": "{{params.hash}}"
+          },
+          "receipt_id": {
+            "template": "{{params.id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "encrypt"
+    },
+    {
+      "uuid": "encrypt",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "encrypt",
+        "credentialRef": "lark.contacts.receipt.v1",
+        "data": {
+          "template": "{{params.data}}",
+          "processors": [
+            "canonical_json"
+          ]
+        },
+        "aad": {
+          "template": "{{blocks.binding.outputs.result}}",
+          "processors": [
+            "canonical_json"
+          ]
+        }
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "write"
+    },
+    {
+      "uuid": "write",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_idempotency",
+        "fields": {
+          "response_ciphertext": {
+            "template": "{{blocks.encrypt.outputs.value}}",
+            "processors": [
+              {
+                "processor": "binary_codec",
+                "param": {
+                  "from": "utf8",
+                  "to": "bytes"
+                }
+              }
+            ]
+          },
+          "response_key_ref": "lark.contacts.receipt.v1",
+          "response_kind": "snapshot",
+          "result_ref": {
+            "template": "{{params.result_ref}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "request_hash",
+            "fieldValue": {
+              "template": "{{params.hash}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "response_kind",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "saved"
+    },
+    {
+      "uuid": "saved",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.write.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "IDEMPOTENCY_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "saved": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "saved": {
+        "const": true
+      }
+    },
+    "required": [
+      "saved"
+    ],
+    "additionalProperties": false
+  }
+}

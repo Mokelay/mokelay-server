@@ -1,0 +1,332 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__offboarding_candidate_future",
+  "fragment": true,
+  "params": [
+    "event_id",
+    "candidate",
+    "at",
+    {
+      "key": "cutoff"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "event_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "candidate": {
+        "type": "object"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "cutoff": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "event_id",
+      "candidate",
+      "at",
+      "cutoff"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "cutoff"
+    },
+    {
+      "uuid": "cutoff",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.cutoff}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "cutoff_yes",
+          "value": true,
+          "nextBlock": "before"
+        },
+        {
+          "uuid": "cutoff_no",
+          "value": false,
+          "nextBlock": "exception"
+        }
+      ]
+    },
+    {
+      "uuid": "before",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.candidate.local}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.cutoff}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "before_yes",
+          "value": true,
+          "nextBlock": "exception"
+        },
+        {
+          "uuid": "before_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "exception",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_exception",
+        "fields": [
+          "id",
+          "patch",
+          "detached_event_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "event_id",
+            "fieldValue": {
+              "template": "{{params.event_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "original_key",
+            "fieldValue": {
+              "template": "{{params.candidate.local}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "has_exception"
+    },
+    {
+      "uuid": "has_exception",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.exception.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "has_exception_yes",
+          "value": true,
+          "nextBlock": "detached"
+        },
+        {
+          "uuid": "has_exception_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "detached",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.exception.outputs.data.detached_event_id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "detached_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "detached_no",
+          "value": false,
+          "nextBlock": "cancelled"
+        }
+      ]
+    },
+    {
+      "uuid": "cancelled",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.exception.outputs.data.patch.state}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                null,
+                "missing"
+              ]
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": "cancelled"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "cancelled_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "cancelled_no",
+          "value": false,
+          "nextBlock": "moved"
+        }
+      ]
+    },
+    {
+      "uuid": "moved",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.exception.outputs.data.patch.time}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                null,
+                "missing"
+              ]
+            },
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "moved_yes",
+          "value": true,
+          "nextBlock": "effective"
+        },
+        {
+          "uuid": "moved_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "effective",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__range_future",
+        "params": {
+          "time": {
+            "template": "{{blocks.exception.outputs.data.patch.time}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "before_no": {
+      "future": false,
+      "cutoff": true
+    },
+    "detached_yes": {
+      "future": false,
+      "cutoff": false
+    },
+    "cancelled_yes": {
+      "future": false,
+      "cutoff": false
+    },
+    "has_exception_no": {
+      "future": true,
+      "cutoff": false
+    },
+    "moved_no": {
+      "future": true,
+      "cutoff": false
+    },
+    "effective": {
+      "future": {
+        "template": "{{blocks.effective.outputs.result.future}}"
+      },
+      "cutoff": false
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "future": {
+        "type": "boolean"
+      },
+      "cutoff": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "future",
+      "cutoff"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,152 @@
+{
+  "schemaVersion": 2,
+  "module": "docs",
+  "uuid": "docs__move_open",
+  "fragment": true,
+  "params": [
+    "scope",
+    "filter_hash",
+    "cursor"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "scope": {
+        "type": "string",
+        "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,79}$"
+      },
+      "filter_hash": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "cursor": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048
+      }
+    },
+    "required": [
+      "scope",
+      "filter_hash",
+      "cursor"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "decrypt"
+    },
+    {
+      "uuid": "decrypt",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "decrypt",
+        "credentialRef": "lark.docs.cursor",
+        "data": {
+          "template": "{{params.cursor}}"
+        },
+        "aad": {
+          "template": "docs.cursor.v1:{{params.scope}}:{{params.filter_hash}}:{{identity.tenantPublicId}}:{{identity.memberPublicId}}:{{identity.accountPublicId}}:{{identity.sessionPublicId}}:{{identity.authVersion}}"
+        }
+      },
+      "outputs": [
+        "value",
+        "valid"
+      ],
+      "nextBlock": "valid"
+    },
+    {
+      "uuid": "valid",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.decrypt.outputs.valid}}"
+        },
+        "code": "PREVIEW_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "decoded"
+    },
+    {
+      "uuid": "decoded",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__cursor_decode",
+        "params": {
+          "value": {
+            "template": "{{blocks.decrypt.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "args": [],
+        "mode": "read",
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.decoded.outputs.result.claims.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.data.at}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "PREVIEW_STALE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "position": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "position"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "position": {
+      "template": "{{blocks.decoded.outputs.result.claims.position}}"
+    }
+  }
+}

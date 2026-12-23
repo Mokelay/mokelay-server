@@ -1,0 +1,257 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__room_hierarchy_parent",
+  "fragment": true,
+  "params": [
+    {
+      "key": "parent_id"
+    },
+    {
+      "key": "current_id"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "parent_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "current_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "parent_id",
+      "current_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "selected"
+    },
+    {
+      "uuid": "selected",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.parent_id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "selected_yes",
+          "value": true,
+          "nextBlock": "parent"
+        },
+        {
+          "uuid": "selected_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "parent",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_room_hierarchy",
+        "fields": [
+          "id",
+          "public_id",
+          "parent_id",
+          "name",
+          "settings",
+          "sort_order",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.parent_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "parent_exists"
+    },
+    {
+      "uuid": "parent_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.parent.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "ancestors"
+    },
+    {
+      "uuid": "ancestors",
+      "functionName": "treeQuery",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_room_hierarchy",
+        "startIds": [
+          {
+            "template": "{{blocks.parent.outputs.data.id}}"
+          }
+        ],
+        "fields": [
+          "id",
+          "public_id",
+          "settings"
+        ],
+        "direction": "ancestors"
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "depth"
+    },
+    {
+      "uuid": "depth",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.ancestors.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "integer",
+                "value": 33
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "no_cycle"
+    },
+    {
+      "uuid": "no_cycle",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.ancestors.outputs.datas}}",
+          "processors": [
+            {
+              "processor": "array_filter",
+              "param": {
+                "required": [
+                  "node"
+                ],
+                "properties": {
+                  "node": {
+                    "required": [
+                      "id"
+                    ],
+                    "properties": {
+                      "id": {
+                        "const": {
+                          "template": "{{params.current_id}}"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "canonical_json",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "[]"
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "selected_no": {
+      "id": null
+    },
+    "no_cycle": {
+      "id": {
+        "template": "{{blocks.parent.outputs.data.id}}"
+      }
+    }
+  }
+}

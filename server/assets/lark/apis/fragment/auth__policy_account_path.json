@@ -1,0 +1,454 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__policy_account_path",
+  "fragment": true,
+  "params": [
+    "account",
+    "rules"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "account": {
+        "type": "object"
+      },
+      "rules": {
+        "type": "object",
+        "properties": {
+          "allowed_methods": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 5,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "description": "认证方式",
+              "enum": [
+                "password",
+                "phone_otp",
+                "email_otp",
+                "sso",
+                "qr"
+              ],
+              "example": "password"
+            },
+            "description": "同层冲突取交集，空集拒绝发布",
+            "example": [
+              "password",
+              "phone_otp"
+            ]
+          },
+          "member_mfa": {
+            "type": "string",
+            "description": "普通成员 MFA 要求",
+            "enum": [
+              "optional",
+              "password_channel",
+              "password_totp"
+            ],
+            "example": "optional"
+          },
+          "web_absolute_seconds": {
+            "type": "integer",
+            "description": "普通 Web 绝对寿命",
+            "minimum": 60,
+            "maximum": 2592000,
+            "example": 43200
+          },
+          "web_idle_seconds": {
+            "type": "integer",
+            "description": "普通 Web 闲置寿命",
+            "minimum": 60,
+            "maximum": 604800,
+            "example": 1800
+          },
+          "remember_absolute_seconds": {
+            "type": "integer",
+            "description": "记住登录绝对寿命",
+            "minimum": 60,
+            "maximum": 2592000,
+            "example": 2592000
+          },
+          "remember_idle_seconds": {
+            "type": "integer",
+            "description": "记住登录闲置寿命",
+            "minimum": 60,
+            "maximum": 604800,
+            "example": 604800
+          },
+          "admin_absolute_seconds": {
+            "type": "integer",
+            "description": "后台绝对寿命",
+            "minimum": 60,
+            "maximum": 28800,
+            "example": 28800
+          },
+          "admin_idle_seconds": {
+            "type": "integer",
+            "description": "后台闲置寿命",
+            "minimum": 60,
+            "maximum": 1800,
+            "example": 1800
+          },
+          "max_browser_sessions": {
+            "type": "integer",
+            "description": "浏览器会话上限",
+            "minimum": 1,
+            "maximum": 5,
+            "example": 5
+          },
+          "sso_only": {
+            "type": "boolean",
+            "description": "P1 支持；P0 必须 false",
+            "example": false
+          },
+          "identity_provider_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "allowed_methods",
+          "member_mfa",
+          "web_absolute_seconds",
+          "web_idle_seconds",
+          "remember_absolute_seconds",
+          "remember_idle_seconds",
+          "admin_absolute_seconds",
+          "admin_idle_seconds",
+          "max_browser_sessions",
+          "sso_only",
+          "identity_provider_ids"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "account",
+      "rules"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "enabled"
+    },
+    {
+      "uuid": "enabled",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.rules.sso_only}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "enabled_yes",
+          "value": true,
+          "nextBlock": "configured"
+        },
+        {
+          "uuid": "enabled_no",
+          "value": false,
+          "nextBlock": "local"
+        }
+      ]
+    },
+    {
+      "uuid": "configured",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.rules.identity_provider_ids.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "configured_yes",
+          "value": true,
+          "nextBlock": "sso"
+        },
+        {
+          "uuid": "configured_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "sso",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__policy_sso_path",
+        "params": {
+          "provider_id": {
+            "template": "{{params.rules.identity_provider_ids[0]}}"
+          },
+          "account_id": {
+            "template": "{{params.account.id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "local",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__policy_local_path",
+        "params": {
+          "account": {
+            "template": "{{params.account}}"
+          },
+          "rules": {
+            "template": "{{params.rules}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "has_local"
+    },
+    {
+      "uuid": "has_local",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.local.outputs.result.available}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "has_local_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "has_local_no",
+          "value": false,
+          "nextBlock": "allows_sso"
+        }
+      ]
+    },
+    {
+      "uuid": "allows_sso",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__password_allowed",
+        "params": {
+          "methods": {
+            "template": "{{params.rules.allowed_methods}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "const": "sso"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "can_sso"
+    },
+    {
+      "uuid": "can_sso",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.allows_sso.outputs.result.allowed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "can_sso_yes",
+          "value": true,
+          "nextBlock": "providers"
+        },
+        {
+          "uuid": "can_sso_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "providers",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.identity_provider",
+        "fields": [
+          "public_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "enabled",
+            "fieldValue": true,
+            "conditionType": "EQ"
+          }
+        ],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "providers_bounded"
+    },
+    {
+      "uuid": "providers_bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.providers.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "mappings"
+    },
+    {
+      "uuid": "mappings",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.providers.outputs.datas}}"
+        },
+        "fragmentUuid": "auth__policy_sso_path",
+        "params": {
+          "provider_id": {
+            "template": "{{iteration.item.public_id}}"
+          },
+          "account_id": {
+            "template": "{{params.account.id}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "mappings_done",
+          "value": "done",
+          "nextBlock": "any_sso"
+        }
+      ]
+    },
+    {
+      "uuid": "any_sso",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__policy_any_path",
+        "params": {
+          "matches": {
+            "template": "{{blocks.mappings.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "available": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "available"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "configured_no": {
+      "available": false
+    },
+    "sso": {
+      "available": {
+        "template": "{{blocks.sso.outputs.result.available}}"
+      }
+    },
+    "has_local_yes": {
+      "available": true
+    },
+    "can_sso_no": {
+      "available": false
+    },
+    "any_sso": {
+      "available": {
+        "template": "{{blocks.any_sso.outputs.result.available}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "available": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "available"
+    ],
+    "additionalProperties": false
+  }
+}

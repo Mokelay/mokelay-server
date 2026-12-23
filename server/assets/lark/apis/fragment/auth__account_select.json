@@ -1,0 +1,443 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__account_select",
+  "fragment": true,
+  "params": [
+    "flow_id",
+    "account_id",
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "flow_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "account_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "flow_id",
+      "account_id",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "accounts"
+    },
+    {
+      "uuid": "accounts",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__accounts",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "candidate"
+    },
+    {
+      "uuid": "candidate",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__select_candidate",
+        "params": {
+          "candidates": {
+            "template": "{{blocks.accounts.outputs.result.candidates}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "public_id": {
+                      "const": {
+                        "template": "{{params.account_id}}"
+                      }
+                    }
+                  },
+                  "required": [
+                    "public_id"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "idem"
+    },
+    {
+      "uuid": "idem",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_begin",
+        "params": {
+          "scope": {
+            "template": "auth.account.select:{{browser.publicId}}:{{params.flow_id}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "requestHash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "select"
+    },
+    {
+      "uuid": "select",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__select_in_tenant",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "candidate": {
+            "template": "{{blocks.candidate.outputs.result.candidate}}"
+          },
+          "replay": {
+            "template": "{{blocks.idem.outputs.result.replay}}"
+          }
+        },
+        "routing": {
+          "fragmentUuid": "auth__proof_route",
+          "params": {
+            "flow_id": {
+              "template": "{{params.flow_id}}"
+            },
+            "account_id": {
+              "template": "{{blocks.candidate.outputs.result.candidate.account_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replayed"
+    },
+    {
+      "uuid": "replayed",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.idem.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replayed_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replayed_no",
+          "value": false,
+          "nextBlock": "audit"
+        }
+      ]
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_auth_event",
+        "params": {
+          "event_type": "account.selected",
+          "intent": "selection",
+          "outcome": "success",
+          "flow_public_id": {
+            "template": "{{params.flow_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_finish",
+        "params": {
+          "scope": {
+            "template": "auth.account.select:{{browser.publicId}}:{{params.flow_id}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "result": "flow",
+          "resource": {
+            "template": "{{params.flow_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "flow_id": {
+      "template": "{{blocks.select.outputs.result.flow_id}}"
+    },
+    "intent": {
+      "template": "{{blocks.select.outputs.result.intent}}"
+    },
+    "state": {
+      "template": "{{blocks.select.outputs.result.state}}"
+    },
+    "next_action": {
+      "template": "{{blocks.select.outputs.result.next_action}}"
+    },
+    "expires_at": {
+      "template": "{{blocks.select.outputs.result.expires_at}}"
+    },
+    "target_account_id": {
+      "template": "{{blocks.select.outputs.result.target_account_id}}"
+    },
+    "action_context": {
+      "template": "{{blocks.select.outputs.result.action_context}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "flow_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "公开随机 ID",
+        "example": "00000000-0000-4000-8000-000000000001"
+      },
+      "intent": {
+        "type": "string",
+        "description": "流程用途",
+        "enum": [
+          "login",
+          "register",
+          "join",
+          "admin",
+          "reset",
+          "change_binding",
+          "mfa_enroll",
+          "step_up",
+          "recovery"
+        ],
+        "example": "login"
+      },
+      "state": {
+        "type": "string",
+        "description": "服务端状态",
+        "enum": [
+          "started",
+          "channel_verified",
+          "account_selected",
+          "factor_required",
+          "ready",
+          "completed",
+          "cancelled",
+          "blocked",
+          "expired"
+        ],
+        "example": "started"
+      },
+      "next_action": {
+        "type": "string",
+        "description": "服务端下一步",
+        "enum": [
+          "ENTER_OTP",
+          "SELECT_ACCOUNT",
+          "CREATE_OR_JOIN",
+          "SET_PASSWORD",
+          "ENROLL_MFA",
+          "VERIFY_MFA",
+          "WAIT_APPROVAL",
+          "ACK_RECOVERY_CODES",
+          "COMPLETE",
+          "BLOCKED"
+        ],
+        "example": "ENTER_OTP"
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "流程到期，默认 600 秒",
+        "example": "2026-11-18T10:00:00Z"
+      },
+      "target_account_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid",
+            "description": "公开随机 ID",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "公开随机 ID",
+        "example": null
+      },
+      "action_context": {
+        "type": "object",
+        "properties": {
+          "allowed_methods": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "可用方式",
+              "enum": [
+                "password",
+                "phone_otp",
+                "email_otp",
+                "sso",
+                "qr"
+              ],
+              "example": "password"
+            },
+            "description": "允许切换的方法",
+            "maxItems": 5
+          },
+          "challenge_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "当前 OTP 挑战",
+                "example": "00000000-0000-4000-8000-000000000001"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前 OTP 挑战",
+            "example": null
+          },
+          "required_factors": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "后续要求",
+              "enum": [
+                "password",
+                "channel",
+                "totp",
+                "recovery_code",
+                "trusted_sso"
+              ],
+              "example": "password"
+            },
+            "description": "因子要求",
+            "maxItems": 3
+          },
+          "support_path": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "受信站内帮助路径",
+                "minLength": 1,
+                "maxLength": 1024,
+                "example": "/help/account"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "受信站内帮助路径",
+            "example": null
+          },
+          "recovery_batch_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "等待确认恢复码时返回当前批次，仅为引用，不能查询明文",
+                "example": "00000000-0000-4000-8000-000000000001"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "等待确认恢复码时返回当前批次，仅为引用，不能查询明文",
+            "example": null
+          }
+        },
+        "required": [
+          "allowed_methods",
+          "challenge_id",
+          "required_factors",
+          "support_path",
+          "recovery_batch_id"
+        ],
+        "additionalProperties": false,
+        "description": "按 next_action 返回相关字段；无关字段为空或空数组。不能用于声明因子已通过。"
+      }
+    },
+    "required": [
+      "flow_id",
+      "intent",
+      "state",
+      "next_action",
+      "expires_at",
+      "target_account_id",
+      "action_context"
+    ],
+    "additionalProperties": false,
+    "description": ""
+  }
+}

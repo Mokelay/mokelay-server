@@ -1,0 +1,684 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__audit_list",
+  "fragment": true,
+  "params": [
+    {
+      "key": "cursor"
+    },
+    "limit",
+    {
+      "key": "from"
+    },
+    {
+      "key": "to"
+    },
+    {
+      "key": "outcome"
+    },
+    {
+      "key": "request_id"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "cursor": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 1024
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "from": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "to": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "outcome": {
+        "enum": [
+          "success",
+          "failure",
+          "blocked",
+          "pending",
+          null
+        ]
+      },
+      "request_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "cursor",
+      "limit",
+      "from",
+      "to",
+      "outcome",
+      "request_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_tenant_exclusive",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "admin"
+    },
+    {
+      "uuid": "admin",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_admin",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "permission"
+    },
+    {
+      "uuid": "permission",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__has_permission",
+        "params": {
+          "actor_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "permission": "auth.audit.read"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "allowed"
+    },
+    {
+      "uuid": "allowed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.permission.outputs.result.allowed}}"
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "from"
+    },
+    {
+      "uuid": "from",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.from}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "from_yes",
+          "value": true,
+          "nextBlock": "to"
+        },
+        {
+          "uuid": "from_no",
+          "value": false,
+          "nextBlock": "hash"
+        }
+      ]
+    },
+    {
+      "uuid": "to",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.to}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "to_yes",
+          "value": true,
+          "nextBlock": "range"
+        },
+        {
+          "uuid": "to_no",
+          "value": false,
+          "nextBlock": "hash"
+        }
+      ]
+    },
+    {
+      "uuid": "range",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.from}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{params.to}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "INVALID_ARGUMENT"
+      },
+      "outputs": [],
+      "nextBlock": "hash"
+    },
+    {
+      "uuid": "hash",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__audit_filter_hash",
+        "params": {
+          "filters": {
+            "from": {
+              "template": "{{params.from}}"
+            },
+            "to": {
+              "template": "{{params.to}}"
+            },
+            "outcome": {
+              "template": "{{params.outcome}}"
+            },
+            "request_id": {
+              "template": "{{params.request_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "cursor"
+    },
+    {
+      "uuid": "cursor",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__audit_cursor",
+        "params": {
+          "cursor": {
+            "template": "{{params.cursor}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          },
+          "filter_hash": {
+            "template": "{{blocks.hash.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "position"
+    },
+    {
+      "uuid": "position",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__audit_position",
+        "params": {
+          "position": {
+            "template": "{{blocks.cursor.outputs.result.position}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "outcome_a"
+    },
+    {
+      "uuid": "outcome_a",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__audit_db_outcome",
+        "params": {
+          "outcome": {
+            "template": "{{params.outcome}}"
+          },
+          "source": "a"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "rows_a"
+    },
+    {
+      "uuid": "rows_a",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__rows_a",
+        "params": {
+          "watermark": {
+            "template": "{{blocks.position.outputs.result.position.audit}}"
+          },
+          "filters": {
+            "from": {
+              "template": "{{params.from}}"
+            },
+            "to": {
+              "template": "{{params.to}}"
+            },
+            "outcome": {
+              "template": "{{params.outcome}}"
+            },
+            "request_id": {
+              "template": "{{params.request_id}}"
+            }
+          },
+          "outcome": {
+            "template": "{{blocks.outcome_a.outputs.result.value}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          },
+          "last": {
+            "template": "{{blocks.position.outputs.result.position.last}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "mapped_a"
+    },
+    {
+      "uuid": "mapped_a",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.rows_a.outputs.result.rows}}"
+        },
+        "fragmentUuid": "auth__audit_sort_row_a",
+        "params": {
+          "row": {
+            "template": "{{iteration.item}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "mapped_a_done",
+          "value": "done",
+          "nextBlock": "outcome_l"
+        }
+      ]
+    },
+    {
+      "uuid": "outcome_l",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__audit_db_outcome",
+        "params": {
+          "outcome": {
+            "template": "{{params.outcome}}"
+          },
+          "source": "l"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "rows_l"
+    },
+    {
+      "uuid": "rows_l",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__rows_l",
+        "params": {
+          "watermark": {
+            "template": "{{blocks.position.outputs.result.position.login}}"
+          },
+          "filters": {
+            "from": {
+              "template": "{{params.from}}"
+            },
+            "to": {
+              "template": "{{params.to}}"
+            },
+            "outcome": {
+              "template": "{{params.outcome}}"
+            },
+            "request_id": {
+              "template": "{{params.request_id}}"
+            }
+          },
+          "outcome": {
+            "template": "{{blocks.outcome_l.outputs.result.value}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          },
+          "last": {
+            "template": "{{blocks.position.outputs.result.position.last}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "mapped_l"
+    },
+    {
+      "uuid": "mapped_l",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.rows_l.outputs.result.rows}}"
+        },
+        "fragmentUuid": "auth__audit_sort_row_l",
+        "params": {
+          "row": {
+            "template": "{{iteration.item}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "mapped_l_done",
+          "value": "done",
+          "nextBlock": "sort"
+        }
+      ]
+    },
+    {
+      "uuid": "sort",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__audit_sort",
+        "params": {
+          "sets": [
+            {
+              "template": "{{blocks.mapped_a.outputs.results}}"
+            },
+            {
+              "template": "{{blocks.mapped_l.outputs.results}}"
+            }
+          ]
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "take"
+    },
+    {
+      "uuid": "take",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.sort.outputs.result.rows}}"
+        },
+        "fragmentUuid": "auth__audit_take",
+        "params": {
+          "item": {
+            "template": "{{iteration.item}}"
+          },
+          "index": {
+            "template": "{{iteration.index}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          }
+        },
+        "maxItems": 200
+      },
+      "nodes": [
+        {
+          "uuid": "take_done",
+          "value": "done",
+          "nextBlock": "finish"
+        }
+      ]
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__audit_finish",
+        "params": {
+          "rows": {
+            "template": "{{blocks.take.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "take": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "take"
+                  ]
+                }
+              },
+              {
+                "processor": "array_map",
+                "param": "/item"
+              }
+            ]
+          },
+          "audit_total": {
+            "template": "{{blocks.rows_a.outputs.result.total}}"
+          },
+          "login_total": {
+            "template": "{{blocks.rows_l.outputs.result.total}}"
+          },
+          "position": {
+            "template": "{{blocks.position.outputs.result.position}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          },
+          "filter_hash": {
+            "template": "{{blocks.hash.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "items": {
+      "template": "{{blocks.finish.outputs.result.items}}"
+    },
+    "next_cursor": {
+      "template": "{{blocks.finish.outputs.result.next_cursor}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "event_id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "公开随机 ID",
+              "example": "00000000-0000-4000-8000-000000000001"
+            },
+            "request_id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "公开随机 ID",
+              "example": "00000000-0000-4000-8000-000000000001"
+            },
+            "event_type": {
+              "type": "string",
+              "description": "事件类型",
+              "minLength": 1,
+              "maxLength": 100,
+              "example": "session.revoked"
+            },
+            "account_id": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "公开随机 ID",
+                  "example": "00000000-0000-4000-8000-000000000001"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "公开随机 ID",
+              "example": null
+            },
+            "outcome": {
+              "type": "string",
+              "description": "结果",
+              "enum": [
+                "success",
+                "failure",
+                "blocked",
+                "pending"
+              ],
+              "example": "success"
+            },
+            "reason_code": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "description": "可公开脱敏原因",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "example": "ACCOUNT_DISABLED"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "可公开脱敏原因",
+              "example": null
+            },
+            "occurred_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "UTC 时间",
+              "example": "2026-11-18T10:00:00Z"
+            }
+          },
+          "required": [
+            "event_id",
+            "request_id",
+            "event_type",
+            "account_id",
+            "outcome",
+            "reason_code",
+            "occurred_at"
+          ],
+          "additionalProperties": false,
+          "description": ""
+        },
+        "description": "列表",
+        "maxItems": 100
+      },
+      "next_cursor": {
+        "anyOf": [
+          {
+            "type": "string",
+            "description": "签名游标，绑定查询/身份/租户",
+            "minLength": 1,
+            "maxLength": 1024,
+            "example": "example-cursor"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "签名游标，绑定查询/身份/租户",
+        "example": null
+      }
+    },
+    "required": [
+      "items",
+      "next_cursor"
+    ],
+    "additionalProperties": false,
+    "description": ""
+  }
+}

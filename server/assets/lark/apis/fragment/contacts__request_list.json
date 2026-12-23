@@ -1,0 +1,449 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__request_list",
+  "fragment": true,
+  "params": [
+    {
+      "key": "direction"
+    },
+    {
+      "key": "q"
+    },
+    {
+      "key": "limit"
+    },
+    {
+      "key": "cursor"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "direction": {
+        "enum": [
+          "received",
+          "sent"
+        ]
+      },
+      "q": {
+        "type": "string",
+        "maxLength": 100
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "cursor": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 1024
+      }
+    },
+    "required": [
+      "direction",
+      "q",
+      "limit",
+      "cursor"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "digest"
+    },
+    {
+      "uuid": "digest",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__request_digest",
+        "params": {
+          "request": {
+            "direction": {
+              "template": "{{params.direction}}"
+            },
+            "q": {
+              "template": "{{params.q}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "cursor"
+    },
+    {
+      "uuid": "cursor",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__page_cursor",
+        "params": {
+          "cursor": {
+            "template": "{{params.cursor}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          },
+          "operation": "contacts.requestList",
+          "filter_hash": {
+            "template": "{{blocks.digest.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "anchor"
+    },
+    {
+      "uuid": "anchor",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__request_list_anchor",
+        "params": {
+          "last_id": {
+            "template": "{{blocks.cursor.outputs.result.last_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "page"
+    },
+    {
+      "uuid": "page",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__request_list_page",
+        "params": {
+          "direction": {
+            "template": "{{params.direction}}"
+          },
+          "q": {
+            "template": "{{params.q}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          },
+          "anchor": {
+            "template": "{{blocks.anchor.outputs.result.row}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "facts"
+    },
+    {
+      "uuid": "facts",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.page.outputs.result.rows}}"
+        },
+        "fragmentUuid": "contacts__request_list_facts",
+        "params": {
+          "row": {
+            "template": "{{iteration.item}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "facts_done",
+          "value": "done",
+          "nextBlock": "tenants"
+        }
+      ]
+    },
+    {
+      "uuid": "tenants",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__read_tenant_set",
+        "params": {
+          "groups": [
+            [
+              {
+                "template": "{{identity.tenantId}}"
+              }
+            ],
+            {
+              "template": "{{blocks.facts.outputs.results}}",
+              "processors": [
+                {
+                  "processor": "array_map",
+                  "param": "/facts/left_tenant_id"
+                }
+              ]
+            },
+            {
+              "template": "{{blocks.facts.outputs.results}}",
+              "processors": [
+                {
+                  "processor": "array_map",
+                  "param": "/facts/right_tenant_id"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "locks"
+    },
+    {
+      "uuid": "locks",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.tenants.outputs.result.ids}}"
+        },
+        "fragmentUuid": "contacts__request_list_lock",
+        "params": {
+          "tenant_id": {
+            "template": "{{iteration.item}}"
+          },
+          "rows": {
+            "template": "{{blocks.facts.outputs.results}}"
+          }
+        },
+        "maxItems": 128
+      },
+      "nodes": [
+        {
+          "uuid": "locks_done",
+          "value": "done",
+          "nextBlock": "session"
+        }
+      ]
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "own"
+    },
+    {
+      "uuid": "own",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__external_eligibility",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "public"
+    },
+    {
+      "uuid": "public",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.facts.outputs.results}}"
+        },
+        "fragmentUuid": "contacts__request_list_public",
+        "params": {
+          "candidate": {
+            "template": "{{iteration.item}}"
+          },
+          "own_allowed": {
+            "template": "{{blocks.own.outputs.result.allowed}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "public_done",
+          "value": "done",
+          "nextBlock": "next"
+        }
+      ]
+    },
+    {
+      "uuid": "next",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__contacts_request_next_cursor",
+        "params": {
+          "rows": {
+            "template": "{{blocks.page.outputs.result.rows}}"
+          },
+          "total": {
+            "template": "{{blocks.page.outputs.result.total}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          },
+          "operation": "contacts.requestList",
+          "filter_hash": {
+            "template": "{{blocks.digest.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "items": {
+      "template": "{{blocks.public.outputs.results}}"
+    },
+    "next_cursor": {
+      "template": "{{blocks.next.outputs.result.cursor}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "申请公开ID",
+              "example": "10000000-0000-4000-8000-000000000001"
+            },
+            "sender": {
+              "type": "object",
+              "properties": {
+                "tenant_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "来源租户公开ID",
+                  "example": "10000000-0000-4000-8000-000000000001"
+                },
+                "member_id": {
+                  "type": "string",
+                  "maxLength": 100,
+                  "description": "来源租户内不透明成员公开ID",
+                  "example": "member-a1"
+                }
+              },
+              "additionalProperties": false,
+              "description": "",
+              "required": [
+                "tenant_id",
+                "member_id"
+              ]
+            },
+            "target": {
+              "type": "object",
+              "properties": {
+                "tenant_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "来源租户公开ID",
+                  "example": "10000000-0000-4000-8000-000000000001"
+                },
+                "member_id": {
+                  "type": "string",
+                  "maxLength": 100,
+                  "description": "来源租户内不透明成员公开ID",
+                  "example": "member-a1"
+                }
+              },
+              "additionalProperties": false,
+              "description": "",
+              "required": [
+                "tenant_id",
+                "member_id"
+              ]
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "accepted",
+                "rejected",
+                "withdrawn",
+                "invalidated"
+              ],
+              "description": "申请状态",
+              "example": "pending"
+            },
+            "message": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "验证信息",
+              "example": ""
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647,
+              "description": "状态版本",
+              "example": 1
+            },
+            "created_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "发起时间",
+              "example": "2026-11-20T08:00:00Z"
+            },
+            "decided_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "终态时间，pending省略",
+              "example": "2026-11-20T08:00:00Z"
+            }
+          },
+          "additionalProperties": false,
+          "description": "",
+          "required": [
+            "id",
+            "sender",
+            "target",
+            "state",
+            "version",
+            "created_at"
+          ]
+        },
+        "maxItems": 100
+      },
+      "next_cursor": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 1024
+      }
+    },
+    "required": [
+      "items",
+      "next_cursor"
+    ],
+    "additionalProperties": false
+  }
+}

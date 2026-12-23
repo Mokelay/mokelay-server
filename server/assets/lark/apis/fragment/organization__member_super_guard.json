@@ -1,0 +1,346 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__member_super_guard",
+  "fragment": true,
+  "params": [
+    "member"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "member": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "member"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "owner"
+    },
+    {
+      "uuid": "owner",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_owner",
+        "fields": [
+          "member_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "not_owner"
+    },
+    {
+      "uuid": "not_owner",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.owner.outputs.data.member_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.member.id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "LAST_SUPER_ADMIN"
+      },
+      "outputs": [],
+      "nextBlock": "grade"
+    },
+    {
+      "uuid": "grade",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__admin_grade",
+        "params": {
+          "member_id": {
+            "template": "{{params.member.id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "super"
+    },
+    {
+      "uuid": "super",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.grade.outputs.result.rank}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 3
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "super_yes",
+          "value": true,
+          "nextBlock": "security_clock"
+        },
+        {
+          "uuid": "super_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "others",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.admin_assignment",
+        "fields": [
+          "member_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{params.member.id}}"
+            },
+            "conditionType": "NEQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          },
+          {
+            "group": true,
+            "groupType": "OR",
+            "groups": [
+              {
+                "group": false,
+                "fieldName": "expires_at",
+                "fieldValue": null,
+                "conditionType": "ISNULL"
+              },
+              {
+                "group": false,
+                "fieldName": "expires_at",
+                "fieldValue": {
+                  "template": "{{blocks.security_clock.outputs.value}}"
+                },
+                "conditionType": "GT"
+              }
+            ]
+          },
+          {
+            "group": false,
+            "fieldName": "role.kind",
+            "fieldValue": "super",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "role.enabled",
+            "fieldValue": true,
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member.account_status",
+            "fieldValue": "active",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member.employment_status",
+            "fieldValue": "departed",
+            "conditionType": "NEQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member.deleted_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ],
+        "relations": [
+          {
+            "type": "inner",
+            "table": "feishu_admin.admin_role",
+            "alias": "role",
+            "localField": "role_id",
+            "foreignField": "id",
+            "fields": []
+          },
+          {
+            "type": "inner",
+            "table": "feishu_admin.member",
+            "alias": "member",
+            "localField": "member_id",
+            "foreignField": "id",
+            "fields": []
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "others_bounded"
+    },
+    {
+      "uuid": "others_bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.others.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "accounts"
+    },
+    {
+      "uuid": "accounts",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.others.outputs.datas}}",
+          "processors": [
+            {
+              "processor": "array_map",
+              "param": "/member_id"
+            },
+            "array_unique"
+          ]
+        },
+        "fragmentUuid": "auth__organization_account_active",
+        "params": {
+          "member_id": {
+            "template": "{{iteration.item}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "accounts_done",
+          "value": "done",
+          "nextBlock": "remaining"
+        }
+      ]
+    },
+    {
+      "uuid": "remaining",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__member_super_remaining",
+        "params": {
+          "active": {
+            "template": "{{blocks.accounts.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "active": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "active"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "security_clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "others"
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "valid": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "valid": {
+        "const": true
+      }
+    },
+    "required": [
+      "valid"
+    ],
+    "additionalProperties": false
+  }
+}

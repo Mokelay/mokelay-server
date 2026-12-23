@@ -1,0 +1,611 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__admin_join_decide",
+  "fragment": true,
+  "params": [
+    "request_id",
+    "decision",
+    "expected_version",
+    {
+      "key": "public_reason"
+    },
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "request_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "decision": {
+        "enum": [
+          "approve",
+          "reject"
+        ]
+      },
+      "expected_version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "public_reason": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 500
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "request_id",
+      "decision",
+      "expected_version",
+      "public_reason",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_security_change",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "admin"
+    },
+    {
+      "uuid": "admin",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__invitation_admin",
+        "params": {
+          "permission": "auth.invitation.review"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "row",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__join_lock",
+        "params": {
+          "request_id": {
+            "template": "{{params.request_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "invitation"
+    },
+    {
+      "uuid": "invitation",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__invitation_by_id",
+        "params": {
+          "id": {
+            "template": "{{blocks.row.outputs.result.request.invitation_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "permission"
+    },
+    {
+      "uuid": "permission",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__invitation_permission",
+        "params": {
+          "actor_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "member_id": {
+            "template": "{{blocks.invitation.outputs.result.invitation.target_member_id}}"
+          },
+          "department_id": {
+            "template": "{{blocks.invitation.outputs.result.invitation.department_id}}"
+          },
+          "permission": "auth.invitation.review"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "allowed"
+    },
+    {
+      "uuid": "allowed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.permission.outputs.result.allowed}}"
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "hash"
+    },
+    {
+      "uuid": "hash",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__invitation_request_hash",
+        "params": {
+          "request": {
+            "request_id": {
+              "template": "{{params.request_id}}"
+            },
+            "decision": {
+              "template": "{{params.decision}}"
+            },
+            "expected_version": {
+              "template": "{{params.expected_version}}"
+            },
+            "public_reason": {
+              "template": "{{params.public_reason}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "idem"
+    },
+    {
+      "uuid": "idem",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_begin",
+        "params": {
+          "scope": {
+            "template": "auth.join.decision:{{identity.tenantId}}:{{identity.accountId}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "requestHash": {
+            "template": "{{blocks.hash.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.idem.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "result"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "version"
+        }
+      ]
+    },
+    {
+      "uuid": "version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.row.outputs.result.request.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "integer",
+                "value": {
+                  "template": "{{params.expected_version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "pending"
+    },
+    {
+      "uuid": "pending",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.row.outputs.result.request.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "pending_review"
+              }
+            }
+          ]
+        },
+        "code": "INVALID_REQUEST_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "available"
+    },
+    {
+      "uuid": "available",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__invitation_availability",
+        "params": {
+          "invitation": {
+            "template": "{{blocks.invitation.outputs.result.invitation}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "active"
+    },
+    {
+      "uuid": "active",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.available.outputs.result.available}}"
+        },
+        "code": "INVITATION_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.row.outputs.result.request.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.value}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "INVALID_REQUEST_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "decision"
+    },
+    {
+      "uuid": "decision",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__join_decision_value",
+        "params": {
+          "decision": {
+            "template": "{{params.decision}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "write"
+    },
+    {
+      "uuid": "write",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__decide_join",
+        "params": {
+          "id": {
+            "template": "{{blocks.row.outputs.result.request.id}}"
+          },
+          "version": {
+            "template": "{{blocks.row.outputs.result.request.row_version}}"
+          },
+          "reviewer_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "decision": {
+            "template": "{{blocks.decision.outputs.result.status}}"
+          },
+          "reason": {
+            "template": "{{params.public_reason}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_invitation_change",
+        "params": {
+          "action": {
+            "template": "{{blocks.decision.outputs.result.action}}"
+          },
+          "object_id": {
+            "template": "{{params.request_id}}"
+          },
+          "changes": {
+            "invitation_id": {
+              "template": "{{blocks.invitation.outputs.result.invitation.public_id}}"
+            },
+            "reason": {
+              "template": "{{params.public_reason}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_finish",
+        "params": {
+          "scope": {
+            "template": "auth.join.decision:{{identity.tenantId}}:{{identity.accountId}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "result": "completed",
+          "resource": {
+            "template": "{{params.request_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "result"
+    },
+    {
+      "uuid": "result",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__join_get",
+        "params": {
+          "request_id": {
+            "template": "{{params.request_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "public"
+    },
+    {
+      "uuid": "public",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__join_decision_public",
+        "params": {
+          "request_id": {
+            "template": "{{params.request_id}}"
+          },
+          "decision": {
+            "template": "{{params.decision}}"
+          },
+          "version": {
+            "template": "{{params.expected_version}}"
+          },
+          "reason": {
+            "template": "{{params.public_reason}}"
+          },
+          "expires_at": {
+            "template": "{{blocks.result.outputs.result.request.expires_at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "request_id": {
+      "template": "{{blocks.public.outputs.result.request_id}}"
+    },
+    "status": {
+      "template": "{{blocks.public.outputs.result.status}}"
+    },
+    "decision_summary": {
+      "template": "{{blocks.public.outputs.result.decision_summary}}"
+    },
+    "expires_at": {
+      "template": "{{blocks.public.outputs.result.expires_at}}"
+    },
+    "account_id": {
+      "template": "{{blocks.public.outputs.result.account_id}}"
+    },
+    "next_action": {
+      "template": "{{blocks.public.outputs.result.next_action}}"
+    },
+    "row_version": {
+      "template": "{{blocks.public.outputs.result.row_version}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "request_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "公开随机 ID",
+        "example": "00000000-0000-4000-8000-000000000001"
+      },
+      "status": {
+        "type": "string",
+        "description": "加入状态",
+        "enum": [
+          "pending_review",
+          "approved",
+          "rejected",
+          "cancelled",
+          "expired",
+          "fulfilled"
+        ],
+        "example": "pending_review"
+      },
+      "decision_summary": {
+        "anyOf": [
+          {
+            "type": "string",
+            "description": "可公开审核说明",
+            "minLength": 1,
+            "maxLength": 500,
+            "example": "合成测试说明"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "可公开审核说明",
+        "example": null
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "UTC 时间",
+        "example": "2026-11-18T10:00:00Z"
+      },
+      "account_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid",
+            "description": "仅履行后返回",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "仅履行后返回",
+        "example": null
+      },
+      "next_action": {
+        "type": "string",
+        "description": "下一步",
+        "enum": [
+          "WAIT_APPROVAL",
+          "CREATE_OR_JOIN",
+          "SET_PASSWORD",
+          "ENROLL_MFA",
+          "VERIFY_MFA",
+          "COMPLETE",
+          "BLOCKED"
+        ],
+        "example": "WAIT_APPROVAL"
+      },
+      "row_version": {
+        "type": "integer",
+        "description": "提交前读取的 row_version，不匹配返回 409",
+        "minimum": 1,
+        "maximum": 2147483647,
+        "example": 1
+      }
+    },
+    "required": [
+      "request_id",
+      "status",
+      "decision_summary",
+      "expires_at",
+      "account_id",
+      "next_action",
+      "row_version"
+    ],
+    "additionalProperties": false,
+    "description": ""
+  }
+}

@@ -1,0 +1,277 @@
+{
+  "schemaVersion": 2,
+  "module": "files",
+  "uuid": "files__media_candidate_create",
+  "fragment": true,
+  "params": [
+    "rows",
+    "claim",
+    "variant_kind"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "rows": {
+        "type": "object"
+      },
+      "claim": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lease_token": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lease_until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "job_id",
+          "lease_token",
+          "lease_until",
+          "at"
+        ],
+        "additionalProperties": false
+      },
+      "variant_kind": {
+        "enum": [
+          "mp4",
+          "poster"
+        ]
+      }
+    },
+    "required": [
+      "rows",
+      "claim",
+      "variant_kind"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "existing"
+    },
+    {
+      "uuid": "existing",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.managed_resource",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.rows.object.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "file",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "external_key",
+            "fieldValue": {
+              "template": "media:{{params.claim.job_id}}:{{params.claim.lease_token}}:{{params.variant_kind}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "existing_found"
+    },
+    {
+      "uuid": "existing_found",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.existing.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "existing_found_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "existing_found_no",
+          "value": false,
+          "nextBlock": "id"
+        }
+      ]
+    },
+    {
+      "uuid": "id",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "resource"
+    },
+    {
+      "uuid": "resource",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.managed_resource",
+        "idField": "id",
+        "fields": {
+          "tenant_id": {
+            "template": "{{params.rows.object.tenant_id}}"
+          },
+          "kind": "file",
+          "external_key": {
+            "template": "media:{{params.claim.job_id}}:{{params.claim.lease_token}}:{{params.variant_kind}}"
+          },
+          "title": {
+            "template": "Media {{params.variant_kind}}"
+          },
+          "owner_member_id": {
+            "template": "{{params.rows.resource.owner_member_id}}"
+          },
+          "parent_resource_id": {
+            "template": "{{params.rows.resource.id}}"
+          },
+          "size_bytes": "0",
+          "status": "active"
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "type"
+    },
+    {
+      "uuid": "type",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__media_variant_type",
+        "params": {
+          "variant_kind": {
+            "template": "{{params.variant_kind}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "object"
+    },
+    {
+      "uuid": "object",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.stored_object",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.id.outputs.value}}"
+          },
+          "tenant_id": {
+            "template": "{{params.rows.object.tenant_id}}"
+          },
+          "resource_id": {
+            "template": "{{blocks.resource.outputs.uuid}}"
+          },
+          "provider": {
+            "template": "{{params.rows.object.provider}}"
+          },
+          "bucket": {
+            "template": "{{params.rows.object.bucket}}"
+          },
+          "object_key": {
+            "template": "lark/{{params.rows.object.tenant_id}}/objects/{{blocks.id.outputs.value}}"
+          },
+          "content_type": {
+            "template": "{{blocks.type.outputs.result.mime_type}}"
+          },
+          "size_bytes": "0",
+          "original_name": {
+            "template": "{{params.variant_kind}}"
+          },
+          "scan_state": "pending",
+          "object_state": "uploading",
+          "scan_version": "1",
+          "expires_at": {
+            "template": "{{params.rows.claim.lease_until}}"
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "gc"
+    },
+    {
+      "uuid": "gc",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__media_file_candidate_create",
+        "params": {
+          "tenant_id": {
+            "template": "{{params.rows.object.tenant_id}}"
+          },
+          "object_id": {
+            "template": "{{blocks.id.outputs.value}}"
+          },
+          "deadline": {
+            "template": "{{params.rows.claim.lease_until}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "reserved": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "reserved": {
+        "const": true
+      }
+    },
+    "required": [
+      "reserved"
+    ],
+    "additionalProperties": false
+  }
+}

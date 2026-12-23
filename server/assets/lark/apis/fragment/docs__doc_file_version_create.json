@@ -1,0 +1,361 @@
+{
+  "schemaVersion": 2,
+  "module": "docs",
+  "uuid": "docs__doc_file_version_create",
+  "fragment": true,
+  "params": [
+    "body",
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "body": {
+        "type": "object",
+        "properties": {
+          "resource_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "object_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "resource_id",
+          "object_id"
+        ],
+        "additionalProperties": false
+      },
+      "key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "body",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "object_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "resource_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "usage": {
+        "type": "string",
+        "enum": [
+          "content",
+          "attachment",
+          "version",
+          "export"
+        ]
+      },
+      "file_version": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "id",
+      "object_id",
+      "resource_id",
+      "usage",
+      "file_version",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "access"
+    },
+    {
+      "uuid": "access",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__access",
+        "params": {
+          "resource_id": {
+            "template": "{{params.body.resource_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "authority"
+    },
+    {
+      "uuid": "authority",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.rank}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ge",
+                "type": "strict",
+                "value": 2
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__request_begin",
+        "params": {
+          "operation": "docFileVersionCreate",
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replayed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "old"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "clock"
+        }
+      ]
+    },
+    {
+      "uuid": "old",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__file_view",
+        "params": {
+          "resource_id": {
+            "template": "{{params.body.resource_id}}"
+          },
+          "resource_pk": {
+            "template": "{{blocks.access.outputs.result.resource.id}}"
+          },
+          "binding_id": {
+            "template": "{{blocks.receipt.outputs.result.result.id}}"
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "docs__files_owner_subject",
+          "params": {
+            "target_id": {
+              "template": "{{params.body.resource_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "save"
+    },
+    {
+      "uuid": "save",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__file_save",
+        "params": {
+          "resource_id": {
+            "template": "{{params.body.resource_id}}"
+          },
+          "resource_pk": {
+            "template": "{{blocks.access.outputs.result.resource.id}}"
+          },
+          "kind": {
+            "template": "{{blocks.access.outputs.result.resource.kind}}"
+          },
+          "version": {
+            "template": "{{blocks.access.outputs.result.resource.row_version}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "operation": "docFileVersionCreate",
+          "usage": "content",
+          "object_id": {
+            "template": "{{params.body.object_id}}"
+          },
+          "restore": false,
+          "binding_id": {
+            "template": "{{params.body.resource_id}}"
+          },
+          "max_bytes": {
+            "template": "{{blocks.access.outputs.result.policy.file_bytes_max}}"
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "docs__files_owner_subject",
+          "params": {
+            "target_id": {
+              "template": "{{params.body.resource_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "result"
+    },
+    {
+      "uuid": "result",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__file_view",
+        "params": {
+          "resource_id": {
+            "template": "{{params.body.resource_id}}"
+          },
+          "resource_pk": {
+            "template": "{{blocks.access.outputs.result.resource.id}}"
+          },
+          "binding_id": {
+            "template": "{{blocks.save.outputs.result.id}}"
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "docs__files_owner_subject",
+          "params": {
+            "target_id": {
+              "template": "{{params.body.resource_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__request_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "result": {
+            "id": {
+              "template": "{{blocks.save.outputs.result.id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 3
+  },
+  "responses": {
+    "old": {
+      "template": "{{blocks.old.outputs.result}}"
+    },
+    "finish": {
+      "template": "{{blocks.result.outputs.result}}"
+    }
+  }
+}

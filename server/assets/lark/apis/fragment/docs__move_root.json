@@ -1,0 +1,500 @@
+{
+  "schemaVersion": 2,
+  "module": "docs",
+  "uuid": "docs__move_root",
+  "fragment": true,
+  "params": [
+    "id",
+    "space_id",
+    "target",
+    {
+      "key": "parent_id"
+    },
+    "sources"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "space_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "target": {
+        "type": "object"
+      },
+      "parent_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "sources": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "maxItems": 100,
+        "minItems": 1,
+        "uniqueItems": true
+      }
+    },
+    "required": [
+      "id",
+      "space_id",
+      "target",
+      "parent_id",
+      "sources"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "resource"
+    },
+    {
+      "uuid": "resource",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_resource",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "managed_resource_id",
+          "space_id",
+          "parent_id",
+          "kind",
+          "title",
+          "owner_member_id",
+          "shortcut_target_id",
+          "state",
+          "break_inheritance",
+          "comment_role",
+          "copy_role",
+          "download_role",
+          "external_allowed",
+          "trashed_at",
+          "trash_batch",
+          "original_parent_id",
+          "purge_after",
+          "current_file_version",
+          "row_version",
+          "created_at",
+          "updated_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "active",
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "resource_exists"
+    },
+    {
+      "uuid": "resource_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.resource.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "PREVIEW_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "space"
+    },
+    {
+      "uuid": "space",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.resource.outputs.data.space_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{params.space_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "subtree"
+    },
+    {
+      "uuid": "subtree",
+      "functionName": "treeQuery",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_resource",
+        "startIds": [
+          {
+            "template": "{{blocks.resource.outputs.data.id}}"
+          }
+        ],
+        "fields": [
+          "id",
+          "public_id",
+          "row_version",
+          "parent_id",
+          "space_id",
+          "state",
+          "managed_resource_id",
+          "trash_batch",
+          "original_parent_id",
+          "purge_after",
+          "kind"
+        ],
+        "direction": "descendants",
+        "maxDepth": 20,
+        "maxNodes": 1000
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "locks"
+    },
+    {
+      "uuid": "locks",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.subtree.outputs.datas}}",
+          "processors": [
+            {
+              "processor": "array_filter",
+              "param": {
+                "required": [
+                  "node"
+                ],
+                "properties": {
+                  "node": {
+                    "properties": {
+                      "state": {
+                        "const": "active"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "processor": "array_sort",
+              "param": {
+                "keys": [
+                  {
+                    "pointer": "/node/id",
+                    "type": "integer",
+                    "direction": "asc"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "maxItems": 1000,
+        "fragmentUuid": "docs__move_node",
+        "params": {
+          "node": {
+            "template": "{{iteration.item}}"
+          },
+          "space_id": {
+            "template": "{{params.space_id}}"
+          },
+          "sources": {
+            "template": "{{params.sources}}"
+          },
+          "target": {
+            "template": "{{params.target}}"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "locks_done",
+          "value": "done",
+          "nextBlock": "profile"
+        }
+      ]
+    },
+    {
+      "uuid": "profile",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__parent_public",
+        "params": {
+          "id": {
+            "template": "{{blocks.resource.outputs.data.parent_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "breaks"
+    },
+    {
+      "uuid": "breaks",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.resource.outputs.data.break_inheritance}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "breaks_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "breaks_no",
+          "value": false,
+          "nextBlock": "same"
+        }
+      ]
+    },
+    {
+      "uuid": "same",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.resource.outputs.data.parent_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{params.target.id}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "same_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "same_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "digest": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "change": {
+        "type": "object",
+        "properties": {
+          "resource_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "from_parent_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to_parent_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "permission_change": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "resource_id",
+          "from_parent_id",
+          "to_parent_id",
+          "permission_change"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "id",
+      "version",
+      "digest",
+      "change"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "breaks_yes": {
+      "id": {
+        "template": "{{blocks.resource.outputs.data.id}}"
+      },
+      "version": {
+        "template": "{{blocks.resource.outputs.data.row_version}}"
+      },
+      "digest": {
+        "template": "{{blocks.locks.outputs.results}}",
+        "processors": [
+          "canonical_json",
+          {
+            "processor": "digest",
+            "param": "hex"
+          }
+        ]
+      },
+      "change": {
+        "resource_id": {
+          "template": "{{blocks.resource.outputs.data.public_id}}"
+        },
+        "from_parent_id": {
+          "template": "{{blocks.profile.outputs.result.id}}"
+        },
+        "to_parent_id": {
+          "template": "{{params.parent_id}}"
+        },
+        "permission_change": "已中断继承，保留资源直接授权。"
+      }
+    },
+    "same_yes": {
+      "id": {
+        "template": "{{blocks.resource.outputs.data.id}}"
+      },
+      "version": {
+        "template": "{{blocks.resource.outputs.data.row_version}}"
+      },
+      "digest": {
+        "template": "{{blocks.locks.outputs.results}}",
+        "processors": [
+          "canonical_json",
+          {
+            "processor": "digest",
+            "param": "hex"
+          }
+        ]
+      },
+      "change": {
+        "resource_id": {
+          "template": "{{blocks.resource.outputs.data.public_id}}"
+        },
+        "from_parent_id": {
+          "template": "{{blocks.profile.outputs.result.id}}"
+        },
+        "to_parent_id": {
+          "template": "{{params.parent_id}}"
+        },
+        "permission_change": "父级未变，继承权限不变。"
+      }
+    },
+    "same_no": {
+      "id": {
+        "template": "{{blocks.resource.outputs.data.id}}"
+      },
+      "version": {
+        "template": "{{blocks.resource.outputs.data.row_version}}"
+      },
+      "digest": {
+        "template": "{{blocks.locks.outputs.results}}",
+        "processors": [
+          "canonical_json",
+          {
+            "processor": "digest",
+            "param": "hex"
+          }
+        ]
+      },
+      "change": {
+        "resource_id": {
+          "template": "{{blocks.resource.outputs.data.public_id}}"
+        },
+        "from_parent_id": {
+          "template": "{{blocks.profile.outputs.result.id}}"
+        },
+        "to_parent_id": {
+          "template": "{{params.parent_id}}"
+        },
+        "permission_change": "移除原父级路径的继承权限，改用目标路径的继承权限，直接授权保留。"
+      }
+    }
+  }
+}

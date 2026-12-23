@@ -1,0 +1,786 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__receipts_get",
+  "fragment": true,
+  "params": [
+    "message_id",
+    {
+      "key": "cursor"
+    },
+    "limit"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "message_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "cursor": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 4096
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      }
+    },
+    "required": [
+      "message_id",
+      "cursor",
+      "limit"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "locate"
+    },
+    {
+      "uuid": "locate",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__message_locate",
+        "params": {
+          "message_id": {
+            "template": "{{params.message_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "facts"
+    },
+    {
+      "uuid": "facts",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__conversation_read_lock",
+        "params": {
+          "conversation_id": {
+            "template": "{{blocks.locate.outputs.result.conversation_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "visible"
+    },
+    {
+      "uuid": "visible",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__message_visibility",
+        "params": {
+          "message_id": {
+            "template": "{{params.message_id}}"
+          },
+          "conversation_id": {
+            "template": "{{blocks.facts.outputs.result.conversation.id}}"
+          },
+          "actor_id": {
+            "template": "{{blocks.facts.outputs.result.actor.id}}"
+          },
+          "history_from_seq": {
+            "template": "{{blocks.facts.outputs.result.epoch.history_from_seq}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "retention_days": {
+            "template": "{{blocks.facts.outputs.result.policy.retention_days}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "active"
+    },
+    {
+      "uuid": "active",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.visible.outputs.result.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "active"
+              }
+            }
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "sender"
+    },
+    {
+      "uuid": "sender",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.visible.outputs.result.message.sender_participant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.facts.outputs.result.actor.id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "cursor"
+    },
+    {
+      "uuid": "cursor",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__receipts_cursor_open",
+        "params": {
+          "conversation_id": {
+            "template": "{{blocks.locate.outputs.result.conversation_id}}"
+          },
+          "membership_version": {
+            "template": "{{blocks.facts.outputs.result.actor.membership_version}}"
+          },
+          "member_set_version": {
+            "template": "{{blocks.facts.outputs.result.conversation.member_set_version}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "message_id": {
+            "template": "{{params.message_id}}"
+          },
+          "query": {
+            "template": "{{params}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "readers"
+    },
+    {
+      "uuid": "readers",
+      "functionName": "aggregate",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_membership_epoch",
+        "metrics": [
+          {
+            "operation": "count",
+            "as": "n"
+          }
+        ],
+        "exists": [
+          {
+            "table": "feishu_admin.msg_read_range",
+            "localFields": [
+              "conversation_id",
+              "participant_id",
+              "membership_version"
+            ],
+            "foreignFields": [
+              "conversation_id",
+              "participant_id",
+              "membership_version"
+            ],
+            "conditions": [
+              {
+                "group": false,
+                "fieldName": "start_seq",
+                "fieldValue": {
+                  "template": "{{blocks.visible.outputs.result.message.seq}}"
+                },
+                "conditionType": "LE"
+              },
+              {
+                "group": false,
+                "fieldName": "end_seq",
+                "fieldValue": {
+                  "template": "{{blocks.visible.outputs.result.message.seq}}"
+                },
+                "conditionType": "GE"
+              }
+            ]
+          }
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{blocks.facts.outputs.result.conversation.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "participant_id",
+            "fieldValue": {
+              "template": "{{blocks.visible.outputs.result.message.sender_participant_id}}"
+            },
+            "conditionType": "NEQ"
+          },
+          {
+            "group": false,
+            "fieldName": "valid_from_version",
+            "fieldValue": {
+              "template": "{{blocks.visible.outputs.result.message.member_set_version}}"
+            },
+            "conditionType": "LE"
+          },
+          {
+            "group": true,
+            "groupType": "OR",
+            "groups": [
+              {
+                "group": false,
+                "fieldName": "valid_to_version",
+                "fieldValue": null,
+                "conditionType": "ISNULL"
+              },
+              {
+                "group": false,
+                "fieldName": "valid_to_version",
+                "fieldValue": {
+                  "template": "{{blocks.visible.outputs.result.message.member_set_version}}"
+                },
+                "conditionType": "GT"
+              }
+            ]
+          }
+        ]
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "delivered"
+    },
+    {
+      "uuid": "delivered",
+      "functionName": "aggregate",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_membership_epoch",
+        "metrics": [
+          {
+            "operation": "count",
+            "as": "n"
+          }
+        ],
+        "exists": [
+          {
+            "table": "feishu_admin.msg_device_cursor",
+            "localFields": [
+              "conversation_id",
+              "participant_id",
+              "membership_version"
+            ],
+            "foreignFields": [
+              "conversation_id",
+              "participant_id",
+              "membership_version"
+            ],
+            "conditions": [
+              {
+                "group": false,
+                "fieldName": "delivered_event_seq",
+                "fieldValue": {
+                  "template": "{{blocks.visible.outputs.result.message.created_event_seq}}"
+                },
+                "conditionType": "GE"
+              }
+            ]
+          }
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{blocks.facts.outputs.result.conversation.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "participant_id",
+            "fieldValue": {
+              "template": "{{blocks.visible.outputs.result.message.sender_participant_id}}"
+            },
+            "conditionType": "NEQ"
+          },
+          {
+            "group": false,
+            "fieldName": "valid_from_version",
+            "fieldValue": {
+              "template": "{{blocks.visible.outputs.result.message.member_set_version}}"
+            },
+            "conditionType": "LE"
+          },
+          {
+            "group": true,
+            "groupType": "OR",
+            "groups": [
+              {
+                "group": false,
+                "fieldName": "valid_to_version",
+                "fieldValue": null,
+                "conditionType": "ISNULL"
+              },
+              {
+                "group": false,
+                "fieldName": "valid_to_version",
+                "fieldValue": {
+                  "template": "{{blocks.visible.outputs.result.message.member_set_version}}"
+                },
+                "conditionType": "GT"
+              }
+            ]
+          }
+        ]
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "page"
+    },
+    {
+      "uuid": "page",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_membership_epoch",
+        "fields": [
+          "id",
+          "participant_id",
+          "membership_version"
+        ],
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "DESC"
+          }
+        ],
+        "page": 1,
+        "pageSize": {
+          "template": "{{params.limit}}"
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{blocks.facts.outputs.result.conversation.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "participant_id",
+            "fieldValue": {
+              "template": "{{blocks.visible.outputs.result.message.sender_participant_id}}"
+            },
+            "conditionType": "NEQ"
+          },
+          {
+            "group": false,
+            "fieldName": "valid_from_version",
+            "fieldValue": {
+              "template": "{{blocks.visible.outputs.result.message.member_set_version}}"
+            },
+            "conditionType": "LE"
+          },
+          {
+            "group": true,
+            "groupType": "OR",
+            "groups": [
+              {
+                "group": false,
+                "fieldName": "valid_to_version",
+                "fieldValue": null,
+                "conditionType": "ISNULL"
+              },
+              {
+                "group": false,
+                "fieldName": "valid_to_version",
+                "fieldValue": {
+                  "template": "{{blocks.visible.outputs.result.message.member_set_version}}"
+                },
+                "conditionType": "GT"
+              }
+            ]
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.cursor.outputs.result.before}}"
+            },
+            "conditionType": "LT"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "hasNextPage"
+      ],
+      "nextBlock": "names"
+    },
+    {
+      "uuid": "names",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.page.outputs.datas}}"
+        },
+        "fragmentUuid": "messenger__receipt_reader",
+        "params": {
+          "epoch": {
+            "template": "{{iteration.item}}"
+          },
+          "conversation_id": {
+            "template": "{{blocks.locate.outputs.result.conversation_id}}"
+          },
+          "conversation_pk": {
+            "template": "{{blocks.facts.outputs.result.conversation.id}}"
+          },
+          "seq": {
+            "template": "{{blocks.visible.outputs.result.message.seq}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "names_done",
+          "value": "done",
+          "nextBlock": "more"
+        }
+      ]
+    },
+    {
+      "uuid": "more",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.page.outputs.hasNextPage}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "more_yes",
+          "value": true,
+          "nextBlock": "next"
+        },
+        {
+          "uuid": "more_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "next",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__receipts_cursor_seal",
+        "params": {
+          "conversation_id": {
+            "template": "{{blocks.locate.outputs.result.conversation_id}}"
+          },
+          "membership_version": {
+            "template": "{{blocks.facts.outputs.result.actor.membership_version}}"
+          },
+          "member_set_version": {
+            "template": "{{blocks.facts.outputs.result.conversation.member_set_version}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "message_id": {
+            "template": "{{params.message_id}}"
+          },
+          "rows": {
+            "template": "{{blocks.page.outputs.datas}}",
+            "processors": [
+              {
+                "processor": "array_slice",
+                "param": [
+                  {
+                    "template": "{{blocks.page.outputs.datas.length}}",
+                    "processors": [
+                      {
+                        "processor": "integer_add",
+                        "param": -1
+                      }
+                    ]
+                  },
+                  1
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "message_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "recipient_count": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "delivered_count": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "read_count": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "readers": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "tenant_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "member_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "display_name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "tenant_id",
+            "member_id",
+            "display_name"
+          ],
+          "additionalProperties": false
+        },
+        "minItems": 0,
+        "maxItems": 100
+      },
+      "as_of_event_seq": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,18})$"
+      },
+      "next_cursor": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 4096
+      }
+    },
+    "required": [
+      "message_id",
+      "recipient_count",
+      "delivered_count",
+      "read_count",
+      "readers",
+      "as_of_event_seq",
+      "next_cursor"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "more_no": {
+      "message_id": {
+        "template": "{{params.message_id}}"
+      },
+      "recipient_count": {
+        "template": "{{blocks.visible.outputs.result.message.recipient_count}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      },
+      "read_count": {
+        "template": "{{blocks.readers.outputs.datas[0].n}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      },
+      "delivered_count": {
+        "template": "{{blocks.delivered.outputs.datas[0].n}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      },
+      "as_of_event_seq": {
+        "template": "{{blocks.facts.outputs.result.conversation.next_event_seq}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": {
+              "representation": "int64",
+              "addend": "-1"
+            }
+          }
+        ]
+      },
+      "readers": {
+        "template": "{{blocks.names.outputs.results}}",
+        "processors": [
+          {
+            "processor": "array_map",
+            "param": "/items"
+          },
+          "array_flatten"
+        ]
+      },
+      "next_cursor": null
+    },
+    "next": {
+      "message_id": {
+        "template": "{{params.message_id}}"
+      },
+      "recipient_count": {
+        "template": "{{blocks.visible.outputs.result.message.recipient_count}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      },
+      "read_count": {
+        "template": "{{blocks.readers.outputs.datas[0].n}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      },
+      "delivered_count": {
+        "template": "{{blocks.delivered.outputs.datas[0].n}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      },
+      "as_of_event_seq": {
+        "template": "{{blocks.facts.outputs.result.conversation.next_event_seq}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": {
+              "representation": "int64",
+              "addend": "-1"
+            }
+          }
+        ]
+      },
+      "readers": {
+        "template": "{{blocks.names.outputs.results}}",
+        "processors": [
+          {
+            "processor": "array_map",
+            "param": "/items"
+          },
+          "array_flatten"
+        ]
+      },
+      "next_cursor": {
+        "template": "{{blocks.next.outputs.result.cursor}}"
+      }
+    }
+  }
+}

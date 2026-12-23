@@ -1,0 +1,380 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__recovery_list",
+  "fragment": true,
+  "params": [
+    {
+      "key": "cursor"
+    },
+    "limit",
+    {
+      "key": "status"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "cursor": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 1024
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "status": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          "submitted",
+          "under_review",
+          "approved",
+          "rejected",
+          null
+        ]
+      }
+    },
+    "required": [
+      "cursor",
+      "limit",
+      "status"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "reviewer"
+    },
+    {
+      "uuid": "reviewer",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_reviewer",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "filter"
+    },
+    {
+      "uuid": "filter",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__recovery_list_filter_hash",
+        "params": {
+          "issuer": {
+            "template": "{{staff.issuer}}"
+          },
+          "subject": {
+            "template": "{{staff.subject}}"
+          },
+          "status": {
+            "template": "{{params.status}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "cursor"
+    },
+    {
+      "uuid": "cursor",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__recovery_list_cursor",
+        "params": {
+          "cursor": {
+            "template": "{{params.cursor}}"
+          },
+          "filter_hash": {
+            "template": "{{blocks.filter.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "provider"
+    },
+    {
+      "uuid": "provider",
+      "functionName": "httpRequest",
+      "inputs": {
+        "targetRef": "lark.auth.recoveryCase",
+        "body": {
+          "operation": "list",
+          "staff": {
+            "issuer": {
+              "template": "{{staff.issuer}}"
+            },
+            "subject": {
+              "template": "{{staff.subject}}"
+            },
+            "session_id": {
+              "template": "{{staff.sessionId}}"
+            },
+            "token_id": {
+              "template": "{{staff.tokenId}}"
+            }
+          },
+          "cursor": {
+            "template": "{{blocks.cursor.outputs.result.value}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          },
+          "status": {
+            "template": "{{params.status}}"
+          }
+        }
+      },
+      "outputs": [
+        "status",
+        "data",
+        "errorCode"
+      ],
+      "nextBlock": "http",
+      "errorNextBlock": "invalid"
+    },
+    {
+      "uuid": "http",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.provider.outputs.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 200
+              }
+            }
+          ]
+        },
+        "code": "TRUSTED_VERIFICATION_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "network"
+    },
+    {
+      "uuid": "network",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.provider.outputs.errorCode}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "TRUSTED_VERIFICATION_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "proof"
+    },
+    {
+      "uuid": "proof",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__recovery_list_response",
+        "params": {
+          "data": {
+            "template": "{{blocks.provider.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "read",
+      "errorNextBlock": "invalid"
+    },
+    {
+      "uuid": "read",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__recovery_list_commit",
+        "params": {
+          "proof": {
+            "template": "{{blocks.proof.outputs.result.proof}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          },
+          "status": {
+            "template": "{{params.status}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "next"
+    },
+    {
+      "uuid": "next",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__recovery_list_cursor_seal",
+        "params": {
+          "provider_cursor": {
+            "template": "{{blocks.proof.outputs.result.proof.next_cursor}}"
+          },
+          "filter_hash": {
+            "template": "{{blocks.filter.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "invalid",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "TRUSTED_VERIFICATION_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "response": {
+    "items": {
+      "template": "{{blocks.read.outputs.result.items}}"
+    },
+    "next_cursor": {
+      "template": "{{blocks.next.outputs.result.value}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "request_id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "公开随机 ID",
+              "example": "00000000-0000-4000-8000-000000000001"
+            },
+            "status": {
+              "type": "string",
+              "description": "公开恢复状态",
+              "enum": [
+                "submitted",
+                "under_review",
+                "approved",
+                "rejected",
+                "fulfilled",
+                "expired"
+              ],
+              "example": "submitted"
+            },
+            "decision_summary": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "description": "允许公开的进度说明",
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "example": "合成测试说明"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "允许公开的进度说明",
+              "example": null
+            },
+            "expires_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "UTC 时间",
+              "example": "2026-11-18T10:00:00Z"
+            },
+            "allowed_action": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "description": "审批允许动作",
+                  "enum": [
+                    "reset_password",
+                    "replace_phone",
+                    "replace_email",
+                    "reset_mfa",
+                    "emergency_login"
+                  ],
+                  "example": "reset_password"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "审批允许动作",
+              "example": null
+            },
+            "row_version": {
+              "type": "integer",
+              "description": "提交前读取的 row_version，不匹配返回 409",
+              "minimum": 1,
+              "maximum": 2147483647,
+              "example": 1
+            }
+          },
+          "required": [
+            "request_id",
+            "status",
+            "decision_summary",
+            "expires_at",
+            "allowed_action",
+            "row_version"
+          ],
+          "additionalProperties": false,
+          "description": ""
+        },
+        "maxItems": 100
+      },
+      "next_cursor": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 1024
+      }
+    },
+    "required": [
+      "items",
+      "next_cursor"
+    ],
+    "additionalProperties": false
+  }
+}

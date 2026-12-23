@@ -1,0 +1,244 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__policy_read_member",
+  "fragment": true,
+  "params": [
+    "scope_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "scope_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "scope_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "selectors"
+    },
+    {
+      "uuid": "selectors",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.scope_member",
+        "fields": [
+          "target_id",
+          "effect"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "scope_id",
+            "fieldValue": {
+              "template": "{{params.scope_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "selectors_bounded"
+    },
+    {
+      "uuid": "selectors_bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.selectors.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "includes"
+    },
+    {
+      "uuid": "includes",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__policy_any",
+        "params": {
+          "matches": {
+            "template": "{{blocks.selectors.outputs.datas}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "effect": {
+                      "const": "exclude"
+                    }
+                  },
+                  "required": [
+                    "effect"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "no_excludes"
+    },
+    {
+      "uuid": "no_excludes",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.includes.outputs.result.matched}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "public"
+    },
+    {
+      "uuid": "public",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.selectors.outputs.datas}}"
+        },
+        "fragmentUuid": "organization__policy_public_member",
+        "params": {
+          "target_id": {
+            "template": "{{iteration.item.target_id}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "public_done",
+          "value": "done",
+          "nextBlock": "done"
+        }
+      ]
+    },
+    {
+      "uuid": "done",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__policy_binding_public_member",
+        "params": {
+          "rows": {
+            "template": "{{blocks.selectors.outputs.datas}}"
+          },
+          "ids": {
+            "template": "{{blocks.public.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_map",
+                "param": "/id"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "subject_kind": {
+      "template": "{{blocks.done.outputs.result.subject_kind}}"
+    },
+    "subject_ids": {
+      "template": "{{blocks.done.outputs.result.subject_ids}}"
+    },
+    "include_descendants": {
+      "template": "{{blocks.done.outputs.result.include_descendants}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "subject_kind": {
+        "type": "string",
+        "description": "作用层级",
+        "enum": [
+          "tenant",
+          "department",
+          "group",
+          "member"
+        ],
+        "example": "tenant"
+      },
+      "subject_ids": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "description": "既有组织公开 ID",
+          "minLength": 1,
+          "maxLength": 100,
+          "example": "member-qa"
+        },
+        "description": "空数组仅允许 tenant；其他层级至少一项",
+        "maxItems": 100
+      },
+      "include_descendants": {
+        "type": "boolean",
+        "description": "仅部门可包含后代",
+        "example": true
+      }
+    },
+    "required": [
+      "subject_kind",
+      "subject_ids",
+      "include_descendants"
+    ],
+    "additionalProperties": false,
+    "description": ""
+  }
+}

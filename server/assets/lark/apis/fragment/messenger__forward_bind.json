@@ -1,0 +1,283 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__forward_bind",
+  "fragment": true,
+  "params": [
+    "binding",
+    "target_id",
+    "target_pk",
+    "target_tenant",
+    "actor",
+    "message_id",
+    "message_pk",
+    "ordinal"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "binding": {
+        "type": "object"
+      },
+      "target_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "target_pk": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "target_tenant": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "actor": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "message_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "message_pk": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "ordinal": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "binding",
+      "target_id",
+      "target_pk",
+      "target_tenant",
+      "actor",
+      "message_id",
+      "message_pk",
+      "ordinal"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "reference"
+    },
+    {
+      "uuid": "reference",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "copy"
+    },
+    {
+      "uuid": "copy",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "bound"
+    },
+    {
+      "uuid": "bound",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__messenger_forward_reference",
+        "params": {
+          "binding": {
+            "template": "{{params.binding}}"
+          },
+          "message_id": {
+            "template": "{{params.message_id}}"
+          },
+          "reference_id": {
+            "template": "{{blocks.reference.outputs.value}}"
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "messenger__message_owner_subject",
+          "params": {
+            "conversation_id": {
+              "template": "{{params.target_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "copy_upload"
+    },
+    {
+      "uuid": "copy_upload",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_upload",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.copy.outputs.value}}"
+          },
+          "owner_tenant_id": {
+            "template": "{{params.target_tenant}}"
+          },
+          "conversation_id": {
+            "template": "{{params.target_pk}}"
+          },
+          "uploader_participant_id": {
+            "template": "{{params.actor}}"
+          },
+          "state": "attached",
+          "file_name": {
+            "template": "{{params.binding.meta.file_name}}"
+          },
+          "mime_type": {
+            "template": "{{params.binding.meta.mime_type}}"
+          },
+          "size_bytes": {
+            "template": "{{params.binding.meta.size_bytes}}"
+          },
+          "sha256": {
+            "template": "{{params.binding.meta.sha256}}"
+          },
+          "storage_key": {
+            "template": "{{params.binding.meta.storage_key}}"
+          },
+          "expires_at": {
+            "template": "{{params.binding.meta.expires_at}}"
+          },
+          "media_kind": {
+            "template": "{{params.binding.meta.media_kind}}"
+          },
+          "duration_ms": {
+            "template": "{{params.binding.meta.duration_ms}}"
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "upload"
+    },
+    {
+      "uuid": "upload",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_upload",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{blocks.copy.outputs.value}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{params.target_pk}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "attached",
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "upload_found"
+    },
+    {
+      "uuid": "upload_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.upload.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FORWARD_SOURCE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "attach"
+    },
+    {
+      "uuid": "attach",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_attachment",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{params.binding.binding_id}}"
+          },
+          "owner_tenant_id": {
+            "template": "{{params.target_tenant}}"
+          },
+          "conversation_id": {
+            "template": "{{params.target_pk}}"
+          },
+          "message_id": {
+            "template": "{{params.message_pk}}"
+          },
+          "upload_id": {
+            "template": "{{blocks.upload.outputs.data.id}}"
+          },
+          "stored_object_id": {
+            "template": "{{params.binding.stored_object_id}}"
+          },
+          "ordinal": {
+            "template": "{{params.ordinal}}"
+          },
+          "state": "available"
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "attached": {
+        "const": true
+      }
+    },
+    "required": [
+      "attached"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "attached": true
+  }
+}

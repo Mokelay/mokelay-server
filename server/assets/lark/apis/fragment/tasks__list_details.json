@@ -1,0 +1,604 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__list_details",
+  "fragment": true,
+  "params": [
+    "access"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "access": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "owner_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "row_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "acl_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "role": {
+            "enum": [
+              "owner",
+              "editor",
+              "viewer"
+            ]
+          },
+          "can_edit": {
+            "type": "boolean"
+          },
+          "row": {
+            "type": "object"
+          },
+          "facts": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "tenant_id",
+          "id",
+          "owner_member_id",
+          "row_version",
+          "acl_version",
+          "role",
+          "can_edit",
+          "row",
+          "facts"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "access"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "owner"
+    },
+    {
+      "uuid": "owner",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.access.tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{subject.tenantId}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "LIST_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "groups"
+    },
+    {
+      "uuid": "groups",
+      "functionName": "list",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_group",
+        "fields": [
+          "public_id",
+          "name",
+          "position",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "list_id",
+            "fieldValue": {
+              "template": "{{params.access.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "orderBy": [
+          {
+            "fieldName": "position",
+            "direction": "ASC"
+          },
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 101
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "bounded"
+    },
+    {
+      "uuid": "bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.groups.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "integer",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "mapped"
+    },
+    {
+      "uuid": "mapped",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.groups.outputs.datas}}"
+        },
+        "maxItems": 100,
+        "fragmentUuid": "tasks__list_group_project",
+        "params": {
+          "row": {
+            "template": "{{iteration.item}}"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "mapped_done",
+          "value": "done",
+          "nextBlock": "dependencies"
+        }
+      ]
+    },
+    {
+      "uuid": "dependencies",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_dependency",
+        "fields": [
+          "public_id",
+          "lag_days",
+          "row_version"
+        ],
+        "relations": [
+          {
+            "type": "inner",
+            "table": "feishu_admin.task_item",
+            "alias": "pred",
+            "localField": "predecessor_id",
+            "foreignField": "id",
+            "fields": [
+              {
+                "field": "public_id",
+                "as": "predecessor"
+              }
+            ]
+          },
+          {
+            "type": "inner",
+            "table": "feishu_admin.task_item",
+            "alias": "succ",
+            "localField": "successor_id",
+            "foreignField": "id",
+            "fields": [
+              {
+                "field": "public_id",
+                "as": "successor"
+              }
+            ]
+          }
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "list_id",
+            "fieldValue": {
+              "template": "{{params.access.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "pred.deleted_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          },
+          {
+            "group": false,
+            "fieldName": "succ.deleted_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "hasNextPage"
+      ],
+      "nextBlock": "complete"
+    },
+    {
+      "uuid": "complete",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.dependencies.outputs.hasNextPage}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "edges"
+    },
+    {
+      "uuid": "edges",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.dependencies.outputs.datas}}"
+        },
+        "maxItems": 100,
+        "fragmentUuid": "tasks__list_dependency_project",
+        "params": {
+          "row": {
+            "template": "{{iteration.item}}"
+          },
+          "list_id": {
+            "template": "{{params.access.row.public_id}}"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "edges_done",
+          "value": "done",
+          "nextBlock": "assemble"
+        }
+      ]
+    },
+    {
+      "uuid": "assemble",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.access.owner_member_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{subject.memberId}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "LIST_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "owner_tenant_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 100
+      },
+      "description": {
+        "type": "string",
+        "maxLength": 1000
+      },
+      "owner": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "member_id": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "tenant_id",
+          "member_id"
+        ]
+      },
+      "archived": {
+        "type": "boolean"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "acl_version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "capabilities": {
+        "type": "object",
+        "properties": {
+          "can_read": {
+            "type": "boolean"
+          },
+          "can_comment": {
+            "type": "boolean"
+          },
+          "can_edit": {
+            "type": "boolean"
+          },
+          "can_complete": {
+            "type": "boolean"
+          },
+          "can_delete": {
+            "type": "boolean"
+          },
+          "can_share": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "can_read",
+          "can_comment",
+          "can_edit",
+          "can_complete",
+          "can_delete",
+          "can_share"
+        ]
+      },
+      "groups": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "position": {
+              "type": "number"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "name",
+            "position",
+            "version"
+          ]
+        },
+        "maxItems": 100
+      },
+      "dependencies": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "list_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "predecessor_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "successor_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "lag_days": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 365
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "list_id",
+            "predecessor_id",
+            "successor_id",
+            "lag_days",
+            "version"
+          ]
+        },
+        "maxItems": 100
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "owner_tenant_id",
+      "name",
+      "description",
+      "owner",
+      "archived",
+      "version",
+      "acl_version",
+      "capabilities"
+    ]
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "id": {
+      "template": "{{params.access.row.public_id}}"
+    },
+    "owner_tenant_id": {
+      "template": "{{params.access.facts.tenant_public_id}}"
+    },
+    "name": {
+      "template": "{{params.access.row.name}}"
+    },
+    "description": {
+      "template": "{{params.access.row.description}}"
+    },
+    "archived": {
+      "template": "{{params.access.row.archived_at}}",
+      "processors": [
+        "not_null"
+      ]
+    },
+    "version": {
+      "template": "{{params.access.row_version}}",
+      "processors": [
+        {
+          "processor": "integer_add",
+          "param": 0
+        }
+      ]
+    },
+    "acl_version": {
+      "template": "{{params.access.acl_version}}",
+      "processors": [
+        {
+          "processor": "integer_add",
+          "param": 0
+        }
+      ]
+    },
+    "owner": {
+      "tenant_id": {
+        "template": "{{params.access.facts.tenant_public_id}}"
+      },
+      "member_id": {
+        "template": "{{params.access.facts.owner_public_id}}"
+      }
+    },
+    "capabilities": {
+      "can_read": true,
+      "can_comment": false,
+      "can_edit": {
+        "template": "{{params.access.can_edit}}"
+      },
+      "can_complete": false,
+      "can_delete": {
+        "template": "{{params.access.role}}",
+        "processors": [
+          {
+            "processor": "compare",
+            "param": {
+              "type": "strict",
+              "operator": "eq",
+              "value": "owner"
+            }
+          }
+        ]
+      },
+      "can_share": {
+        "template": "{{params.access.can_edit}}"
+      }
+    },
+    "groups": {
+      "template": "{{blocks.mapped.outputs.results}}"
+    },
+    "dependencies": {
+      "template": "{{blocks.edges.outputs.results}}"
+    }
+  }
+}

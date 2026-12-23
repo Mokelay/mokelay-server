@@ -1,0 +1,411 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__push_prepare",
+  "fragment": true,
+  "params": [
+    "payload"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "notification_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "event_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "participant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "membership_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "binding_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "binding_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "delivery_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "notification_id",
+          "event_id",
+          "conversation_id",
+          "participant_id",
+          "membership_version",
+          "member_id",
+          "binding_id",
+          "binding_version",
+          "delivery_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "phase"
+    },
+    {
+      "uuid": "phase",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{job.phase}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "prepare"
+              }
+            }
+          ]
+        },
+        "code": "PUSH_SOURCE_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "lookup"
+    },
+    {
+      "uuid": "lookup",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__push_target",
+        "params": {
+          "payload": {
+            "template": "{{params.payload}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "allowed"
+    },
+    {
+      "uuid": "allowed",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.lookup.outputs.result.target}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "allowed_yes",
+          "value": true,
+          "nextBlock": "open"
+        },
+        {
+          "uuid": "allowed_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "open",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "credentialRef": "lark.messenger.push.v1",
+        "operation": "decrypt",
+        "data": {
+          "template": "{{blocks.lookup.outputs.result.target.token_ciphertext}}"
+        },
+        "aad": {
+          "template": "lark.push.v1:{{identity.tenantId}}:{{blocks.lookup.outputs.result.target.member_id}}:{{blocks.lookup.outputs.result.target.device_id}}:{{blocks.lookup.outputs.result.target.context_id}}:{{blocks.lookup.outputs.result.target.provider}}:{{blocks.lookup.outputs.result.target.environment}}"
+        }
+      },
+      "outputs": [
+        "value",
+        "valid"
+      ],
+      "nextBlock": "authentic"
+    },
+    {
+      "uuid": "authentic",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.open.outputs.valid}}"
+        },
+        "code": "PUSH_TARGET_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "deliver"
+    },
+    {
+      "uuid": "deliver",
+      "functionName": "httpRequest",
+      "inputs": {
+        "targetRef": {
+          "template": "lark.push:{{blocks.lookup.outputs.result.target.provider}}:{{blocks.lookup.outputs.result.target.environment}}"
+        },
+        "idempotencyKey": {
+          "template": "{{params.payload.delivery_id}}"
+        },
+        "body": {
+          "delivery_id": {
+            "template": "{{params.payload.delivery_id}}"
+          },
+          "token": {
+            "template": "{{blocks.open.outputs.value}}"
+          },
+          "kind": "sync"
+        }
+      },
+      "outputs": [
+        "status",
+        "errorCode",
+        "data"
+      ],
+      "nextBlock": "accepted"
+    },
+    {
+      "uuid": "accepted",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.deliver.outputs.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 202
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "accepted_yes",
+          "value": true,
+          "nextBlock": "echo"
+        },
+        {
+          "uuid": "accepted_no",
+          "value": false,
+          "nextBlock": "rejected"
+        }
+      ]
+    },
+    {
+      "uuid": "rejected",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.deliver.outputs.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 410
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "rejected_yes",
+          "value": true,
+          "nextBlock": "echo_rejected"
+        },
+        {
+          "uuid": "rejected_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "echo_rejected",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.deliver.outputs.data.delivery_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{params.payload.delivery_id}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "echo_rejected_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "echo_rejected_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "echo",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.deliver.outputs.data.delivery_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{params.payload.delivery_id}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "echo_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "echo_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "result": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "enum": [
+              "accepted",
+              "skipped",
+              "retry",
+              "invalid_token"
+            ]
+          },
+          "delivery_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "state",
+          "delivery_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "result"
+    ],
+    "additionalProperties": false
+  },
+  "responses": {
+    "allowed_no": {
+      "result": {
+        "state": "skipped",
+        "delivery_id": {
+          "template": "{{params.payload.delivery_id}}"
+        }
+      }
+    },
+    "echo_yes": {
+      "result": {
+        "state": "accepted",
+        "delivery_id": {
+          "template": "{{params.payload.delivery_id}}"
+        }
+      }
+    },
+    "echo_no": {
+      "result": {
+        "state": "retry",
+        "delivery_id": {
+          "template": "{{params.payload.delivery_id}}"
+        }
+      }
+    },
+    "rejected_no": {
+      "result": {
+        "state": "retry",
+        "delivery_id": {
+          "template": "{{params.payload.delivery_id}}"
+        }
+      }
+    },
+    "echo_rejected_no": {
+      "result": {
+        "state": "retry",
+        "delivery_id": {
+          "template": "{{params.payload.delivery_id}}"
+        }
+      }
+    },
+    "echo_rejected_yes": {
+      "result": {
+        "state": "invalid_token",
+        "delivery_id": {
+          "template": "{{params.payload.delivery_id}}"
+        }
+      }
+    }
+  }
+}

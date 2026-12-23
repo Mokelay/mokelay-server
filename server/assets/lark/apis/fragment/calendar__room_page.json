@@ -1,0 +1,289 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__room_page",
+  "fragment": true,
+  "params": [
+    "scope",
+    "items",
+    "filters",
+    {
+      "key": "cursor"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "scope": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        },
+        "maxItems": 1000
+      },
+      "filters": {
+        "type": "object"
+      },
+      "cursor": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 2048
+      }
+    },
+    "required": [
+      "scope",
+      "items",
+      "filters",
+      "cursor"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        },
+        "maxItems": 200
+      },
+      "next_cursor": {
+        "type": "string"
+      },
+      "total_visible": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "items",
+      "next_cursor",
+      "total_visible"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "hash"
+    },
+    {
+      "uuid": "hash",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__command_filter_hash",
+        "params": {
+          "scope": {
+            "template": "{{params.scope}}"
+          },
+          "items": {
+            "template": "{{params.items}}"
+          },
+          "filters": {
+            "template": "{{params.filters}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "offset"
+    },
+    {
+      "uuid": "offset",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__command_offset",
+        "params": {
+          "scope": {
+            "template": "{{params.scope}}"
+          },
+          "filter_hash": {
+            "template": "{{blocks.hash.outputs.result.hash}}"
+          },
+          "cursor": {
+            "template": "{{params.cursor}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "slice"
+    },
+    {
+      "uuid": "slice",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{params.items}}",
+          "processors": [
+            {
+              "processor": "array_slice",
+              "param": [
+                {
+                  "template": "{{blocks.offset.outputs.result.offset}}"
+                },
+                200
+              ]
+            }
+          ]
+        },
+        "fragmentUuid": "calendar__command_page_item",
+        "params": {
+          "item": {
+            "value": {
+              "template": "{{iteration.item}}"
+            }
+          },
+          "index": {
+            "template": "{{iteration.index}}"
+          },
+          "limit": {
+            "template": "{{params.filters.limit}}"
+          }
+        },
+        "maxItems": 200
+      },
+      "nodes": [
+        {
+          "uuid": "slice_done",
+          "value": "done",
+          "nextBlock": "more"
+        }
+      ]
+    },
+    {
+      "uuid": "more",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.offset.outputs.result.offset}}",
+          "processors": [
+            {
+              "processor": "integer_add",
+              "param": {
+                "template": "{{params.filters.limit}}"
+              }
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.items.length}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "more_yes",
+          "value": true,
+          "nextBlock": "seal"
+        },
+        {
+          "uuid": "more_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "seal",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__cursor_seal",
+        "params": {
+          "scope": {
+            "template": "{{params.scope}}"
+          },
+          "filter_hash": {
+            "template": "{{blocks.hash.outputs.result.hash}}"
+          },
+          "position": {
+            "offset": {
+              "template": "{{blocks.offset.outputs.result.offset}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": {
+                    "template": "{{params.filters.limit}}"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "more_no": {
+      "items": {
+        "template": "{{blocks.slice.outputs.results}}",
+        "processors": [
+          {
+            "processor": "array_map",
+            "param": "/value"
+          },
+          {
+            "processor": "array_filter",
+            "param": {
+              "type": "object"
+            }
+          }
+        ]
+      },
+      "total_visible": {
+        "template": "{{params.items.length}}"
+      },
+      "next_cursor": ""
+    },
+    "seal": {
+      "items": {
+        "template": "{{blocks.slice.outputs.results}}",
+        "processors": [
+          {
+            "processor": "array_map",
+            "param": "/value"
+          },
+          {
+            "processor": "array_filter",
+            "param": {
+              "type": "object"
+            }
+          }
+        ]
+      },
+      "total_visible": {
+        "template": "{{params.items.length}}"
+      },
+      "next_cursor": {
+        "template": "{{blocks.seal.outputs.result.cursor}}"
+      }
+    }
+  }
+}

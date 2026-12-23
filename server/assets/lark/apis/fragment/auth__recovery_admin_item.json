@@ -1,0 +1,217 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__recovery_admin_item",
+  "fragment": true,
+  "params": [
+    "account_id",
+    "last_verified_at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "account_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "last_verified_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "account_id",
+      "last_verified_at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "account"
+    },
+    {
+      "uuid": "account",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account",
+        "fields": [
+          "id",
+          "public_id",
+          "member_id",
+          "status",
+          "mfa_enabled"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.account_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.account.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "permission"
+    },
+    {
+      "uuid": "permission",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__member_permission",
+        "params": {
+          "actor_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "member_id": {
+            "template": "{{blocks.account.outputs.data.member_id}}"
+          },
+          "permission": "auth.policy.read"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "visible"
+    },
+    {
+      "uuid": "visible",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.permission.outputs.result.allowed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "visible_yes",
+          "value": true,
+          "nextBlock": "status"
+        },
+        {
+          "uuid": "visible_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "status",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__recovery_admin_status",
+        "params": {
+          "account": {
+            "template": "{{blocks.account.outputs.data}}"
+          },
+          "last_verified_at": {
+            "template": "{{params.last_verified_at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "visible_no": {
+      "visible": false,
+      "entry": null
+    },
+    "status": {
+      "visible": true,
+      "entry": {
+        "account_id": {
+          "template": "{{blocks.account.outputs.data.public_id}}"
+        },
+        "usable": {
+          "template": "{{blocks.status.outputs.result.usable}}"
+        },
+        "reason_code": {
+          "template": "{{blocks.status.outputs.result.reason_code}}"
+        }
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "visible": {
+        "type": "boolean"
+      },
+      "entry": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "account_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "usable": {
+                "type": "boolean"
+              },
+              "reason_code": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  null,
+                  "ACCOUNT_RESTRICTED",
+                  "MEMBER_RESTRICTED",
+                  "ADMIN_ACCESS_DENIED",
+                  "MFA_REQUIRED",
+                  "RECOVERY_ADMIN_NOT_VERIFIED"
+                ]
+              }
+            },
+            "required": [
+              "account_id",
+              "usable",
+              "reason_code"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "visible",
+      "entry"
+    ],
+    "additionalProperties": false
+  }
+}

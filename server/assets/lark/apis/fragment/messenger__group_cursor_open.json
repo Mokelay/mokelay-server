@@ -1,0 +1,220 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__group_cursor_open",
+  "fragment": true,
+  "params": [
+    "limit",
+    "at",
+    "query",
+    "conversation_id",
+    "membership_version",
+    "member_set_version"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "query": {
+        "type": "object"
+      },
+      "conversation_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "membership_version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "member_set_version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      }
+    },
+    "required": [
+      "limit",
+      "at",
+      "query",
+      "conversation_id",
+      "membership_version",
+      "member_set_version"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "before": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      }
+    },
+    "required": [
+      "before"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "present"
+    },
+    {
+      "uuid": "present",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.query.cursor}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "present_yes",
+          "value": true,
+          "nextBlock": "decrypt"
+        },
+        {
+          "uuid": "present_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "decrypt",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "decrypt",
+        "credentialRef": "lark.messenger.cursor",
+        "data": {
+          "template": "{{params.query.cursor}}"
+        },
+        "aad": {
+          "template": "messenger.memberList.v1:{{identity.tenantPublicId}}:{{identity.memberPublicId}}:{{identity.accountPublicId}}:{{identity.sessionPublicId}}:{{params.conversation_id}}:{{params.membership_version}}:{{params.member_set_version}}:{{params.limit}}"
+        }
+      },
+      "outputs": [
+        "value",
+        "valid"
+      ],
+      "nextBlock": "valid"
+    },
+    {
+      "uuid": "valid",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.decrypt.outputs.valid}}"
+        },
+        "code": "CURSOR_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "claims"
+    },
+    {
+      "uuid": "claims",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__snapshot_cursor_claims",
+        "params": {
+          "value": {
+            "template": "{{blocks.decrypt.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "errorNextBlock": "invalid",
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.claims.outputs.result.claims.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{params.at}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "CURSOR_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "same_session"
+    },
+    {
+      "uuid": "same_session",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.claims.outputs.result.claims.snapshot_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{identity.sessionPublicId}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "CURSOR_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "invalid",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "CURSOR_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "present_no": {
+      "before": "9223372036854775807"
+    },
+    "same_session": {
+      "before": {
+        "template": "{{blocks.claims.outputs.result.claims.after}}"
+      }
+    },
+    "invalid": {
+      "before": "1"
+    }
+  }
+}

@@ -1,0 +1,371 @@
+{
+  "schemaVersion": 2,
+  "module": "docs",
+  "uuid": "docs__create_parent",
+  "fragment": true,
+  "params": [
+    "space",
+    {
+      "key": "parent_id"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "space": {
+        "type": "object"
+      },
+      "parent_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "space",
+      "parent_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "root"
+    },
+    {
+      "uuid": "root",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.parent_id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "root_yes",
+          "value": true,
+          "nextBlock": "access"
+        },
+        {
+          "uuid": "root_no",
+          "value": false,
+          "nextBlock": "role"
+        }
+      ]
+    },
+    {
+      "uuid": "role",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__space_role",
+        "params": {
+          "space": {
+            "template": "{{params.space}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "required"
+    },
+    {
+      "uuid": "required",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__files_role_rank",
+        "params": {
+          "role": {
+            "template": "{{params.space.create_role}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "authorized"
+    },
+    {
+      "uuid": "authorized",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.role.outputs.result.rank}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ge",
+                "type": "integer",
+                "value": {
+                  "template": "{{blocks.required.outputs.result.rank}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "access",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__access",
+        "params": {
+          "resource_id": {
+            "template": "{{params.parent_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "rank"
+    },
+    {
+      "uuid": "rank",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.rank}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ge",
+                "type": "integer",
+                "value": 2
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "same_tenant"
+    },
+    {
+      "uuid": "same_tenant",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.resource.tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{identity.tenantId}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "same_space"
+    },
+    {
+      "uuid": "same_space",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.resource.space_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{params.space.id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "folder"
+    },
+    {
+      "uuid": "folder",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.access.outputs.result.resource.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "folder"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "folder_yes",
+          "value": true,
+          "nextBlock": "ancestors"
+        },
+        {
+          "uuid": "folder_no",
+          "value": false,
+          "nextBlock": "document"
+        }
+      ]
+    },
+    {
+      "uuid": "document",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.resource.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "document"
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "ancestors"
+    },
+    {
+      "uuid": "ancestors",
+      "functionName": "treeQuery",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_resource",
+        "startIds": [
+          {
+            "template": "{{blocks.access.outputs.result.resource.id}}"
+          }
+        ],
+        "fields": [
+          "id",
+          "public_id",
+          "parent_id"
+        ],
+        "direction": "ancestors",
+        "maxDepth": 20,
+        "maxNodes": 1000
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "depth"
+    },
+    {
+      "uuid": "depth",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.ancestors.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "integer",
+                "value": 20
+              }
+            }
+          ]
+        },
+        "code": "TREE_DEPTH_LIMIT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "managed_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "depth": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      }
+    },
+    "required": [
+      "id",
+      "managed_id",
+      "depth"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "authorized": {
+      "id": null,
+      "managed_id": null,
+      "depth": 0
+    },
+    "depth": {
+      "id": {
+        "template": "{{blocks.access.outputs.result.resource.id}}"
+      },
+      "managed_id": {
+        "template": "{{blocks.access.outputs.result.resource.managed_resource_id}}"
+      },
+      "depth": {
+        "template": "{{blocks.ancestors.outputs.datas.length}}"
+      }
+    }
+  }
+}

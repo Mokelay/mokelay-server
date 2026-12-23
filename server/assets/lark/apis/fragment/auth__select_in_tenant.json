@@ -1,0 +1,642 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__select_in_tenant",
+  "fragment": true,
+  "params": [
+    "flow_id",
+    "candidate",
+    "replay"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "flow_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "candidate": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "tenant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "public_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "pending",
+              "restricted"
+            ]
+          }
+        },
+        "required": [
+          "account_id",
+          "tenant_id",
+          "member_id",
+          "public_id",
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "replay": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "flow_id",
+      "candidate",
+      "replay"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "flow"
+    },
+    {
+      "uuid": "flow",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow",
+        "fields": [
+          "id",
+          "public_id",
+          "intent",
+          "state",
+          "next_action",
+          "expires_at",
+          "first_factor_method",
+          "first_factor_at",
+          "mfa_at",
+          "proof_version",
+          "proved_identifier_id",
+          "source_context_id",
+          "target_tenant_id",
+          "target_account_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.flow_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "browser_session_id",
+            "fieldValue": {
+              "template": "{{browser.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "visible"
+    },
+    {
+      "uuid": "visible",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FLOW_NOT_VISIBLE"
+      },
+      "outputs": [],
+      "nextBlock": "source"
+    },
+    {
+      "uuid": "source",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.flow.outputs.data.source_context_id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "source_yes",
+          "value": true,
+          "nextBlock": "identity"
+        },
+        {
+          "uuid": "source_no",
+          "value": false,
+          "nextBlock": "replay"
+        }
+      ]
+    },
+    {
+      "uuid": "identity",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{identity}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "UNAUTHENTICATED"
+      },
+      "outputs": [],
+      "nextBlock": "actor"
+    },
+    {
+      "uuid": "actor",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.source_context_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{identity.sessionPublicId}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "UNAUTHENTICATED"
+      },
+      "outputs": [],
+      "nextBlock": "same_actor"
+    },
+    {
+      "uuid": "same_actor",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.candidate.account_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{identity.accountId}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "ACCOUNT_OUTSIDE_PROOF"
+      },
+      "outputs": [],
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "same_selection"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "changed"
+        }
+      ]
+    },
+    {
+      "uuid": "same_selection",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.target_account_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.candidate.account_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "IDEMPOTENCY_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "assess"
+    },
+    {
+      "uuid": "assess",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__assess_selected",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "candidate": {
+            "template": "{{params.candidate}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "save"
+    },
+    {
+      "uuid": "changed",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.flow.outputs.data.target_account_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.candidate.account_id}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "changed_yes",
+          "value": true,
+          "nextBlock": "clear_mfa"
+        },
+        {
+          "uuid": "changed_no",
+          "value": false,
+          "nextBlock": "assess"
+        }
+      ]
+    },
+    {
+      "uuid": "clear_mfa",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow",
+        "fields": {
+          "mfa_at": null,
+          "proof_version": {
+            "template": "{{blocks.flow.outputs.data.proof_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.flow.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "assess"
+    },
+    {
+      "uuid": "save",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow",
+        "fields": {
+          "target_tenant_id": {
+            "template": "{{params.candidate.tenant_id}}"
+          },
+          "target_account_id": {
+            "template": "{{params.candidate.account_id}}"
+          },
+          "state": {
+            "template": "{{blocks.assess.outputs.result.decision.state}}"
+          },
+          "next_action": {
+            "template": "{{blocks.assess.outputs.result.decision.next_action}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.flow.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "result"
+    },
+    {
+      "uuid": "result",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__flow_result",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "flow_id": {
+      "template": "{{blocks.result.outputs.result.flow_id}}"
+    },
+    "intent": {
+      "template": "{{blocks.result.outputs.result.intent}}"
+    },
+    "state": {
+      "template": "{{blocks.result.outputs.result.state}}"
+    },
+    "next_action": {
+      "template": "{{blocks.result.outputs.result.next_action}}"
+    },
+    "expires_at": {
+      "template": "{{blocks.result.outputs.result.expires_at}}"
+    },
+    "target_account_id": {
+      "template": "{{blocks.result.outputs.result.target_account_id}}"
+    },
+    "action_context": {
+      "allowed_methods": {
+        "template": "{{blocks.assess.outputs.result.methods}}"
+      },
+      "required_factors": {
+        "template": "{{blocks.assess.outputs.result.decision.required_factors}}"
+      },
+      "challenge_id": null,
+      "support_path": null,
+      "recovery_batch_id": {
+        "template": "{{blocks.assess.outputs.result.recovery_batch_id}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "flow_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "公开随机 ID",
+        "example": "00000000-0000-4000-8000-000000000001"
+      },
+      "intent": {
+        "type": "string",
+        "description": "流程用途",
+        "enum": [
+          "login",
+          "register",
+          "join",
+          "admin",
+          "reset",
+          "change_binding",
+          "mfa_enroll",
+          "step_up",
+          "recovery"
+        ],
+        "example": "login"
+      },
+      "state": {
+        "type": "string",
+        "description": "服务端状态",
+        "enum": [
+          "started",
+          "channel_verified",
+          "account_selected",
+          "factor_required",
+          "ready",
+          "completed",
+          "cancelled",
+          "blocked",
+          "expired"
+        ],
+        "example": "started"
+      },
+      "next_action": {
+        "type": "string",
+        "description": "服务端下一步",
+        "enum": [
+          "ENTER_OTP",
+          "SELECT_ACCOUNT",
+          "CREATE_OR_JOIN",
+          "SET_PASSWORD",
+          "ENROLL_MFA",
+          "VERIFY_MFA",
+          "WAIT_APPROVAL",
+          "ACK_RECOVERY_CODES",
+          "COMPLETE",
+          "BLOCKED"
+        ],
+        "example": "ENTER_OTP"
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "流程到期，默认 600 秒",
+        "example": "2026-11-18T10:00:00Z"
+      },
+      "target_account_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid",
+            "description": "公开随机 ID",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "公开随机 ID",
+        "example": null
+      },
+      "action_context": {
+        "type": "object",
+        "properties": {
+          "allowed_methods": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "可用方式",
+              "enum": [
+                "password",
+                "phone_otp",
+                "email_otp",
+                "sso",
+                "qr"
+              ],
+              "example": "password"
+            },
+            "description": "允许切换的方法",
+            "maxItems": 5
+          },
+          "challenge_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "当前 OTP 挑战",
+                "example": "00000000-0000-4000-8000-000000000001"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前 OTP 挑战",
+            "example": null
+          },
+          "required_factors": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "后续要求",
+              "enum": [
+                "password",
+                "channel",
+                "totp",
+                "recovery_code",
+                "trusted_sso"
+              ],
+              "example": "password"
+            },
+            "description": "因子要求",
+            "maxItems": 3
+          },
+          "support_path": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "受信站内帮助路径",
+                "minLength": 1,
+                "maxLength": 1024,
+                "example": "/help/account"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "受信站内帮助路径",
+            "example": null
+          },
+          "recovery_batch_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "等待确认恢复码时返回当前批次，仅为引用，不能查询明文",
+                "example": "00000000-0000-4000-8000-000000000001"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "等待确认恢复码时返回当前批次，仅为引用，不能查询明文",
+            "example": null
+          }
+        },
+        "required": [
+          "allowed_methods",
+          "challenge_id",
+          "required_factors",
+          "support_path",
+          "recovery_batch_id"
+        ],
+        "additionalProperties": false,
+        "description": "按 next_action 返回相关字段；无关字段为空或空数组。不能用于声明因子已通过。"
+      }
+    },
+    "required": [
+      "flow_id",
+      "intent",
+      "state",
+      "next_action",
+      "expires_at",
+      "target_account_id",
+      "action_context"
+    ],
+    "additionalProperties": false,
+    "description": ""
+  }
+}

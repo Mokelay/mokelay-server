@@ -1,0 +1,334 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__sso_cleanup_commit",
+  "fragment": true,
+  "params": [
+    "payload",
+    "prepared"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "transaction_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "transaction_id"
+        ],
+        "additionalProperties": false
+      },
+      "prepared": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "enum": [
+              "deleted",
+              "skip",
+              "wait",
+              "failed"
+            ]
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "state",
+          "reference"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload",
+      "prepared"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "state"
+    },
+    {
+      "uuid": "state",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.prepared.state}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "state_skip",
+          "value": "skip",
+          "nextBlock": null
+        },
+        {
+          "uuid": "state_wait",
+          "value": "wait",
+          "nextBlock": null
+        },
+        {
+          "uuid": "state_failed",
+          "value": "failed",
+          "nextBlock": null
+        },
+        {
+          "uuid": "state_deleted",
+          "value": "deleted",
+          "nextBlock": "transaction"
+        },
+        {
+          "uuid": "state_default",
+          "type": "DEFAULT",
+          "nextBlock": "invalid"
+        }
+      ]
+    },
+    {
+      "uuid": "invalid",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "VAULT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "transaction",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.sso_auth_transaction",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "status",
+          "pkce_verifier_ref",
+          "expires_at",
+          "cleanup_completed_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.transaction_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.transaction.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "SSO_TRANSACTION_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "reference"
+    },
+    {
+      "uuid": "reference",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.transaction.outputs.data.pkce_verifier_ref}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.prepared.reference}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VAULT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "expired"
+    },
+    {
+      "uuid": "expired",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.transaction.outputs.data.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.value}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "SSO_TRANSACTION_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "complete"
+    },
+    {
+      "uuid": "complete",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.sso_auth_transaction",
+        "fields": {
+          "cleanup_completed_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.transaction.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "cleanup_completed_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "state_skip": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "state_wait": {
+      "job": {
+        "state": "retry",
+        "code": "SSO_NOT_EXPIRED",
+        "delaySeconds": 30
+      }
+    },
+    "state_failed": {
+      "job": {
+        "state": "retry",
+        "code": "VAULT_UNAVAILABLE",
+        "delaySeconds": 2
+      }
+    },
+    "invalid": {
+      "job": {
+        "state": "retry",
+        "code": "VAULT_UNAVAILABLE",
+        "delaySeconds": 2
+      }
+    },
+    "complete": {
+      "job": {
+        "state": "success"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "job": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "const": "success"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "const": "retry"
+              },
+              "code": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Z0-9_]{0,99}$"
+              },
+              "delaySeconds": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 3600
+              }
+            },
+            "required": [
+              "state",
+              "code",
+              "delaySeconds"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "required": [
+      "job"
+    ],
+    "additionalProperties": false
+  }
+}

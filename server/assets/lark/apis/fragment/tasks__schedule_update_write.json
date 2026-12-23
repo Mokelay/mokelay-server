@@ -1,0 +1,573 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__schedule_update_write",
+  "fragment": true,
+  "params": [
+    "task",
+    "body",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "task": {
+        "type": "object"
+      },
+      "body": {
+        "type": "object"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "task",
+      "body",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": [
+      "id",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "owned"
+    },
+    {
+      "uuid": "owned",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.task.tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{subject.tenantId}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "schedule"
+    },
+    {
+      "uuid": "schedule",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__command_schedule",
+        "params": {
+          "schedule": {
+            "template": "{{params.body.schedule}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clear"
+    },
+    {
+      "uuid": "clear",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.body.schedule.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "none"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "clear_yes",
+          "value": true,
+          "nextBlock": "not_milestone"
+        },
+        {
+          "uuid": "clear_no",
+          "value": false,
+          "nextBlock": "write"
+        }
+      ]
+    },
+    {
+      "uuid": "not_milestone",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.task.milestone}}",
+          "processors": [
+            "boolean_value",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "INVALID_SCHEDULE"
+      },
+      "outputs": [],
+      "nextBlock": "series"
+    },
+    {
+      "uuid": "series",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_occurrence",
+        "fields": [
+          "id"
+        ],
+        "page": 1,
+        "pageSize": 1,
+        "relations": [
+          {
+            "table": "feishu_admin.task_series",
+            "alias": "s",
+            "type": "inner",
+            "localField": "series_id",
+            "foreignField": "id",
+            "fields": [
+              {
+                "field": "id",
+                "as": "series"
+              }
+            ]
+          }
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "task_id",
+            "fieldValue": {
+              "template": "{{params.task.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "detached_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          },
+          {
+            "group": false,
+            "fieldName": "s.stopped_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ]
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "independent"
+    },
+    {
+      "uuid": "independent",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.series.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 0
+              }
+            }
+          ]
+        },
+        "code": "INVALID_SCHEDULE"
+      },
+      "outputs": [],
+      "nextBlock": "write"
+    },
+    {
+      "uuid": "write",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_item",
+        "fields": {
+          "schedule_version": {
+            "template": "{{params.task.schedule_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "schedule_kind": {
+            "template": "{{params.body.schedule.kind}}"
+          },
+          "timezone": {
+            "template": "{{params.body.schedule.timezone}}"
+          },
+          "start_date": {
+            "template": "{{blocks.schedule.outputs.result.schedule.start_date}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  null,
+                  "missing"
+                ]
+              }
+            ]
+          },
+          "start_at": {
+            "template": "{{blocks.schedule.outputs.result.schedule.start_at}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  null,
+                  "missing"
+                ]
+              }
+            ]
+          },
+          "due_date": {
+            "template": "{{blocks.schedule.outputs.result.schedule.due_date}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  null,
+                  "missing"
+                ]
+              }
+            ]
+          },
+          "due_at": {
+            "template": "{{blocks.schedule.outputs.result.schedule.due_at}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  null,
+                  "missing"
+                ]
+              }
+            ]
+          },
+          "updated_at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "increments": {
+          "row_version": "1"
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.task.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.task.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "write_one"
+    },
+    {
+      "uuid": "write_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.write.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "cancel"
+    },
+    {
+      "uuid": "cancel",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__command_cancel_task_reminders",
+        "params": {
+          "task_id": {
+            "template": "{{params.task.id}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "updated"
+    },
+    {
+      "uuid": "updated",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_item",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "creator_tenant_id",
+          "creator_member_id",
+          "title",
+          "description_ast",
+          "state",
+          "completion_mode",
+          "parent_id",
+          "schedule_kind",
+          "timezone",
+          "start_date",
+          "due_date",
+          "start_at",
+          "due_at",
+          "schedule_version",
+          "milestone",
+          "completed_at",
+          "deleted_at",
+          "row_version",
+          "created_at",
+          "updated_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.task.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "updated_present"
+    },
+    {
+      "uuid": "updated_present",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.updated.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "TASK_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "recipients"
+    },
+    {
+      "uuid": "recipients",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__command_effective_assignments",
+        "params": {
+          "task_id": {
+            "template": "{{params.task.id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "reminders"
+    },
+    {
+      "uuid": "reminders",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.recipients.outputs.result.rows}}"
+        },
+        "fragmentUuid": "tasks__command_remind",
+        "params": {
+          "task": {
+            "template": "{{blocks.updated.outputs.data}}"
+          },
+          "assignee": {
+            "template": "{{iteration.item}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "reminders_done",
+          "value": "done",
+          "nextBlock": "record"
+        }
+      ]
+    },
+    {
+      "uuid": "record",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__command_record",
+        "params": {
+          "task_id": {
+            "template": "{{params.task.id}}"
+          },
+          "list_id": null,
+          "public_id": {
+            "template": "{{params.task.public_id}}"
+          },
+          "actor": {
+            "tenant_id": {
+              "template": "{{identity.tenantId}}"
+            },
+            "member_id": {
+              "template": "{{identity.memberId}}"
+            },
+            "reason": "user"
+          },
+          "action": "scheduleUpdate",
+          "changes": {
+            "version": {
+              "template": "{{params.task.row_version}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": 0
+                },
+                {
+                  "processor": "integer_add",
+                  "param": 1
+                }
+              ]
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "id": {
+      "template": "{{params.task.public_id}}"
+    },
+    "version": {
+      "template": "{{params.task.row_version}}",
+      "processors": [
+        {
+          "processor": "integer_add",
+          "param": 0
+        },
+        {
+          "processor": "integer_add",
+          "param": 1
+        }
+      ]
+    }
+  }
+}

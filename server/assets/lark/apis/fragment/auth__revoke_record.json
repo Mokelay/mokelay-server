@@ -1,0 +1,225 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__revoke_record",
+  "fragment": true,
+  "params": [
+    "session",
+    "at",
+    "account_public_id",
+    "receipt_scope",
+    "request_hash"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "session": {
+        "type": "object"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "account_public_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "receipt_scope": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "request_hash": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      }
+    },
+    "required": [
+      "session",
+      "at",
+      "account_public_id",
+      "receipt_scope",
+      "request_hash"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "revoke"
+    },
+    {
+      "uuid": "revoke",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__revoke_session_family",
+        "params": {
+          "session_id": {
+            "template": "{{params.session.id}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          },
+          "reason": "logout"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_session_event",
+        "params": {
+          "account_id": {
+            "template": "{{params.account_public_id}}"
+          },
+          "context_id": {
+            "template": "{{params.session.public_id}}"
+          },
+          "event_type": "session.revoked",
+          "outcome": "success",
+          "at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "this_browser"
+    },
+    {
+      "uuid": "this_browser",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.session.browser_session_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{browser.id}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "this_browser_yes",
+          "value": true,
+          "nextBlock": "clear_receipt"
+        },
+        {
+          "uuid": "this_browser_no",
+          "value": false,
+          "nextBlock": "remote_receipt"
+        }
+      ]
+    },
+    {
+      "uuid": "clear_receipt",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_idempotency",
+        "idField": "idempotency_key",
+        "fields": {
+          "scope_hash": {
+            "template": "{{params.receipt_scope}}"
+          },
+          "idempotency_key": {
+            "template": "{{params.session.public_id}}"
+          },
+          "request_hash": {
+            "template": "{{params.request_hash}}"
+          },
+          "status": "succeeded",
+          "result_public_id": {
+            "template": "{{params.session.public_id}}"
+          },
+          "expires_at": {
+            "template": "{{params.at}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": 86400
+              }
+            ]
+          },
+          "result_type": "clear_cookie"
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "remote_receipt",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_idempotency",
+        "idField": "idempotency_key",
+        "fields": {
+          "scope_hash": {
+            "template": "{{params.receipt_scope}}"
+          },
+          "idempotency_key": {
+            "template": "{{params.session.public_id}}"
+          },
+          "request_hash": {
+            "template": "{{params.request_hash}}"
+          },
+          "status": "succeeded",
+          "result_public_id": {
+            "template": "{{params.session.public_id}}"
+          },
+          "expires_at": {
+            "template": "{{params.at}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": 86400
+              }
+            ]
+          },
+          "result_type": "remote_session"
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "revoked": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "revoked": {
+        "const": true
+      }
+    },
+    "required": [
+      "revoked"
+    ],
+    "additionalProperties": false
+  }
+}

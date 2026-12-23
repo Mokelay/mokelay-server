@@ -1,0 +1,516 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__offboarding_bookings",
+  "fragment": true,
+  "params": [
+    "parties",
+    "cursor"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "parties": {
+        "type": "object",
+        "properties": {
+          "offboarding_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "transfer_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "from_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "to_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "actor_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "offboarding_id",
+          "transfer_id",
+          "from_member_id",
+          "to_member_id",
+          "actor_member_id"
+        ],
+        "additionalProperties": false
+      },
+      "cursor": {
+        "type": "object",
+        "properties": {
+          "phase": {
+            "enum": [
+              "calendars",
+              "events",
+              "bookings",
+              "grants",
+              "subscriptions",
+              "reminders",
+              "notifications"
+            ]
+          },
+          "after_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "event_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "probe": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "phase"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "parties",
+      "cursor"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "reference"
+    },
+    {
+      "uuid": "reference",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_event",
+        "fields": [
+          "calendar_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.cursor.event_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.reference.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "calendar"
+    },
+    {
+      "uuid": "calendar",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_calendar",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.reference.outputs.data.calendar_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_event",
+        "fields": [
+          "id",
+          "public_id",
+          "calendar_id",
+          "organizer_member_id",
+          "state",
+          "row_version",
+          "time_kind",
+          "timezone",
+          "start_at",
+          "end_at",
+          "start_date",
+          "end_date"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.cursor.event_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "same_calendar"
+    },
+    {
+      "uuid": "same_calendar",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.event.outputs.data.calendar_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.reference.outputs.data.calendar_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "same_organizer"
+    },
+    {
+      "uuid": "same_organizer",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.event.outputs.data.organizer_member_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": {
+                  "template": "{{params.parties.from_member_id}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "same_organizer_yes",
+          "value": true,
+          "nextBlock": "clock"
+        },
+        {
+          "uuid": "same_organizer_no",
+          "value": false,
+          "nextBlock": "receiver_organizer"
+        }
+      ]
+    },
+    {
+      "uuid": "receiver_organizer",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.event.outputs.data.organizer_member_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": {
+                  "template": "{{params.parties.to_member_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "bookings"
+    },
+    {
+      "uuid": "bookings",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_booking",
+        "fields": [
+          "id",
+          "public_id",
+          "room_id",
+          "state",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "occ.event_id",
+            "fieldValue": {
+              "template": "{{params.cursor.event_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": [
+              "confirmed",
+              "pending_approval"
+            ],
+            "conditionType": "IN"
+          },
+          {
+            "group": false,
+            "fieldName": "end_at",
+            "fieldValue": {
+              "template": "{{blocks.clock.outputs.value}}"
+            },
+            "conditionType": "GT"
+          }
+        ],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "room_id",
+            "direction": "ASC"
+          },
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ],
+        "relations": [
+          {
+            "type": "inner",
+            "table": "feishu_admin.cal_occurrence",
+            "alias": "occ",
+            "localField": "occurrence_id",
+            "foreignField": "id",
+            "fields": []
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "release"
+    },
+    {
+      "uuid": "release",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.bookings.outputs.datas}}"
+        },
+        "fragmentUuid": "calendar__offboarding_release_booking",
+        "params": {
+          "row": {
+            "template": "{{iteration.item}}"
+          },
+          "event": {
+            "template": "{{blocks.event.outputs.data}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          },
+          "parties": {
+            "template": "{{params.parties}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "release_done",
+          "value": "done",
+          "nextBlock": "more"
+        }
+      ]
+    },
+    {
+      "uuid": "more",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.bookings.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "more_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "more_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "more_yes": {
+      "done": false,
+      "cursor": {
+        "template": "{{params.cursor}}"
+      },
+      "processed": {
+        "template": "{{blocks.bookings.outputs.datas.length}}"
+      }
+    },
+    "more_no": {
+      "done": false,
+      "cursor": {
+        "phase": "events",
+        "after_id": {
+          "template": "{{params.cursor.event_id}}"
+        }
+      },
+      "processed": {
+        "template": "{{blocks.bookings.outputs.datas.length}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "done": {
+        "type": "boolean"
+      },
+      "cursor": {
+        "type": "object",
+        "properties": {
+          "phase": {
+            "enum": [
+              "calendars",
+              "events",
+              "bookings",
+              "grants",
+              "subscriptions",
+              "reminders",
+              "notifications"
+            ]
+          },
+          "after_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "event_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "probe": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "phase"
+        ],
+        "additionalProperties": false
+      },
+      "processed": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100
+      }
+    },
+    "required": [
+      "done",
+      "cursor",
+      "processed"
+    ],
+    "additionalProperties": false
+  }
+}

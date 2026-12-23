@@ -1,0 +1,252 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__vault_create",
+  "fragment": true,
+  "params": [
+    "credential",
+    "account_public_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "credential": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "public_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tenant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "tenant_account_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "status": {
+            "type": "string"
+          },
+          "secret_ref": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "enrollment_flow_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "last_used_step": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "tenant_account_id",
+          "status",
+          "secret_ref",
+          "expires_at",
+          "enrollment_flow_id",
+          "last_used_step"
+        ],
+        "additionalProperties": false
+      },
+      "account_public_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "credential",
+      "account_public_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "provider"
+    },
+    {
+      "uuid": "provider",
+      "functionName": "httpRequest",
+      "inputs": {
+        "targetRef": "lark.auth.vaultCreate",
+        "idempotencyKey": {
+          "template": "{{params.credential.public_id}}"
+        },
+        "body": {
+          "reference": {
+            "template": "{{params.credential.secret_ref}}"
+          },
+          "tenant_id": {
+            "template": "{{params.credential.tenant_id}}"
+          },
+          "account_label": {
+            "template": "{{params.account_public_id}}"
+          },
+          "expires_at": {
+            "template": "{{params.credential.expires_at}}"
+          }
+        }
+      },
+      "outputs": [
+        "status",
+        "data",
+        "errorCode"
+      ],
+      "nextBlock": "available",
+      "errorNextBlock": "provider_invalid"
+    },
+    {
+      "uuid": "available",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.provider.outputs.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 201
+              }
+            }
+          ]
+        },
+        "code": "VAULT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "response"
+    },
+    {
+      "uuid": "response",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__vault_created_response",
+        "params": {
+          "data": {
+            "template": "{{blocks.provider.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "reference",
+      "errorNextBlock": "provider_invalid"
+    },
+    {
+      "uuid": "reference",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.response.outputs.result.created.reference}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.credential.secret_ref}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VAULT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.response.outputs.result.created.tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.credential.tenant_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VAULT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "uri"
+    },
+    {
+      "uuid": "uri",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.response.outputs.result.created.otpauth_uri}}",
+          "processors": [
+            {
+              "processor": "regex",
+              "param": [
+                {
+                  "template": "^otpauth://totp/Mokelay:{{params.account_public_id}}\\?secret=[A-Z2-7]{32}&issuer=Mokelay&algorithm=SHA1&digits=6&period=30$"
+                },
+                "test"
+              ]
+            }
+          ]
+        },
+        "code": "VAULT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "provider_invalid",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "VAULT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "response": {
+    "otpauth_uri": {
+      "template": "{{blocks.response.outputs.result.created.otpauth_uri}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "otpauth_uri": {
+        "type": "string",
+        "maxLength": 1024
+      }
+    },
+    "required": [
+      "otpauth_uri"
+    ],
+    "additionalProperties": false
+  }
+}

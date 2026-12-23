@@ -1,0 +1,246 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__discovery_proof_read",
+  "fragment": true,
+  "params": [
+    {
+      "key": "proof"
+    },
+    {
+      "key": "target"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "proof": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048
+      },
+      "target": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "来源租户公开ID",
+            "example": "10000000-0000-4000-8000-000000000001"
+          },
+          "member_id": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "来源租户内不透明成员公开ID",
+            "example": "member-a1"
+          }
+        },
+        "additionalProperties": false,
+        "description": "",
+        "required": [
+          "tenant_id",
+          "member_id"
+        ]
+      }
+    },
+    "required": [
+      "proof",
+      "target"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "decrypt"
+    },
+    {
+      "uuid": "decrypt",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "decrypt",
+        "credentialRef": "lark.contacts.discovery.v1",
+        "data": {
+          "template": "{{params.proof}}"
+        },
+        "aad": {
+          "template": "contacts.discovery.v1:{{identity.tenantPublicId}}:{{identity.accountPublicId}}:{{identity.sessionPublicId}}"
+        }
+      },
+      "outputs": [
+        "value",
+        "valid"
+      ],
+      "nextBlock": "valid"
+    },
+    {
+      "uuid": "valid",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.decrypt.outputs.valid}}"
+        },
+        "code": "CONTACT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "claims"
+    },
+    {
+      "uuid": "claims",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__discovery_proof_claims",
+        "params": {
+          "claims": {
+            "template": "{{blocks.decrypt.outputs.value}}",
+            "processors": [
+              "json_parse"
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.claims.outputs.result.target.tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.target.tenant_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "CONTACT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "member"
+    },
+    {
+      "uuid": "member",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.claims.outputs.result.target.member_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.target.member_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "CONTACT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "fresh"
+    },
+    {
+      "uuid": "fresh",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.claims.outputs.result.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.value}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "CONTACT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "response": {
+    "template": "{{blocks.claims.outputs.result}}"
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "kind": {
+        "enum": [
+          "phone",
+          "email"
+        ]
+      },
+      "lookup": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "auth_hash": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{43}$"
+      },
+      "target": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "来源租户公开ID",
+            "example": "10000000-0000-4000-8000-000000000001"
+          },
+          "member_id": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "来源租户内不透明成员公开ID",
+            "example": "member-a1"
+          }
+        },
+        "additionalProperties": false,
+        "description": "",
+        "required": [
+          "tenant_id",
+          "member_id"
+        ]
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "kind",
+      "lookup",
+      "auth_hash",
+      "target",
+      "expires_at"
+    ],
+    "additionalProperties": false
+  }
+}

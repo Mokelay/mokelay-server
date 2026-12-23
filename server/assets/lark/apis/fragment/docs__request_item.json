@@ -1,0 +1,301 @@
+{
+  "schemaVersion": 2,
+  "module": "docs",
+  "uuid": "docs__request_item",
+  "fragment": true,
+  "params": [
+    "item",
+    "resource_id",
+    "now"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "item": {
+        "type": "object"
+      },
+      "resource_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "now": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "item",
+      "resource_id",
+      "now"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "actor"
+    },
+    {
+      "uuid": "actor",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_docs_request_actor",
+        "fields": [
+          "member_public_id"
+        ],
+        "args": [
+          {
+            "template": "{{params.item.resource_id}}"
+          },
+          {
+            "template": "{{params.item.requester_member_id}}"
+          }
+        ],
+        "limit": 1,
+        "mode": "read"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "requester"
+    },
+    {
+      "uuid": "requester",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.actor.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "pending"
+    },
+    {
+      "uuid": "pending",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.item.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "pending"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "pending_yes",
+          "value": true,
+          "nextBlock": "current"
+        },
+        {
+          "uuid": "pending_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "current",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.item.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "datetime",
+                "operator": "gt",
+                "value": {
+                  "template": "{{params.now}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "current_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "current_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "value": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "resource_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "requester_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "viewer",
+              "editor"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "rejected",
+              "expired"
+            ]
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "resource_id",
+          "requester_id",
+          "role",
+          "state",
+          "expires_at",
+          "version"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "value"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "pending_no": {
+      "value": {
+        "id": {
+          "template": "{{params.item.public_id}}"
+        },
+        "resource_id": {
+          "template": "{{params.resource_id}}"
+        },
+        "requester_id": {
+          "template": "{{blocks.actor.outputs.data.member_public_id}}"
+        },
+        "role": {
+          "template": "{{params.item.requested_role}}"
+        },
+        "state": {
+          "template": "{{params.item.state}}"
+        },
+        "expires_at": {
+          "template": "{{params.item.expires_at}}"
+        },
+        "version": {
+          "template": "{{params.item.row_version}}",
+          "processors": [
+            {
+              "processor": "integer_add",
+              "param": 0
+            }
+          ]
+        }
+      }
+    },
+    "current_yes": {
+      "value": {
+        "id": {
+          "template": "{{params.item.public_id}}"
+        },
+        "resource_id": {
+          "template": "{{params.resource_id}}"
+        },
+        "requester_id": {
+          "template": "{{blocks.actor.outputs.data.member_public_id}}"
+        },
+        "role": {
+          "template": "{{params.item.requested_role}}"
+        },
+        "state": "pending",
+        "expires_at": {
+          "template": "{{params.item.expires_at}}"
+        },
+        "version": {
+          "template": "{{params.item.row_version}}",
+          "processors": [
+            {
+              "processor": "integer_add",
+              "param": 0
+            }
+          ]
+        }
+      }
+    },
+    "current_no": {
+      "value": {
+        "id": {
+          "template": "{{params.item.public_id}}"
+        },
+        "resource_id": {
+          "template": "{{params.resource_id}}"
+        },
+        "requester_id": {
+          "template": "{{blocks.actor.outputs.data.member_public_id}}"
+        },
+        "role": {
+          "template": "{{params.item.requested_role}}"
+        },
+        "state": "expired",
+        "expires_at": {
+          "template": "{{params.item.expires_at}}"
+        },
+        "version": {
+          "template": "{{params.item.row_version}}",
+          "processors": [
+            {
+              "processor": "integer_add",
+              "param": 0
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,989 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__grant_policy_state",
+  "fragment": true,
+  "params": [
+    "flow_id",
+    "purpose",
+    "operation_input",
+    "key",
+    "candidate",
+    "context_id",
+    "auth_level"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "flow_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "purpose": {
+        "const": "policy_publish"
+      },
+      "operation_input": {
+        "type": "object",
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "const": "ADMIN_POLICY_PUBLISH",
+            "description": "唯一操作 ID；要求 purpose=policy_publish",
+            "example": "ADMIN_POLICY_PUBLISH"
+          },
+          "path_parameters": {
+            "type": "object",
+            "properties": {
+              "policy_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "执行接口对应的完整路径参数",
+                "example": "00000000-0000-4000-8000-000000000001"
+              },
+              "version_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "执行接口对应的完整路径参数",
+                "example": "00000000-0000-4000-8000-000000000001"
+              }
+            },
+            "required": [
+              "policy_id",
+              "version_id"
+            ],
+            "additionalProperties": false,
+            "description": ""
+          },
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "expected_version": {
+                "type": "integer",
+                "description": "提交前读取的 row_version，不匹配返回 409",
+                "minimum": 1,
+                "maximum": 2147483647,
+                "example": 1
+              },
+              "preview_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "公开随机 ID",
+                "example": "00000000-0000-4000-8000-000000000001"
+              }
+            },
+            "required": [
+              "expected_version",
+              "preview_id"
+            ],
+            "additionalProperties": false,
+            "description": ""
+          }
+        },
+        "required": [
+          "operation_id",
+          "path_parameters",
+          "parameters"
+        ],
+        "additionalProperties": false,
+        "description": "ADMIN_POLICY_PUBLISH / policy_publish"
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      },
+      "candidate": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "tenant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "public_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "pending",
+              "restricted"
+            ]
+          }
+        },
+        "required": [
+          "account_id",
+          "tenant_id",
+          "member_id",
+          "public_id",
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "context_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "auth_level": {
+        "const": "admin_mfa"
+      }
+    },
+    "required": [
+      "flow_id",
+      "purpose",
+      "operation_input",
+      "key",
+      "candidate",
+      "context_id",
+      "auth_level"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "account"
+    },
+    {
+      "uuid": "account",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account",
+        "fields": [
+          "id",
+          "public_id",
+          "auth_version",
+          "member_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.candidate.account_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "flow"
+    },
+    {
+      "uuid": "flow",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow",
+        "fields": [
+          "id",
+          "public_id",
+          "intent",
+          "state",
+          "source_context_id",
+          "target_account_id",
+          "first_factor_method",
+          "first_factor_at",
+          "mfa_at",
+          "proof_version",
+          "expires_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.flow_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "browser_session_id",
+            "fieldValue": {
+              "template": "{{browser.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "visible"
+    },
+    {
+      "uuid": "visible",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FLOW_NOT_VISIBLE"
+      },
+      "outputs": [],
+      "nextBlock": "target"
+    },
+    {
+      "uuid": "target",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.target_account_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.candidate.account_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "ACCOUNT_OUTSIDE_PROOF"
+      },
+      "outputs": [],
+      "nextBlock": "hash"
+    },
+    {
+      "uuid": "hash",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__grant_payload_hash",
+        "params": {
+          "purpose": {
+            "template": "{{params.purpose}}"
+          },
+          "operation_input": {
+            "template": "{{params.operation_input}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "intent"
+    },
+    {
+      "uuid": "intent",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.intent}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.hash.outputs.result.normalized.intent}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "PURPOSE_MISMATCH"
+      },
+      "outputs": [],
+      "nextBlock": "actor"
+    },
+    {
+      "uuid": "actor",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.source_context_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.context_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "PURPOSE_MISMATCH"
+      },
+      "outputs": [],
+      "nextBlock": "reset"
+    },
+    {
+      "uuid": "reset",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.purpose}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "password_reset"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "reset_yes",
+          "value": true,
+          "nextBlock": "reset_method"
+        },
+        {
+          "uuid": "reset_no",
+          "value": false,
+          "nextBlock": "source_required"
+        }
+      ]
+    },
+    {
+      "uuid": "reset_method",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.first_factor_method}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "otp"
+              }
+            }
+          ]
+        },
+        "code": "PROOF_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "reset_account"
+    },
+    {
+      "uuid": "reset_account",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.operation_input.parameters.account_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.candidate.public_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "PURPOSE_MISMATCH"
+      },
+      "outputs": [],
+      "nextBlock": "reset_flow"
+    },
+    {
+      "uuid": "reset_flow",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.operation_input.parameters.flow_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.flow_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "PURPOSE_MISMATCH"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "source_required",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.source_context_id}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "PROOF_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "binding"
+    },
+    {
+      "uuid": "binding",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.purpose}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "binding_change"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "binding_yes",
+          "value": true,
+          "nextBlock": "binding_flow"
+        },
+        {
+          "uuid": "binding_no",
+          "value": false,
+          "nextBlock": "first"
+        }
+      ]
+    },
+    {
+      "uuid": "binding_flow",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.operation_input.parameters.flow_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.flow_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "PURPOSE_MISMATCH"
+      },
+      "outputs": [],
+      "nextBlock": "first"
+    },
+    {
+      "uuid": "first",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.first_factor_method}}",
+          "processors": [
+            {
+              "processor": "regex",
+              "param": [
+                "^(password|oidc|saml)$",
+                "test"
+              ]
+            }
+          ]
+        },
+        "code": "PROOF_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "fresh"
+    },
+    {
+      "uuid": "fresh",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.first_factor_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.value}}",
+                  "processors": [
+                    {
+                      "processor": "datetime_normalize",
+                      "param": -300
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "PROOF_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "not_future"
+    },
+    {
+      "uuid": "not_future",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.first_factor_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.value}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "PROOF_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.state}}",
+          "processors": [
+            {
+              "processor": "regex",
+              "param": [
+                "^(channel_verified|account_selected|factor_required|ready)$",
+                "test"
+              ]
+            }
+          ]
+        },
+        "code": "INVALID_FLOW_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "not_expired"
+    },
+    {
+      "uuid": "not_expired",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.value}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FLOW_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "assess"
+    },
+    {
+      "uuid": "assess",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__assess_selected",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "candidate": {
+            "template": "{{params.candidate}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "complete"
+    },
+    {
+      "uuid": "complete",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.assess.outputs.result.decision.next_action}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "COMPLETE"
+              }
+            }
+          ]
+        },
+        "code": "MFA_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "admin"
+    },
+    {
+      "uuid": "admin",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.hash.outputs.result.normalized.admin}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "admin_yes",
+          "value": true,
+          "nextBlock": "admin_session"
+        },
+        {
+          "uuid": "admin_no",
+          "value": false,
+          "nextBlock": "proof"
+        }
+      ]
+    },
+    {
+      "uuid": "admin_session",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.auth_level}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "admin_mfa"
+              }
+            }
+          ]
+        },
+        "code": "ADMIN_ACCESS_DENIED"
+      },
+      "outputs": [],
+      "nextBlock": "eligibility"
+    },
+    {
+      "uuid": "eligibility",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__admin_eligibility",
+        "params": {
+          "member_id": {
+            "template": "{{params.candidate.member_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "eligible"
+    },
+    {
+      "uuid": "eligible",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.eligibility.outputs.result.active}}"
+        },
+        "code": "ADMIN_ACCESS_DENIED"
+      },
+      "outputs": [],
+      "nextBlock": "subject"
+    },
+    {
+      "uuid": "subject",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "hmac",
+        "credentialRef": "lark.auth.lookup",
+        "data": {
+          "template": "auth.factor.v1:{{params.flow_id}}:{{params.candidate.account_id}}:{{blocks.account.outputs.data.auth_version}}:{{blocks.flow.outputs.data.proof_version}}"
+        }
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "factors"
+    },
+    {
+      "uuid": "factors",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__flow_factor_facts",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "subject": {
+            "template": "{{blocks.subject.outputs.value}}"
+          },
+          "since": {
+            "template": "{{blocks.flow.outputs.data.first_factor_at}}",
+            "processors": [
+              "datetime_normalize"
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "strong_admin"
+    },
+    {
+      "uuid": "strong_admin",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.factors.outputs.result.totp}}"
+        },
+        "code": "MFA_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "proof"
+    },
+    {
+      "uuid": "proof",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow_account",
+        "fields": [
+          "expires_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "flow_id",
+            "fieldValue": {
+              "template": "{{blocks.flow.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "target_account_id",
+            "fieldValue": {
+              "template": "{{params.candidate.account_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "auth_version",
+            "fieldValue": {
+              "template": "{{blocks.account.outputs.data.auth_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "proof_exists"
+    },
+    {
+      "uuid": "proof_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.proof.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "PROOF_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "proof_expiry"
+    },
+    {
+      "uuid": "proof_expiry",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__earlier_deadline",
+        "params": {
+          "first": {
+            "template": "{{blocks.proof.outputs.data.expires_at}}",
+            "processors": [
+              "datetime_normalize"
+            ]
+          },
+          "second": {
+            "template": "{{blocks.flow.outputs.data.first_factor_at}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": 300
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "expiry"
+    },
+    {
+      "uuid": "expiry",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__earlier_deadline",
+        "params": {
+          "first": {
+            "template": "{{blocks.proof_expiry.outputs.result.value}}"
+          },
+          "second": {
+            "template": "{{blocks.flow.outputs.data.expires_at}}",
+            "processors": [
+              "datetime_normalize"
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "usable"
+    },
+    {
+      "uuid": "usable",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.expiry.outputs.result.value}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.value}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "PROOF_STALE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "payload_hash": {
+      "template": "{{blocks.hash.outputs.result.hash}}"
+    },
+    "account_version": {
+      "template": "{{blocks.account.outputs.data.auth_version}}"
+    },
+    "flow_id": {
+      "template": "{{blocks.flow.outputs.data.id}}"
+    },
+    "source_context_id": {
+      "template": "{{blocks.flow.outputs.data.source_context_id}}"
+    },
+    "expires_at": {
+      "template": "{{blocks.expiry.outputs.result.value}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "payload_hash": {
+        "type": "string"
+      },
+      "account_version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "flow_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "source_context_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "uuid"
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "payload_hash",
+      "account_version",
+      "flow_id",
+      "source_context_id",
+      "expires_at"
+    ],
+    "additionalProperties": false
+  }
+}

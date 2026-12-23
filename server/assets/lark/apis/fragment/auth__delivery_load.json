@@ -1,0 +1,969 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__delivery_load",
+  "fragment": true,
+  "params": [
+    "payload"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "delivery_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "dispatch_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "delivery_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "candidate"
+    },
+    {
+      "uuid": "candidate",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_delivery",
+        "fields": [
+          "id",
+          "flow_id",
+          "challenge_id",
+          "kind"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.delivery_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "visible"
+    },
+    {
+      "uuid": "visible",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.candidate.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "DELIVERY_NOT_VISIBLE"
+      },
+      "outputs": [],
+      "nextBlock": "kind"
+    },
+    {
+      "uuid": "kind",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.candidate.outputs.data.kind}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "kind_otp",
+          "value": "otp",
+          "nextBlock": "flow"
+        },
+        {
+          "uuid": "kind_default",
+          "type": "DEFAULT",
+          "nextBlock": "delivery"
+        }
+      ]
+    },
+    {
+      "uuid": "flow",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow",
+        "fields": [
+          "id",
+          "public_id",
+          "intent",
+          "state",
+          "expires_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.candidate.outputs.data.flow_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "challenge"
+    },
+    {
+      "uuid": "challenge",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_challenge",
+        "fields": [
+          "id",
+          "public_id",
+          "flow_id",
+          "purpose",
+          "status",
+          "expires_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.candidate.outputs.data.challenge_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "delivery"
+    },
+    {
+      "uuid": "delivery",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_delivery",
+        "fields": [
+          "id",
+          "public_id",
+          "event_key",
+          "flow_id",
+          "challenge_id",
+          "kind",
+          "status",
+          "provider",
+          "payload_ciphertext",
+          "key_ref",
+          "attempts",
+          "expires_at",
+          "dispatch_version",
+          "attempt_lease_token",
+          "provider_message_id",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.delivery_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "generation"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_delivery",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.delivery_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": [
+              "queued",
+              "sending",
+              "failed"
+            ],
+            "conditionType": "IN"
+          },
+          {
+            "group": false,
+            "fieldName": "expires_at",
+            "fieldValue": {
+              "template": "{{blocks.clock.outputs.value}}"
+            },
+            "conditionType": "GT"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "live_gate"
+    },
+    {
+      "uuid": "live_gate",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.live.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "live_gate_yes",
+          "value": true,
+          "nextBlock": "check_kind"
+        },
+        {
+          "uuid": "live_gate_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "check_kind",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.candidate.outputs.data.kind}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "check_kind_otp",
+          "value": "otp",
+          "nextBlock": "live_flow"
+        },
+        {
+          "uuid": "check_kind_default",
+          "type": "DEFAULT",
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "live_flow",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.candidate.outputs.data.flow_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": [
+              "completed",
+              "cancelled",
+              "blocked",
+              "expired"
+            ],
+            "conditionType": "NOTIN"
+          },
+          {
+            "group": false,
+            "fieldName": "expires_at",
+            "fieldValue": {
+              "template": "{{blocks.clock.outputs.value}}"
+            },
+            "conditionType": "GT"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "flow_gate"
+    },
+    {
+      "uuid": "flow_gate",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.live_flow.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "flow_gate_yes",
+          "value": true,
+          "nextBlock": "live_challenge"
+        },
+        {
+          "uuid": "flow_gate_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "live_challenge",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_challenge",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.candidate.outputs.data.challenge_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "flow_id",
+            "fieldValue": {
+              "template": "{{blocks.candidate.outputs.data.flow_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": [
+              "pending",
+              "failed",
+              "sent"
+            ],
+            "conditionType": "IN"
+          },
+          {
+            "group": false,
+            "fieldName": "expires_at",
+            "fieldValue": {
+              "template": "{{blocks.clock.outputs.value}}"
+            },
+            "conditionType": "GT"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "challenge_gate"
+    },
+    {
+      "uuid": "challenge_gate",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.live_challenge.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "challenge_gate_yes",
+          "value": true,
+          "nextBlock": "newer"
+        },
+        {
+          "uuid": "challenge_gate_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "newer",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_challenge",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "flow_id",
+            "fieldValue": {
+              "template": "{{blocks.challenge.outputs.data.flow_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "purpose",
+            "fieldValue": {
+              "template": "{{blocks.challenge.outputs.data.purpose}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.challenge.outputs.data.id}}"
+            },
+            "conditionType": "GT"
+          },
+          {
+            "group": false,
+            "fieldName": "sent_at",
+            "fieldValue": null,
+            "conditionType": "NOTNULL"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "newer_gate"
+    },
+    {
+      "uuid": "newer_gate",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.newer.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "newer_gate_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "newer_gate_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "generation",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__delivery_generation",
+        "params": {
+          "payload": {
+            "template": "{{params.payload}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "current",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.generation.outputs.result.value}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.delivery.outputs.data.dispatch_version}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "current_yes",
+          "value": true,
+          "nextBlock": "clock"
+        },
+        {
+          "uuid": "current_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "live_gate_no": {
+      "delivery": {
+        "id": {
+          "template": "{{blocks.delivery.outputs.data.id}}"
+        },
+        "public_id": {
+          "template": "{{blocks.delivery.outputs.data.public_id}}"
+        },
+        "event_key": {
+          "template": "{{blocks.delivery.outputs.data.event_key}}"
+        },
+        "flow_id": {
+          "template": "{{blocks.delivery.outputs.data.flow_id}}"
+        },
+        "challenge_id": {
+          "template": "{{blocks.delivery.outputs.data.challenge_id}}"
+        },
+        "kind": {
+          "template": "{{blocks.delivery.outputs.data.kind}}"
+        },
+        "status": {
+          "template": "{{blocks.delivery.outputs.data.status}}"
+        },
+        "provider": {
+          "template": "{{blocks.delivery.outputs.data.provider}}"
+        },
+        "key_ref": {
+          "template": "{{blocks.delivery.outputs.data.key_ref}}"
+        },
+        "attempts": {
+          "template": "{{blocks.delivery.outputs.data.attempts}}"
+        },
+        "expires_at": {
+          "template": "{{blocks.delivery.outputs.data.expires_at}}"
+        },
+        "dispatch_version": {
+          "template": "{{blocks.delivery.outputs.data.dispatch_version}}"
+        },
+        "attempt_lease_token": {
+          "template": "{{blocks.delivery.outputs.data.attempt_lease_token}}"
+        },
+        "provider_message_id": {
+          "template": "{{blocks.delivery.outputs.data.provider_message_id}}"
+        },
+        "row_version": {
+          "template": "{{blocks.delivery.outputs.data.row_version}}"
+        }
+      },
+      "eligible": false,
+      "ciphertext": null,
+      "current": true
+    },
+    "check_kind_default": {
+      "delivery": {
+        "id": {
+          "template": "{{blocks.delivery.outputs.data.id}}"
+        },
+        "public_id": {
+          "template": "{{blocks.delivery.outputs.data.public_id}}"
+        },
+        "event_key": {
+          "template": "{{blocks.delivery.outputs.data.event_key}}"
+        },
+        "flow_id": {
+          "template": "{{blocks.delivery.outputs.data.flow_id}}"
+        },
+        "challenge_id": {
+          "template": "{{blocks.delivery.outputs.data.challenge_id}}"
+        },
+        "kind": {
+          "template": "{{blocks.delivery.outputs.data.kind}}"
+        },
+        "status": {
+          "template": "{{blocks.delivery.outputs.data.status}}"
+        },
+        "provider": {
+          "template": "{{blocks.delivery.outputs.data.provider}}"
+        },
+        "key_ref": {
+          "template": "{{blocks.delivery.outputs.data.key_ref}}"
+        },
+        "attempts": {
+          "template": "{{blocks.delivery.outputs.data.attempts}}"
+        },
+        "expires_at": {
+          "template": "{{blocks.delivery.outputs.data.expires_at}}"
+        },
+        "dispatch_version": {
+          "template": "{{blocks.delivery.outputs.data.dispatch_version}}"
+        },
+        "attempt_lease_token": {
+          "template": "{{blocks.delivery.outputs.data.attempt_lease_token}}"
+        },
+        "provider_message_id": {
+          "template": "{{blocks.delivery.outputs.data.provider_message_id}}"
+        },
+        "row_version": {
+          "template": "{{blocks.delivery.outputs.data.row_version}}"
+        }
+      },
+      "eligible": true,
+      "ciphertext": {
+        "template": "{{blocks.delivery.outputs.data.payload_ciphertext}}",
+        "processors": [
+          {
+            "processor": "binary_codec",
+            "param": {
+              "from": "bytes",
+              "to": "utf8"
+            }
+          }
+        ]
+      },
+      "current": true
+    },
+    "flow_gate_no": {
+      "delivery": {
+        "id": {
+          "template": "{{blocks.delivery.outputs.data.id}}"
+        },
+        "public_id": {
+          "template": "{{blocks.delivery.outputs.data.public_id}}"
+        },
+        "event_key": {
+          "template": "{{blocks.delivery.outputs.data.event_key}}"
+        },
+        "flow_id": {
+          "template": "{{blocks.delivery.outputs.data.flow_id}}"
+        },
+        "challenge_id": {
+          "template": "{{blocks.delivery.outputs.data.challenge_id}}"
+        },
+        "kind": {
+          "template": "{{blocks.delivery.outputs.data.kind}}"
+        },
+        "status": {
+          "template": "{{blocks.delivery.outputs.data.status}}"
+        },
+        "provider": {
+          "template": "{{blocks.delivery.outputs.data.provider}}"
+        },
+        "key_ref": {
+          "template": "{{blocks.delivery.outputs.data.key_ref}}"
+        },
+        "attempts": {
+          "template": "{{blocks.delivery.outputs.data.attempts}}"
+        },
+        "expires_at": {
+          "template": "{{blocks.delivery.outputs.data.expires_at}}"
+        },
+        "dispatch_version": {
+          "template": "{{blocks.delivery.outputs.data.dispatch_version}}"
+        },
+        "attempt_lease_token": {
+          "template": "{{blocks.delivery.outputs.data.attempt_lease_token}}"
+        },
+        "provider_message_id": {
+          "template": "{{blocks.delivery.outputs.data.provider_message_id}}"
+        },
+        "row_version": {
+          "template": "{{blocks.delivery.outputs.data.row_version}}"
+        }
+      },
+      "eligible": false,
+      "ciphertext": null,
+      "current": true
+    },
+    "challenge_gate_no": {
+      "delivery": {
+        "id": {
+          "template": "{{blocks.delivery.outputs.data.id}}"
+        },
+        "public_id": {
+          "template": "{{blocks.delivery.outputs.data.public_id}}"
+        },
+        "event_key": {
+          "template": "{{blocks.delivery.outputs.data.event_key}}"
+        },
+        "flow_id": {
+          "template": "{{blocks.delivery.outputs.data.flow_id}}"
+        },
+        "challenge_id": {
+          "template": "{{blocks.delivery.outputs.data.challenge_id}}"
+        },
+        "kind": {
+          "template": "{{blocks.delivery.outputs.data.kind}}"
+        },
+        "status": {
+          "template": "{{blocks.delivery.outputs.data.status}}"
+        },
+        "provider": {
+          "template": "{{blocks.delivery.outputs.data.provider}}"
+        },
+        "key_ref": {
+          "template": "{{blocks.delivery.outputs.data.key_ref}}"
+        },
+        "attempts": {
+          "template": "{{blocks.delivery.outputs.data.attempts}}"
+        },
+        "expires_at": {
+          "template": "{{blocks.delivery.outputs.data.expires_at}}"
+        },
+        "dispatch_version": {
+          "template": "{{blocks.delivery.outputs.data.dispatch_version}}"
+        },
+        "attempt_lease_token": {
+          "template": "{{blocks.delivery.outputs.data.attempt_lease_token}}"
+        },
+        "provider_message_id": {
+          "template": "{{blocks.delivery.outputs.data.provider_message_id}}"
+        },
+        "row_version": {
+          "template": "{{blocks.delivery.outputs.data.row_version}}"
+        }
+      },
+      "eligible": false,
+      "ciphertext": null,
+      "current": true
+    },
+    "newer_gate_no": {
+      "delivery": {
+        "id": {
+          "template": "{{blocks.delivery.outputs.data.id}}"
+        },
+        "public_id": {
+          "template": "{{blocks.delivery.outputs.data.public_id}}"
+        },
+        "event_key": {
+          "template": "{{blocks.delivery.outputs.data.event_key}}"
+        },
+        "flow_id": {
+          "template": "{{blocks.delivery.outputs.data.flow_id}}"
+        },
+        "challenge_id": {
+          "template": "{{blocks.delivery.outputs.data.challenge_id}}"
+        },
+        "kind": {
+          "template": "{{blocks.delivery.outputs.data.kind}}"
+        },
+        "status": {
+          "template": "{{blocks.delivery.outputs.data.status}}"
+        },
+        "provider": {
+          "template": "{{blocks.delivery.outputs.data.provider}}"
+        },
+        "key_ref": {
+          "template": "{{blocks.delivery.outputs.data.key_ref}}"
+        },
+        "attempts": {
+          "template": "{{blocks.delivery.outputs.data.attempts}}"
+        },
+        "expires_at": {
+          "template": "{{blocks.delivery.outputs.data.expires_at}}"
+        },
+        "dispatch_version": {
+          "template": "{{blocks.delivery.outputs.data.dispatch_version}}"
+        },
+        "attempt_lease_token": {
+          "template": "{{blocks.delivery.outputs.data.attempt_lease_token}}"
+        },
+        "provider_message_id": {
+          "template": "{{blocks.delivery.outputs.data.provider_message_id}}"
+        },
+        "row_version": {
+          "template": "{{blocks.delivery.outputs.data.row_version}}"
+        }
+      },
+      "eligible": true,
+      "ciphertext": {
+        "template": "{{blocks.delivery.outputs.data.payload_ciphertext}}",
+        "processors": [
+          {
+            "processor": "binary_codec",
+            "param": {
+              "from": "bytes",
+              "to": "utf8"
+            }
+          }
+        ]
+      },
+      "current": true
+    },
+    "newer_gate_yes": {
+      "delivery": {
+        "id": {
+          "template": "{{blocks.delivery.outputs.data.id}}"
+        },
+        "public_id": {
+          "template": "{{blocks.delivery.outputs.data.public_id}}"
+        },
+        "event_key": {
+          "template": "{{blocks.delivery.outputs.data.event_key}}"
+        },
+        "flow_id": {
+          "template": "{{blocks.delivery.outputs.data.flow_id}}"
+        },
+        "challenge_id": {
+          "template": "{{blocks.delivery.outputs.data.challenge_id}}"
+        },
+        "kind": {
+          "template": "{{blocks.delivery.outputs.data.kind}}"
+        },
+        "status": {
+          "template": "{{blocks.delivery.outputs.data.status}}"
+        },
+        "provider": {
+          "template": "{{blocks.delivery.outputs.data.provider}}"
+        },
+        "key_ref": {
+          "template": "{{blocks.delivery.outputs.data.key_ref}}"
+        },
+        "attempts": {
+          "template": "{{blocks.delivery.outputs.data.attempts}}"
+        },
+        "expires_at": {
+          "template": "{{blocks.delivery.outputs.data.expires_at}}"
+        },
+        "dispatch_version": {
+          "template": "{{blocks.delivery.outputs.data.dispatch_version}}"
+        },
+        "attempt_lease_token": {
+          "template": "{{blocks.delivery.outputs.data.attempt_lease_token}}"
+        },
+        "provider_message_id": {
+          "template": "{{blocks.delivery.outputs.data.provider_message_id}}"
+        },
+        "row_version": {
+          "template": "{{blocks.delivery.outputs.data.row_version}}"
+        }
+      },
+      "eligible": false,
+      "ciphertext": null,
+      "current": true
+    },
+    "current_no": {
+      "delivery": {
+        "id": {
+          "template": "{{blocks.delivery.outputs.data.id}}"
+        },
+        "public_id": {
+          "template": "{{blocks.delivery.outputs.data.public_id}}"
+        },
+        "event_key": {
+          "template": "{{blocks.delivery.outputs.data.event_key}}"
+        },
+        "flow_id": {
+          "template": "{{blocks.delivery.outputs.data.flow_id}}"
+        },
+        "challenge_id": {
+          "template": "{{blocks.delivery.outputs.data.challenge_id}}"
+        },
+        "kind": {
+          "template": "{{blocks.delivery.outputs.data.kind}}"
+        },
+        "status": {
+          "template": "{{blocks.delivery.outputs.data.status}}"
+        },
+        "provider": {
+          "template": "{{blocks.delivery.outputs.data.provider}}"
+        },
+        "key_ref": {
+          "template": "{{blocks.delivery.outputs.data.key_ref}}"
+        },
+        "attempts": {
+          "template": "{{blocks.delivery.outputs.data.attempts}}"
+        },
+        "expires_at": {
+          "template": "{{blocks.delivery.outputs.data.expires_at}}"
+        },
+        "dispatch_version": {
+          "template": "{{blocks.delivery.outputs.data.dispatch_version}}"
+        },
+        "attempt_lease_token": {
+          "template": "{{blocks.delivery.outputs.data.attempt_lease_token}}"
+        },
+        "provider_message_id": {
+          "template": "{{blocks.delivery.outputs.data.provider_message_id}}"
+        },
+        "row_version": {
+          "template": "{{blocks.delivery.outputs.data.row_version}}"
+        }
+      },
+      "eligible": false,
+      "ciphertext": null,
+      "current": false
+    }
+  }
+}

@@ -1,0 +1,453 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__message_mentions",
+  "fragment": true,
+  "params": [
+    "inline",
+    "explicit",
+    "mention_all",
+    "facts"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "inline": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        },
+        "maxItems": 1000
+      },
+      "explicit": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "maxItems": 1000
+      },
+      "mention_all": {
+        "type": "boolean"
+      },
+      "facts": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "inline",
+      "explicit",
+      "mention_all",
+      "facts"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "targets"
+    },
+    {
+      "uuid": "targets",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{params.explicit}}"
+        },
+        "fragmentUuid": "messenger__message_mention_target",
+        "params": {
+          "conversation_id": {
+            "template": "{{params.facts.conversation.public_id}}"
+          },
+          "conversation_pk": {
+            "template": "{{params.facts.conversation.id}}"
+          },
+          "participant_id": {
+            "template": "{{iteration.item}}"
+          }
+        },
+        "maxItems": 1000
+      },
+      "nodes": [
+        {
+          "uuid": "targets_done",
+          "value": "done",
+          "nextBlock": "bound"
+        }
+      ]
+    },
+    {
+      "uuid": "bound",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.inline}}",
+          "processors": [
+            {
+              "processor": "array_unique",
+              "param": {
+                "keyPointers": [
+                  "/tenant_id",
+                  "/member_id"
+                ]
+              }
+            },
+            {
+              "processor": "array_sort",
+              "param": {
+                "keys": [
+                  {
+                    "pointer": "/tenant_id",
+                    "type": "string"
+                  },
+                  {
+                    "pointer": "/member_id",
+                    "type": "string"
+                  }
+                ]
+              }
+            },
+            "canonical_json",
+            {
+              "processor": "digest",
+              "param": "hex"
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.targets.outputs.results}}",
+                  "processors": [
+                    {
+                      "processor": "array_map",
+                      "param": {
+                        "fields": {
+                          "tenant_id": {
+                            "pointer": "/tenant_id"
+                          },
+                          "member_id": {
+                            "pointer": "/member_id"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "processor": "array_sort",
+                      "param": {
+                        "keys": [
+                          {
+                            "pointer": "/tenant_id",
+                            "type": "string"
+                          },
+                          {
+                            "pointer": "/member_id",
+                            "type": "string"
+                          }
+                        ]
+                      }
+                    },
+                    "canonical_json",
+                    {
+                      "processor": "digest",
+                      "param": "hex"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "MENTION_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "all"
+    },
+    {
+      "uuid": "all",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.mention_all}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "all_yes",
+          "value": true,
+          "nextBlock": "group"
+        },
+        {
+          "uuid": "all_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "group",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.facts.conversation.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "group"
+              }
+            }
+          ]
+        },
+        "code": "MENTION_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "everyone"
+    },
+    {
+      "uuid": "everyone",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.facts.conversation.settings.mention_all}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                "owner",
+                "missing"
+              ]
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "all"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "everyone_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "everyone_no",
+          "value": false,
+          "nextBlock": "owner"
+        }
+      ]
+    },
+    {
+      "uuid": "owner",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.facts.actor.role}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "owner"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "owner_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "owner_no",
+          "value": false,
+          "nextBlock": "managers"
+        }
+      ]
+    },
+    {
+      "uuid": "managers",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.facts.conversation.settings.mention_all}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                "owner",
+                "missing"
+              ]
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "managers"
+              }
+            }
+          ]
+        },
+        "code": "MENTION_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "admin"
+    },
+    {
+      "uuid": "admin",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.facts.actor.role}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "admin"
+              }
+            }
+          ]
+        },
+        "code": "MENTION_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "participants": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        },
+        "maxItems": 5000
+      }
+    },
+    "required": [
+      "participants"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "all_no": {
+      "participants": {
+        "template": "{{blocks.targets.outputs.results}}"
+      }
+    },
+    "everyone_yes": {
+      "participants": {
+        "template": "{{params.facts.participants}}",
+        "processors": [
+          {
+            "processor": "array_filter",
+            "param": [
+              {
+                "type": "object",
+                "not": {
+                  "properties": {
+                    "id": {
+                      "const": {
+                        "template": "{{params.facts.actor.id}}"
+                      }
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              },
+              {
+                "maxItems": 5000
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "owner_yes": {
+      "participants": {
+        "template": "{{params.facts.participants}}",
+        "processors": [
+          {
+            "processor": "array_filter",
+            "param": [
+              {
+                "type": "object",
+                "not": {
+                  "properties": {
+                    "id": {
+                      "const": {
+                        "template": "{{params.facts.actor.id}}"
+                      }
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              },
+              {
+                "maxItems": 5000
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "admin": {
+      "participants": {
+        "template": "{{params.facts.participants}}",
+        "processors": [
+          {
+            "processor": "array_filter",
+            "param": [
+              {
+                "type": "object",
+                "not": {
+                  "properties": {
+                    "id": {
+                      "const": {
+                        "template": "{{params.facts.actor.id}}"
+                      }
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              },
+              {
+                "maxItems": 5000
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

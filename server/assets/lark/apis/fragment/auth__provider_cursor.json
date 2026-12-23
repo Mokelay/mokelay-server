@@ -1,0 +1,277 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__provider_cursor",
+  "fragment": true,
+  "params": [
+    {
+      "key": "cursor"
+    },
+    "limit",
+    "collection",
+    "status"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "cursor": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 1024
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "collection": {
+        "enum": [
+          "providers"
+        ]
+      },
+      "status": {
+        "type": "string",
+        "maxLength": 30
+      }
+    },
+    "required": [
+      "cursor",
+      "limit",
+      "collection",
+      "status"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "has"
+    },
+    {
+      "uuid": "has",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.cursor}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "has_yes",
+          "value": true,
+          "nextBlock": "decrypt"
+        },
+        {
+          "uuid": "has_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "decrypt",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "decrypt",
+        "credentialRef": "lark.auth.cursor",
+        "data": {
+          "template": "{{params.cursor}}"
+        },
+        "aad": {
+          "template": "auth.providers.cursor.v1:{{params.collection}}:{{params.status}}:{{identity.tenantPublicId}}:{{identity.accountPublicId}}:{{identity.sessionPublicId}}"
+        }
+      },
+      "outputs": [
+        "valid",
+        "value"
+      ],
+      "nextBlock": "valid"
+    },
+    {
+      "uuid": "valid",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.decrypt.outputs.valid}}"
+        },
+        "code": "INVALID_CURSOR"
+      },
+      "outputs": [],
+      "nextBlock": "claims"
+    },
+    {
+      "uuid": "claims",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__provider_cursor_claims",
+        "params": {
+          "value": {
+            "template": "{{blocks.decrypt.outputs.value}}"
+          },
+          "collection": {
+            "template": "{{params.collection}}"
+          },
+          "status": {
+            "template": "{{params.status}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "account",
+      "errorNextBlock": "malformed"
+    },
+    {
+      "uuid": "account",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.claims.outputs.result.claims.account_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{identity.accountPublicId}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "INVALID_CURSOR"
+      },
+      "outputs": [],
+      "nextBlock": "context"
+    },
+    {
+      "uuid": "context",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.claims.outputs.result.claims.context_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{identity.sessionPublicId}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "INVALID_CURSOR"
+      },
+      "outputs": [],
+      "nextBlock": "limit"
+    },
+    {
+      "uuid": "limit",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.claims.outputs.result.claims.limit}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.limit}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "INVALID_CURSOR"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "fresh"
+    },
+    {
+      "uuid": "fresh",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.claims.outputs.result.claims.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.value}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "INVALID_CURSOR"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "malformed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "INVALID_CURSOR"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "responses": {
+    "has_no": {
+      "last_id": null
+    },
+    "fresh": {
+      "last_id": {
+        "template": "{{blocks.claims.outputs.result.claims.last_id}}"
+      }
+    },
+    "malformed": {
+      "last_id": null
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "last_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "last_id"
+    ],
+    "additionalProperties": false
+  }
+}

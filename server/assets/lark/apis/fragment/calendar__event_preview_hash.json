@@ -1,0 +1,256 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__event_preview_hash",
+  "fragment": true,
+  "params": [
+    "body",
+    "event"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "body": {
+        "type": "object"
+      },
+      "event": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "body",
+      "event"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "digest": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "impact": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        },
+        "maxItems": 200
+      }
+    },
+    "required": [
+      "digest",
+      "impact"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "calendar"
+    },
+    {
+      "uuid": "calendar",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_calendar",
+        "fields": [
+          "id",
+          "acl_version",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.event.calendar_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "calendar_present"
+    },
+    {
+      "uuid": "calendar_present",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.calendar.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "PREVIEW_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "series"
+    },
+    {
+      "uuid": "series",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_recurrence",
+        "fields": [
+          "row_version",
+          "cutoff_key"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_id",
+            "fieldValue": {
+              "template": "{{params.event.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "selection"
+    },
+    {
+      "uuid": "selection",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__event_selection",
+        "params": {
+          "event": {
+            "template": "{{params.event}}"
+          },
+          "body": {
+            "template": "{{params.body}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "summary"
+    },
+    {
+      "uuid": "summary",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.selection.outputs.result.items}}"
+        },
+        "fragmentUuid": "calendar__event_impact",
+        "params": {
+          "occurrence": {
+            "template": "{{iteration.item}}"
+          },
+          "body": {
+            "template": "{{params.body}}"
+          }
+        },
+        "maxItems": 200
+      },
+      "nodes": [
+        {
+          "uuid": "summary_done",
+          "value": "done",
+          "nextBlock": "details"
+        }
+      ]
+    },
+    {
+      "uuid": "details",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.selection.outputs.result.items}}"
+        },
+        "fragmentUuid": "calendar__event_impact_state",
+        "params": {
+          "occurrence": {
+            "template": "{{iteration.item}}"
+          }
+        },
+        "maxItems": 200
+      },
+      "nodes": [
+        {
+          "uuid": "details_done",
+          "value": "done",
+          "nextBlock": "bind"
+        }
+      ]
+    },
+    {
+      "uuid": "bind",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__event_digest",
+        "params": {
+          "value": {
+            "body": {
+              "template": "{{params.body}}"
+            },
+            "calendar": {
+              "template": "{{blocks.calendar.outputs.data}}"
+            },
+            "series": {
+              "template": "{{blocks.series.outputs.data}}"
+            },
+            "version": {
+              "template": "{{params.event.row_version}}"
+            },
+            "actor": {
+              "template": "{{identity.memberId}}"
+            },
+            "actor_tenant": {
+              "template": "{{identity.tenantId}}"
+            },
+            "affected": {
+              "template": "{{blocks.details.outputs.results}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "digest": {
+      "template": "{{blocks.bind.outputs.result.hash}}"
+    },
+    "impact": {
+      "template": "{{blocks.summary.outputs.results}}"
+    }
+  }
+}

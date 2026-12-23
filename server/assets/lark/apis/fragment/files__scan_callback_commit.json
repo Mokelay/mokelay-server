@@ -1,0 +1,438 @@
+{
+  "schemaVersion": 2,
+  "module": "files",
+  "uuid": "files__scan_callback_commit",
+  "fragment": true,
+  "params": [
+    "result",
+    "prepared"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "result": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lease_token": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "object_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "scan_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "result": {
+            "enum": [
+              "clean",
+              "rejected"
+            ]
+          }
+        },
+        "required": [
+          "job_id",
+          "lease_token",
+          "object_id",
+          "sha256",
+          "scan_version",
+          "result"
+        ],
+        "additionalProperties": false
+      },
+      "prepared": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "object",
+            "properties": {
+              "job_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "lease_token": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "object_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "scan_version": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "result": {
+                "enum": [
+                  "clean",
+                  "rejected"
+                ]
+              }
+            },
+            "required": [
+              "job_id",
+              "lease_token",
+              "object_id",
+              "sha256",
+              "scan_version",
+              "result"
+            ],
+            "additionalProperties": false
+          },
+          "object_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "object_key": {
+            "type": "string",
+            "maxLength": 256,
+            "pattern": "^lark/[1-9][0-9]{0,18}/objects/[a-f0-9-]{36}$",
+            "x-sensitive": true
+          },
+          "version_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 200,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]+$",
+            "x-sensitive": true
+          },
+          "actual_mime": {
+            "type": "string",
+            "maxLength": 160,
+            "pattern": "^[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+$"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 104857600
+          },
+          "policy_rejection": {
+            "enum": [
+              null,
+              "FILE_LIMIT_EXCEEDED"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "object_version",
+          "object_key",
+          "version_key",
+          "actual_mime",
+          "bytes",
+          "policy_rejection"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "result",
+      "prepared"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "ordered_lock"
+    },
+    {
+      "uuid": "ordered_lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__scan_lock",
+        "params": {
+          "object_id": {
+            "template": "{{params.result.object_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.stored_object",
+        "fields": [
+          "tenant_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.result.object_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.lock.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__file_scan_receipt",
+        "params": {
+          "result": {
+            "template": "{{params.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "previous"
+    },
+    {
+      "uuid": "previous",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.record}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "previous_yes",
+          "value": true,
+          "nextBlock": "same"
+        },
+        {
+          "uuid": "previous_no",
+          "value": false,
+          "nextBlock": "candidate"
+        }
+      ]
+    },
+    {
+      "uuid": "same",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.receipt.outputs.result.record.result_hash}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.receipt.outputs.result.hash}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "JOB_RECEIPT_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__scan_current",
+        "params": {
+          "result": {
+            "template": "{{params.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "candidate",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.prepared.result}}",
+          "processors": [
+            "canonical_json",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": {
+                  "template": "{{params.result}}",
+                  "processors": [
+                    "canonical_json"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_RESULT_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "apply"
+    },
+    {
+      "uuid": "apply",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__scan_apply",
+        "params": {
+          "prepared": {
+            "template": "{{params.prepared}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__file_scan_finish",
+        "params": {
+          "result": {
+            "template": "{{params.result}}"
+          },
+          "tenant_id": {
+            "template": "{{blocks.apply.outputs.result.tenant_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "current",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__scan_current",
+        "params": {
+          "result": {
+            "template": "{{params.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "replay": {
+      "template": "{{blocks.replay.outputs.result}}"
+    },
+    "current": {
+      "template": "{{blocks.current.outputs.result}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "object_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 255
+      },
+      "bytes": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 104857600
+      },
+      "scan_state": {
+        "enum": [
+          "pending",
+          "scanning",
+          "clean",
+          "rejected"
+        ]
+      },
+      "object_state": {
+        "enum": [
+          "uploading",
+          "processing",
+          "ready",
+          "rejected",
+          "deleting",
+          "purged"
+        ]
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": [
+      "object_id",
+      "name",
+      "bytes",
+      "scan_state",
+      "object_state",
+      "version"
+    ],
+    "additionalProperties": false
+  }
+}

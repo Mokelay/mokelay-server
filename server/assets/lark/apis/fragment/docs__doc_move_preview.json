@@ -1,0 +1,397 @@
+{
+  "schemaVersion": 2,
+  "module": "docs",
+  "uuid": "docs__doc_move_preview",
+  "fragment": true,
+  "params": [
+    "command"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "command": {
+        "type": "object",
+        "properties": {
+          "resource_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "target_parent_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target_space_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "resource_ids",
+          "target_parent_id",
+          "target_space_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "command"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_tenant_exclusive",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "space"
+    },
+    {
+      "uuid": "space",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_space",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "owner_member_id",
+          "name",
+          "description",
+          "kind",
+          "visibility",
+          "create_role",
+          "tree_version",
+          "state",
+          "row_version",
+          "created_at",
+          "updated_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.command.target_space_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "active",
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "space_exists"
+    },
+    {
+      "uuid": "space_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.space.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "sources"
+    },
+    {
+      "uuid": "sources",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{params.command.resource_ids}}"
+        },
+        "maxItems": 100,
+        "fragmentUuid": "docs__move_source",
+        "params": {
+          "resource_id": {
+            "template": "{{iteration.item}}"
+          },
+          "space_id": {
+            "template": "{{blocks.space.outputs.data.id}}"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "sources_done",
+          "value": "done",
+          "nextBlock": "plan"
+        }
+      ]
+    },
+    {
+      "uuid": "plan",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__move_plan",
+        "params": {
+          "ids": {
+            "template": "{{blocks.sources.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_map",
+                "param": "/id"
+              }
+            ]
+          },
+          "space": {
+            "template": "{{blocks.space.outputs.data}}"
+          },
+          "parent_id": {
+            "template": "{{params.command.target_parent_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "args": [],
+        "mode": "read",
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "seal"
+    },
+    {
+      "uuid": "seal",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__cursor_seal",
+        "params": {
+          "scope": "docMovePreview",
+          "filter_hash": "6190783d76c5f2c5cef2f037928bfb02bedae15f16e8ccaa7b31fb87300fd357",
+          "position": {
+            "i": {
+              "template": "{{blocks.sources.outputs.results}}",
+              "processors": [
+                {
+                  "processor": "array_map",
+                  "param": "/id"
+                }
+              ]
+            },
+            "s": {
+              "template": "{{blocks.space.outputs.data.public_id}}"
+            },
+            "p": {
+              "template": "{{params.command.target_parent_id}}"
+            },
+            "v": {
+              "template": "{{blocks.space.outputs.data.tree_version}}"
+            },
+            "d": {
+              "template": "{{blocks.plan.outputs.result}}",
+              "processors": [
+                "canonical_json",
+                {
+                  "processor": "digest",
+                  "param": "hex"
+                }
+              ]
+            },
+            "e": {
+              "template": "{{blocks.clock.outputs.data.at}}",
+              "processors": [
+                {
+                  "processor": "datetime_normalize",
+                  "param": {
+                    "offsetSeconds": 120,
+                    "precision": "microsecond"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "preview_token": {
+        "type": "string",
+        "maxLength": 2048
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "tree_version": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "changes": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "resource_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "from_parent_id": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "to_parent_id": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "permission_change": {
+              "type": "string",
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "resource_id",
+            "from_parent_id",
+            "to_parent_id",
+            "permission_change"
+          ],
+          "additionalProperties": false
+        },
+        "maxItems": 100
+      }
+    },
+    "required": [
+      "preview_token",
+      "expires_at",
+      "tree_version",
+      "changes"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0,
+    "mode": "root"
+  },
+  "response": {
+    "preview_token": {
+      "template": "{{blocks.seal.outputs.result.cursor}}"
+    },
+    "expires_at": {
+      "template": "{{blocks.clock.outputs.data.at}}",
+      "processors": [
+        {
+          "processor": "datetime_normalize",
+          "param": {
+            "offsetSeconds": 120,
+            "precision": "microsecond"
+          }
+        }
+      ]
+    },
+    "tree_version": {
+      "template": "{{blocks.space.outputs.data.tree_version}}",
+      "processors": [
+        {
+          "processor": "integer_add",
+          "param": 0
+        }
+      ]
+    },
+    "changes": {
+      "template": "{{blocks.plan.outputs.result.roots}}",
+      "processors": [
+        {
+          "processor": "array_map",
+          "param": "/change"
+        }
+      ]
+    }
+  }
+}

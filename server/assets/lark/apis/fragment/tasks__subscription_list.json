@@ -1,0 +1,283 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__subscription_list",
+  "fragment": true,
+  "params": [
+    "body"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "body": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "list_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "body"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Subscription"
+        },
+        "maxItems": 100
+      },
+      "next_cursor": {
+        "type": "string",
+        "maxLength": 2048
+      },
+      "total_visible": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "items",
+      "next_cursor",
+      "total_visible"
+    ],
+    "$defs": {
+      "Subscription": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "list_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "daily",
+              "weekly"
+            ]
+          },
+          "weekday": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 7
+          },
+          "local_time": {
+            "type": "string",
+            "maxLength": 5
+          },
+          "timezone": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "active",
+              "paused"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "list_id",
+          "conversation_id",
+          "frequency",
+          "weekday",
+          "local_time",
+          "timezone",
+          "state",
+          "version"
+        ]
+      }
+    }
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "access"
+    },
+    {
+      "uuid": "access",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__list_access",
+        "params": {
+          "list_id": {
+            "template": "{{params.body.list_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "local"
+    },
+    {
+      "uuid": "local",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{identity.tenantId}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "editor"
+    },
+    {
+      "uuid": "editor",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.can_edit}}"
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "rows"
+    },
+    {
+      "uuid": "rows",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__subscription_rows",
+        "params": {
+          "list_id": {
+            "template": "{{blocks.access.outputs.result.id}}"
+          },
+          "owner": {
+            "template": "{{blocks.access.outputs.result.role}}",
+            "processors": [
+              {
+                "processor": "compare",
+                "param": {
+                  "operator": "eq",
+                  "type": "strict",
+                  "value": "owner"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "bounded"
+    },
+    {
+      "uuid": "bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.rows.outputs.result.items.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "items"
+    },
+    {
+      "uuid": "items",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.rows.outputs.result.items}}"
+        },
+        "fragmentUuid": "tasks__subscription_public",
+        "params": {
+          "list_id": {
+            "template": "{{params.body.list_id}}"
+          },
+          "row": {
+            "template": "{{iteration.item}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "items_done",
+          "value": "done",
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "items": {
+      "template": "{{blocks.items.outputs.results}}"
+    },
+    "next_cursor": "",
+    "total_visible": {
+      "template": "{{blocks.items.outputs.results.length}}"
+    }
+  }
+}

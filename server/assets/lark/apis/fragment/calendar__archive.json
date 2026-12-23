@@ -1,0 +1,448 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__archive",
+  "fragment": true,
+  "params": [
+    "command",
+    "key",
+    "if_match"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "command": {
+        "type": "object",
+        "properties": {
+          "preview_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "digest": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "calendar_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "calendar_id"
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "if_match": {
+        "type": "string",
+        "pattern": "^\"[1-9][0-9]{0,9}\"$"
+      }
+    },
+    "required": [
+      "command",
+      "key",
+      "if_match"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_tenant_exclusive",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "access"
+    },
+    {
+      "uuid": "access",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__access_state",
+        "params": {
+          "calendar_id": {
+            "template": "{{params.command.calendar_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "shared"
+    },
+    {
+      "uuid": "shared",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.calendar.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "shared"
+              }
+            }
+          ]
+        },
+        "code": "PRIMARY_CALENDAR_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "owner"
+    },
+    {
+      "uuid": "owner",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.access.outputs.result.role}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "owner"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "owner_yes",
+          "value": true,
+          "nextBlock": "receipt"
+        },
+        {
+          "uuid": "owner_no",
+          "value": false,
+          "nextBlock": "manager"
+        }
+      ]
+    },
+    {
+      "uuid": "manager",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.role}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "manager"
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__request_begin",
+        "params": {
+          "operation": "calendarArchive",
+          "target_key": {
+            "template": "{{params.command.calendar_id}}"
+          },
+          "tenant_id": {
+            "template": "{{blocks.access.outputs.result.tenant_id}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replayed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "prior"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "version"
+        }
+      ]
+    },
+    {
+      "uuid": "prior",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__archive_owned",
+        "params": {
+          "access": {
+            "template": "{{blocks.access.outputs.result}}"
+          },
+          "command": {
+            "template": "{{params.command}}"
+          },
+          "replayed": true,
+          "replay_id": {
+            "template": "{{blocks.receipt.outputs.result.result.id}}"
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "calendar__subject",
+          "params": {
+            "calendar_id": {
+              "template": "{{params.command.calendar_id}}"
+            },
+            "subject": "owner"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.if_match}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "\"{{blocks.access.outputs.result.row_version}}\""
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "write"
+    },
+    {
+      "uuid": "write",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__archive_owned",
+        "params": {
+          "access": {
+            "template": "{{blocks.access.outputs.result}}"
+          },
+          "command": {
+            "template": "{{params.command}}"
+          },
+          "replayed": false,
+          "replay_id": {
+            "template": "{{params.command.calendar_id}}"
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "calendar__subject",
+          "params": {
+            "calendar_id": {
+              "template": "{{params.command.calendar_id}}"
+            },
+            "subject": "owner"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__request_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "result": {
+            "id": {
+              "template": "{{blocks.write.outputs.result.id}}"
+            },
+            "version": {
+              "template": "{{blocks.access.outputs.result.row_version}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": 0
+                }
+              ]
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "digest": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "impact": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "original_key": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "update",
+                "split",
+                "detach",
+                "cancel",
+                "release",
+                "invalidate"
+              ]
+            },
+            "summary": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "original_key",
+            "action",
+            "summary",
+            "version"
+          ]
+        },
+        "maxItems": 200
+      },
+      "warnings": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "maxItems": 200
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "digest",
+      "expires_at",
+      "impact",
+      "warnings"
+    ]
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0,
+    "mode": "root"
+  },
+  "responses": {
+    "prior": {
+      "template": "{{blocks.prior.outputs.result}}"
+    },
+    "finish": {
+      "template": "{{blocks.write.outputs.result}}"
+    }
+  }
+}

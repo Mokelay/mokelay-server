@@ -1,0 +1,272 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__current_contact_channel",
+  "fragment": true,
+  "params": [
+    "kind"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "kind": {
+        "enum": [
+          "phone",
+          "email"
+        ]
+      }
+    },
+    "required": [
+      "kind"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "bindings"
+    },
+    {
+      "uuid": "bindings",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account_identifier",
+        "fields": [
+          "identifier_id",
+          "verified_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_account_id",
+            "fieldValue": {
+              "template": "{{identity.accountId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          },
+          {
+            "group": false,
+            "fieldName": "verified_at",
+            "fieldValue": {
+              "template": "{{blocks.clock.outputs.value}}"
+            },
+            "conditionType": "LE"
+          },
+          {
+            "group": false,
+            "fieldName": "bound_at",
+            "fieldValue": {
+              "template": "{{blocks.clock.outputs.value}}"
+            },
+            "conditionType": "LE"
+          }
+        ],
+        "page": 1,
+        "pageSize": 3,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "bounded"
+    },
+    {
+      "uuid": "bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.bindings.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 2
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "facts"
+    },
+    {
+      "uuid": "facts",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.bindings.outputs.datas}}"
+        },
+        "fragmentUuid": "auth__contact_channel_binding",
+        "params": {
+          "binding": {
+            "template": "{{iteration.item}}"
+          },
+          "kind": {
+            "template": "{{params.kind}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "facts_done",
+          "value": "done",
+          "nextBlock": "select"
+        }
+      ]
+    },
+    {
+      "uuid": "select",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__contact_channel_select",
+        "params": {
+          "rows": {
+            "template": "{{blocks.facts.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "hash": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "hash"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "present"
+    },
+    {
+      "uuid": "present",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.select.outputs.result.rows.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "present_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "present_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "present_yes": {
+      "hash": {
+        "template": "{{blocks.select.outputs.result.rows[0].hash}}"
+      },
+      "verified_at": {
+        "template": "{{blocks.select.outputs.result.rows[0].verified_at}}"
+      }
+    },
+    "present_no": {
+      "hash": null,
+      "verified_at": null
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "hash": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "verified_at": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "hash",
+      "verified_at"
+    ],
+    "additionalProperties": false
+  }
+}

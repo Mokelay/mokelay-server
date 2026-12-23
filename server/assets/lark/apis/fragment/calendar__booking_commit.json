@@ -1,0 +1,405 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__booking_commit",
+  "fragment": true,
+  "params": [
+    "payload",
+    "prepared"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "event_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "generation": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "room_id",
+          "event_key",
+          "generation"
+        ],
+        "additionalProperties": false
+      },
+      "prepared": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "object",
+            "properties": {
+              "room_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "state": {
+                "enum": [
+                  "accepted",
+                  "skipped",
+                  "retry"
+                ]
+              }
+            },
+            "required": [
+              "room_id",
+              "state"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload",
+      "prepared"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "job": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "const": "success"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "const": "retry"
+              },
+              "code": {
+                "const": "BOOKING_RETRY"
+              },
+              "delaySeconds": {
+                "const": 10
+              }
+            },
+            "required": [
+              "state",
+              "code",
+              "delaySeconds"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "required": [
+      "job"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "phase"
+    },
+    {
+      "uuid": "phase",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{job.phase}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "commit"
+              }
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "lease"
+    },
+    {
+      "uuid": "lease",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__calendar_booking_lease",
+        "params": {
+          "payload": {
+            "template": "{{params.payload}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "room"
+    },
+    {
+      "uuid": "room",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_room",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "timezone",
+          "enabled",
+          "approval_required",
+          "horizon_days"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.room_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "room_present"
+    },
+    {
+      "uuid": "room_present",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.room.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "key"
+    },
+    {
+      "uuid": "key",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.prepared.result.room_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.payload.room_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "disabled"
+    },
+    {
+      "uuid": "disabled",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.room.outputs.data.enabled}}",
+          "processors": [
+            "boolean_value",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": false
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "disabled_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "disabled_no",
+          "value": false,
+          "nextBlock": "clock"
+        }
+      ]
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "run"
+    },
+    {
+      "uuid": "run",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_job_run",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "rolling",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "scope_key",
+            "fieldValue": {
+              "template": "{{params.payload.room_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "period_key",
+            "fieldValue": {
+              "template": "{{blocks.clock.outputs.data.at}}",
+              "processors": [
+                {
+                  "processor": "datetime_normalize",
+                  "param": {
+                    "format": "local_date",
+                    "timeZone": {
+                      "template": "{{blocks.room.outputs.data.timezone}}"
+                    }
+                  }
+                }
+              ]
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "completed",
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "observed"
+    },
+    {
+      "uuid": "observed",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.run.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "observed_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "observed_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "disabled_yes": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "observed_yes": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "observed_no": {
+      "job": {
+        "state": "retry",
+        "code": "BOOKING_RETRY",
+        "delaySeconds": 10
+      }
+    }
+  }
+}

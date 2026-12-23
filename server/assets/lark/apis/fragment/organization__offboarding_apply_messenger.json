@@ -1,0 +1,285 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__offboarding_apply_messenger",
+  "fragment": true,
+  "params": [
+    "row",
+    "cursor",
+    "locked_tenants"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "row": {
+        "type": "object"
+      },
+      "cursor": {
+        "type": "object",
+        "maxProperties": 8
+      },
+      "locked_tenants": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "minItems": 1,
+        "maxItems": 2,
+        "uniqueItems": true
+      }
+    },
+    "required": [
+      "row",
+      "cursor",
+      "locked_tenants"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "target"
+    },
+    {
+      "uuid": "target",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.member",
+        "fields": [
+          "id",
+          "public_id",
+          "employment_status",
+          "account_status"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.row.member_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "departed"
+    },
+    {
+      "uuid": "departed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.target.outputs.data.employment_status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "departed"
+              }
+            }
+          ]
+        },
+        "code": "MEMBER_INACTIVE"
+      },
+      "outputs": [],
+      "nextBlock": "receiver"
+    },
+    {
+      "uuid": "receiver",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.member",
+        "fields": [
+          "id",
+          "account_status",
+          "employment_status",
+          "deleted_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.row.receiver_member_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "active"
+    },
+    {
+      "uuid": "active",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.receiver.outputs.data.account_status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "active"
+              }
+            }
+          ]
+        },
+        "code": "MEMBER_INACTIVE"
+      },
+      "outputs": [],
+      "nextBlock": "employed"
+    },
+    {
+      "uuid": "employed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.receiver.outputs.data.employment_status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": "departed"
+              }
+            }
+          ]
+        },
+        "code": "MEMBER_INACTIVE"
+      },
+      "outputs": [],
+      "nextBlock": "not_deleted"
+    },
+    {
+      "uuid": "not_deleted",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.receiver.outputs.data.deleted_at}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "MEMBER_INACTIVE"
+      },
+      "outputs": [],
+      "nextBlock": "account"
+    },
+    {
+      "uuid": "account",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__organization_account_active",
+        "params": {
+          "member_id": {
+            "template": "{{params.row.receiver_member_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "account_active"
+    },
+    {
+      "uuid": "account_active",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.account.outputs.result.active}}"
+        },
+        "code": "MEMBER_INACTIVE"
+      },
+      "outputs": [],
+      "nextBlock": "owner"
+    },
+    {
+      "uuid": "owner",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__offboarding_batch",
+        "params": {
+          "parties": {
+            "offboarding_id": {
+              "template": "{{params.row.public_id}}"
+            },
+            "transfer_id": {
+              "template": "{{params.row.transfer_id}}"
+            },
+            "from_member_id": {
+              "template": "{{params.row.member_id}}"
+            },
+            "to_member_id": {
+              "template": "{{params.row.receiver_member_id}}"
+            },
+            "actor_member_id": {
+              "template": "{{params.row.initiated_by_id}}"
+            }
+          },
+          "cursor": {
+            "template": "{{params.cursor}}"
+          },
+          "locked_tenants": {
+            "template": "{{params.locked_tenants}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0,
+    "mode": "savepoint"
+  },
+  "response": {
+    "template": "{{blocks.owner.outputs.result}}"
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "done": {
+        "type": "boolean"
+      },
+      "cursor": {
+        "type": "object",
+        "maxProperties": 8
+      },
+      "processed": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100
+      }
+    },
+    "required": [
+      "done",
+      "cursor",
+      "processed"
+    ],
+    "additionalProperties": false
+  }
+}

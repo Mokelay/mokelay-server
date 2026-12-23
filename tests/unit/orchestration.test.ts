@@ -458,6 +458,7 @@ describe('saveJsonToR2 publish processors', () => {
 
     const { createMokelayOrchestrationHandler } = await import('mokelay-server-core/utils/orchestration')
     const server = await startServer(createMokelayOrchestrationHandler({
+      publicConfig: { MOKELAY_APIS_R2_PREFIX: process.env.MOKELAY_APIS_R2_PREFIX },
       loadApiJson: async () => ({
         uuid: 'publish_api_json_with_save_json',
         method: 'POST',
@@ -541,6 +542,7 @@ describe('saveJsonToR2 publish processors', () => {
 
     const { createMokelayOrchestrationHandler } = await import('mokelay-server-core/utils/orchestration')
     const server = await startServer(createMokelayOrchestrationHandler({
+      publicConfig: { MOKELAY_APIS_R2_PREFIX: process.env.MOKELAY_APIS_R2_PREFIX },
       loadApiJson: async () => ({
         uuid: 'skip_draft_publish',
         method: 'POST',

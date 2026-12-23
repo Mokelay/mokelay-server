@@ -1,0 +1,420 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__recovery_drill",
+  "fragment": true,
+  "params": [
+    "account",
+    "flow_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "account": {
+        "type": "object"
+      },
+      "flow_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "account",
+      "flow_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "flow"
+    },
+    {
+      "uuid": "flow",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow",
+        "fields": [
+          "id",
+          "public_id",
+          "intent",
+          "state",
+          "target_account_id",
+          "target_tenant_id",
+          "proof_version",
+          "first_factor_method",
+          "first_factor_at",
+          "mfa_at",
+          "completed_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.flow_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "target_account_id",
+            "fieldValue": {
+              "template": "{{params.account.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "target_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RECOVERY_ADMIN_NOT_VERIFIED"
+      },
+      "outputs": [],
+      "nextBlock": "admin"
+    },
+    {
+      "uuid": "admin",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.intent}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "admin"
+              }
+            }
+          ]
+        },
+        "code": "RECOVERY_ADMIN_NOT_VERIFIED"
+      },
+      "outputs": [],
+      "nextBlock": "completed"
+    },
+    {
+      "uuid": "completed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "completed"
+              }
+            }
+          ]
+        },
+        "code": "RECOVERY_ADMIN_NOT_VERIFIED"
+      },
+      "outputs": [],
+      "nextBlock": "password"
+    },
+    {
+      "uuid": "password",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.first_factor_method}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "password"
+              }
+            }
+          ]
+        },
+        "code": "RECOVERY_ADMIN_NOT_VERIFIED"
+      },
+      "outputs": [],
+      "nextBlock": "mfa"
+    },
+    {
+      "uuid": "mfa",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.mfa_at}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RECOVERY_ADMIN_NOT_VERIFIED"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "fresh"
+    },
+    {
+      "uuid": "fresh",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.first_factor_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.value}}",
+                  "processors": [
+                    {
+                      "processor": "datetime_normalize",
+                      "param": -300
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "RECOVERY_ADMIN_NOT_VERIFIED"
+      },
+      "outputs": [],
+      "nextBlock": "past"
+    },
+    {
+      "uuid": "past",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.mfa_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.value}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "RECOVERY_ADMIN_NOT_VERIFIED"
+      },
+      "outputs": [],
+      "nextBlock": "candidate"
+    },
+    {
+      "uuid": "candidate",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow_account",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "flow_id",
+            "fieldValue": {
+              "template": "{{blocks.flow.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "target_account_id",
+            "fieldValue": {
+              "template": "{{params.account.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "auth_version",
+            "fieldValue": {
+              "template": "{{params.account.auth_version}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "expires_at",
+            "fieldValue": {
+              "template": "{{blocks.clock.outputs.value}}"
+            },
+            "conditionType": "GT"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "current",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.candidate.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RECOVERY_ADMIN_NOT_VERIFIED"
+      },
+      "outputs": [],
+      "nextBlock": "subject"
+    },
+    {
+      "uuid": "subject",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "hmac",
+        "credentialRef": "lark.auth.lookup",
+        "data": {
+          "template": "auth.factor.v1:{{params.flow_id}}:{{params.account.id}}:{{params.account.auth_version}}:{{blocks.flow.outputs.data.proof_version}}"
+        }
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "facts"
+    },
+    {
+      "uuid": "facts",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__recovery_drill_fact",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "subject": {
+            "template": "{{blocks.subject.outputs.value}}"
+          },
+          "since": {
+            "template": "{{blocks.flow.outputs.data.first_factor_at}}",
+            "processors": [
+              "datetime_normalize"
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "totp"
+    },
+    {
+      "uuid": "totp",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.facts.outputs.result.totp}}"
+        },
+        "code": "RECOVERY_ADMIN_NOT_VERIFIED"
+      },
+      "outputs": [],
+      "nextBlock": "status"
+    },
+    {
+      "uuid": "status",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__recovery_admin_status",
+        "params": {
+          "account": {
+            "template": "{{params.account}}"
+          },
+          "last_verified_at": {
+            "template": "{{blocks.flow.outputs.data.first_factor_at}}",
+            "processors": [
+              "datetime_normalize"
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "usable"
+    },
+    {
+      "uuid": "usable",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.status.outputs.result.usable}}"
+        },
+        "code": "RECOVERY_ADMIN_NOT_VERIFIED"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "verified_at": {
+      "template": "{{blocks.flow.outputs.data.mfa_at}}",
+      "processors": [
+        "datetime_normalize"
+      ]
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "verified_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "verified_at"
+    ],
+    "additionalProperties": false
+  }
+}

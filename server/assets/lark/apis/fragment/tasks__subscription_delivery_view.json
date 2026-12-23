@@ -1,0 +1,274 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__subscription_delivery_view",
+  "fragment": true,
+  "params": [
+    "id",
+    "list_id",
+    "list_pk"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "list_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "list_pk": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      }
+    },
+    "required": [
+      "id",
+      "list_id",
+      "list_pk"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "sent",
+          "failed",
+          "cancelled"
+        ]
+      },
+      "message_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "list_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "list_id",
+      "state",
+      "version"
+    ]
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "record"
+    },
+    {
+      "uuid": "record",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_card_delivery",
+        "fields": [
+          "conversation_id",
+          "state",
+          "row_version",
+          "message_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "list_id",
+            "fieldValue": {
+              "template": "{{params.list_pk}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "record_found"
+    },
+    {
+      "uuid": "record_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.record.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "TASK_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "sent"
+    },
+    {
+      "uuid": "sent",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.record.outputs.data.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "sent"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "sent_yes",
+          "value": true,
+          "nextBlock": "message"
+        },
+        {
+          "uuid": "sent_no",
+          "value": false,
+          "nextBlock": "project_1"
+        }
+      ]
+    },
+    {
+      "uuid": "message",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__task_message",
+        "params": {
+          "message_pk": {
+            "template": "{{blocks.record.outputs.data.message_id}}"
+          },
+          "conversation_pk": {
+            "template": "{{blocks.record.outputs.data.conversation_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "project_0"
+    },
+    {
+      "uuid": "project_0",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__command_merge",
+        "params": {
+          "items": [
+            {
+              "id": {
+                "template": "{{params.id}}"
+              },
+              "list_id": {
+                "template": "{{params.list_id}}"
+              },
+              "state": {
+                "template": "{{blocks.record.outputs.data.state}}"
+              },
+              "version": {
+                "template": "{{blocks.record.outputs.data.row_version}}",
+                "processors": [
+                  {
+                    "processor": "integer_add",
+                    "param": 0
+                  }
+                ]
+              },
+              "message_id": {
+                "template": "{{blocks.message.outputs.result.id}}"
+              }
+            }
+          ]
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "project_1",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__command_merge",
+        "params": {
+          "items": [
+            {
+              "id": {
+                "template": "{{params.id}}"
+              },
+              "list_id": {
+                "template": "{{params.list_id}}"
+              },
+              "state": {
+                "template": "{{blocks.record.outputs.data.state}}"
+              },
+              "version": {
+                "template": "{{blocks.record.outputs.data.row_version}}",
+                "processors": [
+                  {
+                    "processor": "integer_add",
+                    "param": 0
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "project_0": {
+      "template": "{{blocks.project_0.outputs.result}}"
+    },
+    "project_1": {
+      "template": "{{blocks.project_1.outputs.result}}"
+    }
+  }
+}

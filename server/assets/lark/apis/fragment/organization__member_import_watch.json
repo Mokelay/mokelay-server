@@ -1,0 +1,336 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__member_import_watch",
+  "fragment": true,
+  "params": [
+    "payload"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_security_change",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "job"
+    },
+    {
+      "uuid": "job",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__member_import_job",
+        "params": {
+          "job_id": {
+            "template": "{{params.payload.job_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "queued"
+    },
+    {
+      "uuid": "queued",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.job.outputs.result.row.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "queued"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "queued_yes",
+          "value": true,
+          "nextBlock": "clock"
+        },
+        {
+          "uuid": "queued_no",
+          "value": false,
+          "nextBlock": "running"
+        }
+      ]
+    },
+    {
+      "uuid": "running",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.job.outputs.result.row.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "running"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "running_yes",
+          "value": true,
+          "nextBlock": "clock"
+        },
+        {
+          "uuid": "running_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.job.outputs.result.row.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.value}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "live_yes",
+          "value": true,
+          "nextBlock": "state"
+        },
+        {
+          "uuid": "live_no",
+          "value": false,
+          "nextBlock": "expired"
+        }
+      ]
+    },
+    {
+      "uuid": "state",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__member_import_state",
+        "params": {
+          "job_id": {
+            "template": "{{params.payload.job_id}}"
+          },
+          "cursor": {
+            "template": "{{blocks.job.outputs.result.row.parameters.cursor}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.state.outputs.result.row}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "exists_yes",
+          "value": true,
+          "nextBlock": "terminal"
+        },
+        {
+          "uuid": "exists_no",
+          "value": false,
+          "nextBlock": "missing"
+        }
+      ]
+    },
+    {
+      "uuid": "terminal",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.state.outputs.result.row.state}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "terminal_dead",
+          "value": "dead",
+          "nextBlock": "exhausted"
+        },
+        {
+          "uuid": "terminal_cancelled",
+          "value": "cancelled",
+          "nextBlock": "exhausted"
+        },
+        {
+          "uuid": "terminal_default",
+          "type": "DEFAULT",
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "expired",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__member_import_terminal",
+        "params": {
+          "job": {
+            "template": "{{blocks.job.outputs.result.row}}"
+          },
+          "status": "failed",
+          "code": "IMPORT_EXPIRED"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "exhausted",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__member_import_terminal",
+        "params": {
+          "job": {
+            "template": "{{blocks.job.outputs.result.row}}"
+          },
+          "status": "failed",
+          "code": "IMPORT_RETRIES_EXHAUSTED"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "missing",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__member_import_terminal",
+        "params": {
+          "job": {
+            "template": "{{blocks.job.outputs.result.row}}"
+          },
+          "status": "failed",
+          "code": "IMPORT_EXECUTION_FAILED"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "running_no": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "expired": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "exhausted": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "missing": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "terminal_default": {
+      "job": {
+        "state": "retry",
+        "code": "IMPORT_PENDING",
+        "delaySeconds": 30
+      }
+    }
+  }
+}

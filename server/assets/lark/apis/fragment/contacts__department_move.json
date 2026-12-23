@@ -1,0 +1,373 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__department_move",
+  "fragment": true,
+  "params": [
+    "input",
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "parent_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "新父部门，省略移到根",
+            "example": "10000000-0000-4000-8000-000000000001"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "当前读取版本；新建个人状态可为0",
+            "example": 1
+          },
+          "department_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "description": "",
+        "required": [
+          "expected_version",
+          "department_id"
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "input",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_security_change",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "guard"
+    },
+    {
+      "uuid": "guard",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__require_department_permission",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "target"
+    },
+    {
+      "uuid": "target",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__require_department",
+        "params": {
+          "id": {
+            "template": "{{params.input.department_id}}"
+          },
+          "permission": "contacts.department.manage",
+          "active": true
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "authorize"
+    },
+    {
+      "uuid": "authorize",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__contacts_department_move_authorize",
+        "params": {
+          "id": {
+            "template": "{{blocks.target.outputs.result.row.id}}"
+          },
+          "parent_id": {
+            "template": "{{params.input.parent_id}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  null,
+                  "missing"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "digest"
+    },
+    {
+      "uuid": "digest",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__request_digest",
+        "params": {
+          "request": {
+            "template": "{{params.input}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__idempotency_begin",
+        "params": {
+          "operation": "adminDepartmentMove",
+          "target": {
+            "template": "{{params.input.department_id}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "hash": {
+            "template": "{{blocks.digest.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "apply"
+        }
+      ]
+    },
+    {
+      "uuid": "apply",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__contacts_department_move_apply",
+        "params": {
+          "input": {
+            "department_id": {
+              "template": "{{params.input.department_id}}"
+            },
+            "target_parent_id": {
+              "template": "{{params.input.parent_id}}",
+              "processors": [
+                {
+                  "processor": "default_value",
+                  "param": [
+                    null,
+                    "missing"
+                  ]
+                }
+              ]
+            }
+          },
+          "version": {
+            "template": "{{params.input.expected_version}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "public"
+    },
+    {
+      "uuid": "public",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__department_public",
+        "params": {
+          "row": {
+            "template": "{{blocks.apply.outputs.result.row}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_management",
+        "params": {
+          "action": "contacts.department.move",
+          "kind": "department",
+          "id": {
+            "template": "{{params.input.department_id}}"
+          },
+          "changes": {
+            "version": {
+              "template": "{{blocks.public.outputs.result.data.version}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__idempotency_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "operation": "adminDepartmentMove",
+          "target": {
+            "template": "{{params.input.department_id}}"
+          },
+          "hash": {
+            "template": "{{blocks.digest.outputs.result.hash}}"
+          },
+          "result_ref": {
+            "template": "{{params.input.department_id}}"
+          },
+          "data": {
+            "template": "{{blocks.public.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "replay_yes": {
+      "data": {
+        "template": "{{blocks.receipt.outputs.result.data.data}}"
+      }
+    },
+    "finish": {
+      "data": {
+        "template": "{{blocks.public.outputs.result.data}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "部门公开ID",
+            "example": "10000000-0000-4000-8000-000000000001"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "名称",
+            "example": "示例文本"
+          },
+          "parent_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "父部门公开ID；根层省略",
+            "example": "10000000-0000-4000-8000-000000000001"
+          },
+          "visible_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "当前可见有效成员数",
+            "example": 1
+          },
+          "has_children": {
+            "type": "boolean",
+            "description": "是否有可见子部门",
+            "default": false,
+            "example": false
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "版本",
+            "example": 1
+          }
+        },
+        "additionalProperties": false,
+        "description": "",
+        "required": [
+          "id",
+          "name",
+          "visible_count",
+          "has_children",
+          "version"
+        ]
+      }
+    },
+    "required": [
+      "data"
+    ],
+    "additionalProperties": false
+  }
+}

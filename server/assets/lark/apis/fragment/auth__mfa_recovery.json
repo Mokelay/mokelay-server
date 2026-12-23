@@ -1,0 +1,328 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__mfa_recovery",
+  "fragment": true,
+  "params": [
+    "account_id",
+    "account_public_id",
+    {
+      "key": "batch_id"
+    },
+    "verification_secret",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "account_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "account_public_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "batch_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "uuid"
+      },
+      "verification_secret": {
+        "type": "string",
+        "maxLength": 512
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "account_id",
+      "account_public_id",
+      "batch_id",
+      "verification_secret",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "batch"
+    },
+    {
+      "uuid": "batch",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.batch_id}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "MFA_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "credential"
+    },
+    {
+      "uuid": "credential",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account_credential",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_account_id",
+            "fieldValue": {
+              "template": "{{params.account_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "totp",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": "enabled",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "configured"
+    },
+    {
+      "uuid": "configured",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.credential.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "MFA_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "hash"
+    },
+    {
+      "uuid": "hash",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "hmac",
+        "credentialRef": "lark.auth.recovery",
+        "data": {
+          "template": "auth.recovery.v1:{{params.account_public_id}}:{{params.batch_id}}:{{params.verification_secret}}"
+        }
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "code"
+    },
+    {
+      "uuid": "code",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.mfa_recovery_code",
+        "fields": [
+          "id",
+          "consumed_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_account_id",
+            "fieldValue": {
+              "template": "{{params.account_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "batch_id",
+            "fieldValue": {
+              "template": "{{params.batch_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "code_hash",
+            "fieldValue": {
+              "template": "{{blocks.hash.outputs.value}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "found"
+    },
+    {
+      "uuid": "found",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.code.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "found_yes",
+          "value": true,
+          "nextBlock": "consume"
+        },
+        {
+          "uuid": "found_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "consume",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.mfa_recovery_code",
+        "fields": {
+          "consumed_at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.code.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "consumed_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "consumed"
+    },
+    {
+      "uuid": "consumed",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.consume.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "consumed_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "consumed_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "found_no": {
+      "outcome": "invalid_verification",
+      "method": "recovery_code"
+    },
+    "consumed_yes": {
+      "outcome": "verified",
+      "method": "recovery_code"
+    },
+    "consumed_no": {
+      "outcome": "factor_replayed",
+      "method": "recovery_code"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "outcome": {
+        "enum": [
+          "verified",
+          "invalid_verification",
+          "factor_replayed"
+        ]
+      },
+      "method": {
+        "enum": [
+          "totp",
+          "recovery_code",
+          "channel"
+        ]
+      }
+    },
+    "required": [
+      "outcome",
+      "method"
+    ],
+    "additionalProperties": false
+  }
+}

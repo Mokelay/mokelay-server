@@ -1,0 +1,1161 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__sso_commit_proof",
+  "fragment": true,
+  "params": [
+    "transaction_id",
+    "claim_token",
+    "protocol",
+    "response_hash",
+    "proof"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "transaction_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "claim_token": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "protocol": {
+        "enum": [
+          "oidc",
+          "saml"
+        ]
+      },
+      "response_hash": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "proof": {
+        "type": "object",
+        "properties": {
+          "issuer": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "authTime": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "amr": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          "acr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100
+          },
+          "assertionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
+        "required": [
+          "issuer",
+          "subject",
+          "authTime",
+          "expiresAt",
+          "amr",
+          "acr"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "transaction_id",
+      "claim_token",
+      "protocol",
+      "response_hash",
+      "proof"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "scope"
+    },
+    {
+      "uuid": "scope",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_app_tenant_id",
+        "args": [],
+        "fields": [
+          "current_app_tenant_id"
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_tenant",
+        "params": {
+          "tenant_id": {
+            "template": "{{blocks.scope.outputs.data.current_app_tenant_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "lookup"
+    },
+    {
+      "uuid": "lookup",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.sso_auth_transaction",
+        "fields": [
+          "id",
+          "flow_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.transaction_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.lookup.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "SSO_TRANSACTION_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "flow"
+    },
+    {
+      "uuid": "flow",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow",
+        "fields": [
+          "id",
+          "public_id",
+          "browser_session_id",
+          "intent",
+          "state",
+          "target_tenant_id",
+          "target_account_id",
+          "first_factor_method",
+          "first_factor_at",
+          "proof_version",
+          "expires_at",
+          "source_context_id",
+          "sso_transaction_public_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.lookup.outputs.data.flow_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "flow_exists"
+    },
+    {
+      "uuid": "flow_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "SSO_TRANSACTION_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{now}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "SSO_TRANSACTION_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "fresh"
+    },
+    {
+      "uuid": "fresh",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "started"
+              }
+            }
+          ]
+        },
+        "code": "INVALID_FLOW_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "transaction"
+    },
+    {
+      "uuid": "transaction",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.sso_auth_transaction",
+        "fields": [
+          "id",
+          "tenant_id",
+          "public_id",
+          "provider_id",
+          "flow_id",
+          "provider_version",
+          "state_hash",
+          "nonce_hash",
+          "pkce_verifier_ref",
+          "saml_request_id",
+          "redirect_uri",
+          "status",
+          "expires_at",
+          "created_at",
+          "consumed_at",
+          "is_test",
+          "test_account_id",
+          "material_ready_at",
+          "verification_token",
+          "verification_until",
+          "verified_binding_id",
+          "verified_binding_version",
+          "verified_account_id",
+          "verified_auth_version",
+          "verified_at",
+          "verified_auth_time",
+          "verified_amr",
+          "verified_acr",
+          "failure_code",
+          "cleanup_completed_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.lookup.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "current_attempt"
+    },
+    {
+      "uuid": "pending",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.transaction.outputs.data.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "pending"
+              }
+            }
+          ]
+        },
+        "code": "SSO_REPLAYED"
+      },
+      "outputs": [],
+      "nextBlock": "claim"
+    },
+    {
+      "uuid": "claim",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.transaction.outputs.data.verification_token}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.claim_token}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "SSO_REPLAYED"
+      },
+      "outputs": [],
+      "nextBlock": "claim_live"
+    },
+    {
+      "uuid": "claim_live",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.transaction.outputs.data.verification_until}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{now}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "SSO_TRANSACTION_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "expiry"
+    },
+    {
+      "uuid": "expiry",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.transaction.outputs.data.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{now}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "SSO_TRANSACTION_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "provider"
+    },
+    {
+      "uuid": "provider",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.identity_provider",
+        "fields": [
+          "id",
+          "tenant_id",
+          "public_id",
+          "name",
+          "protocol",
+          "issuer",
+          "client_id",
+          "secret_ref",
+          "metadata",
+          "scope_id",
+          "enabled",
+          "configuration_version",
+          "tested_version",
+          "jit_enabled",
+          "mfa_trust_mapping",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.transaction.outputs.data.provider_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "provider_exists"
+    },
+    {
+      "uuid": "provider_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.provider.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "SSO_NOT_AVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "protocol"
+    },
+    {
+      "uuid": "protocol",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.provider.outputs.data.protocol}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.protocol}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "INVALID_SSO_RESPONSE"
+      },
+      "outputs": [],
+      "nextBlock": "issuer"
+    },
+    {
+      "uuid": "issuer",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.provider.outputs.data.issuer}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.proof.issuer}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "INVALID_SSO_RESPONSE"
+      },
+      "outputs": [],
+      "nextBlock": "version"
+    },
+    {
+      "uuid": "version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.provider.outputs.data.configuration_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.transaction.outputs.data.provider_version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "SSO_CONFIGURATION_UNVERIFIED"
+      },
+      "outputs": [],
+      "nextBlock": "proof_live"
+    },
+    {
+      "uuid": "proof_live",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.proof.expiresAt}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{now}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "INVALID_SSO_RESPONSE"
+      },
+      "outputs": [],
+      "nextBlock": "proof_fresh"
+    },
+    {
+      "uuid": "proof_fresh",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.proof.authTime}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ge",
+                "type": "datetime",
+                "value": {
+                  "template": "{{now}}",
+                  "processors": [
+                    {
+                      "processor": "datetime_normalize",
+                      "param": -300
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "INVALID_SSO_RESPONSE"
+      },
+      "outputs": [],
+      "nextBlock": "proof_future"
+    },
+    {
+      "uuid": "proof_future",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.proof.authTime}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "datetime",
+                "value": {
+                  "template": "{{now}}",
+                  "processors": [
+                    {
+                      "processor": "datetime_normalize",
+                      "param": 5
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "INVALID_SSO_RESPONSE"
+      },
+      "outputs": [],
+      "nextBlock": "test"
+    },
+    {
+      "uuid": "test",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.transaction.outputs.data.is_test}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "test_yes",
+          "value": true,
+          "nextBlock": "mapping"
+        },
+        {
+          "uuid": "test_no",
+          "value": false,
+          "nextBlock": "enabled"
+        }
+      ]
+    },
+    {
+      "uuid": "enabled",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.provider.outputs.data.enabled}}"
+        },
+        "code": "SSO_NOT_AVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "tested"
+    },
+    {
+      "uuid": "tested",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.provider.outputs.data.configuration_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.provider.outputs.data.tested_version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "SSO_CONFIGURATION_UNVERIFIED"
+      },
+      "outputs": [],
+      "nextBlock": "mapping"
+    },
+    {
+      "uuid": "mapping",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__sso_mapped_account",
+        "params": {
+          "provider": {
+            "template": "{{blocks.provider.outputs.data}}"
+          },
+          "proof": {
+            "template": "{{params.proof}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "test_target"
+    },
+    {
+      "uuid": "test_target",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.transaction.outputs.data.is_test}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "test_target_yes",
+          "value": true,
+          "nextBlock": "exact_test"
+        },
+        {
+          "uuid": "test_target_no",
+          "value": false,
+          "nextBlock": "flow_target"
+        }
+      ]
+    },
+    {
+      "uuid": "exact_test",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.mapping.outputs.result.account.id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.transaction.outputs.data.test_account_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "INVALID_TEST_ACCOUNT"
+      },
+      "outputs": [],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "flow_target",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.flow.outputs.data.target_account_id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "flow_target_yes",
+          "value": true,
+          "nextBlock": "same_account"
+        },
+        {
+          "uuid": "flow_target_no",
+          "value": false,
+          "nextBlock": "replay"
+        }
+      ]
+    },
+    {
+      "uuid": "same_account",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.mapping.outputs.result.account.id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.flow.outputs.data.target_account_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "ACCOUNT_OUTSIDE_PROOF"
+      },
+      "outputs": [],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.sso_replay_record",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "provider_id",
+            "fieldValue": {
+              "template": "{{blocks.provider.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "response_hash",
+            "fieldValue": {
+              "template": "{{params.response_hash}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "unused"
+    },
+    {
+      "uuid": "unused",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.replay.outputs.data}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "SSO_REPLAYED"
+      },
+      "outputs": [],
+      "nextBlock": "replay_record"
+    },
+    {
+      "uuid": "replay_record",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.sso_replay_record",
+        "idField": "id",
+        "fields": {
+          "tenant_id": {
+            "template": "{{blocks.transaction.outputs.data.tenant_id}}"
+          },
+          "provider_id": {
+            "template": "{{blocks.provider.outputs.data.id}}"
+          },
+          "response_hash": {
+            "template": "{{params.response_hash}}"
+          },
+          "transaction_id": {
+            "template": "{{blocks.transaction.outputs.data.id}}"
+          },
+          "expires_at": {
+            "template": "{{now}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": 600
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "verified"
+    },
+    {
+      "uuid": "verified",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.sso_auth_transaction",
+        "fields": {
+          "status": "verified",
+          "verification_token": null,
+          "verification_until": null,
+          "verified_binding_id": {
+            "template": "{{blocks.mapping.outputs.result.binding.id}}"
+          },
+          "verified_binding_version": {
+            "template": "{{blocks.mapping.outputs.result.binding.row_version}}"
+          },
+          "verified_account_id": {
+            "template": "{{blocks.mapping.outputs.result.account.id}}"
+          },
+          "verified_auth_version": {
+            "template": "{{blocks.mapping.outputs.result.account.auth_version}}"
+          },
+          "verified_at": {
+            "template": "{{now}}"
+          },
+          "verified_auth_time": {
+            "template": "{{params.proof.authTime}}"
+          },
+          "verified_amr": {
+            "template": "{{params.proof.amr}}"
+          },
+          "verified_acr": {
+            "template": "{{params.proof.acr}}"
+          },
+          "failure_code": null
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.transaction.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "verification_token",
+            "fieldValue": {
+              "template": "{{params.claim_token}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": "pending",
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "one"
+    },
+    {
+      "uuid": "one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.verified.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "SSO_REPLAYED"
+      },
+      "outputs": [],
+      "nextBlock": "test_only"
+    },
+    {
+      "uuid": "test_only",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.transaction.outputs.data.is_test}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "test_only_yes",
+          "value": true,
+          "nextBlock": "audit"
+        },
+        {
+          "uuid": "test_only_no",
+          "value": false,
+          "nextBlock": "flow_proof"
+        }
+      ]
+    },
+    {
+      "uuid": "flow_proof",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow",
+        "fields": {
+          "first_factor_method": {
+            "template": "{{params.protocol}}"
+          },
+          "first_factor_at": {
+            "template": "{{params.proof.authTime}}"
+          },
+          "proved_identifier_id": null,
+          "mfa_at": null,
+          "proof_version": {
+            "template": "{{blocks.flow.outputs.data.proof_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          },
+          "state": "channel_verified",
+          "next_action": "SELECT_ACCOUNT"
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.flow.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "started",
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "candidate"
+    },
+    {
+      "uuid": "candidate",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow_account",
+        "idField": "id",
+        "fields": {
+          "flow_id": {
+            "template": "{{blocks.flow.outputs.data.id}}"
+          },
+          "target_tenant_id": {
+            "template": "{{blocks.transaction.outputs.data.tenant_id}}"
+          },
+          "target_account_id": {
+            "template": "{{blocks.mapping.outputs.result.account.id}}"
+          },
+          "auth_version": {
+            "template": "{{blocks.mapping.outputs.result.account.auth_version}}"
+          },
+          "proof_method": {
+            "template": "{{params.protocol}}"
+          },
+          "verified_at": {
+            "template": "{{params.proof.authTime}}"
+          },
+          "expires_at": {
+            "template": "{{blocks.transaction.outputs.data.expires_at}}"
+          },
+          "sso_transaction_id": {
+            "template": "{{blocks.transaction.outputs.data.id}}"
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_auth_event",
+        "params": {
+          "event_type": "sso.verified",
+          "intent": {
+            "template": "{{blocks.flow.outputs.data.intent}}"
+          },
+          "outcome": "success",
+          "flow_public_id": {
+            "template": "{{blocks.flow.outputs.data.public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "current_attempt",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.sso_transaction_public_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.transaction.outputs.data.public_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "SSO_TRANSACTION_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "pending"
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "handled": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "handled": {
+        "const": true
+      }
+    },
+    "required": [
+      "handled"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,261 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__schedule_commit",
+  "fragment": true,
+  "params": [
+    "access",
+    "at",
+    "preview"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "access": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "owner_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "row_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "acl_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "role": {
+            "enum": [
+              "owner",
+              "editor",
+              "viewer"
+            ]
+          },
+          "can_edit": {
+            "type": "boolean"
+          },
+          "row": {
+            "type": "object"
+          },
+          "facts": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "tenant_id",
+          "id",
+          "owner_member_id",
+          "row_version",
+          "acl_version",
+          "role",
+          "can_edit",
+          "row",
+          "facts"
+        ],
+        "additionalProperties": false
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "preview": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "access",
+      "at",
+      "preview"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": [
+      "id",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "scope"
+    },
+    {
+      "uuid": "scope",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.access.tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{subject.tenantId}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "claim"
+    },
+    {
+      "uuid": "claim",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_schedule_preview",
+        "fields": {
+          "applied_at": {
+            "template": "{{params.at}}"
+          },
+          "updated_at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "increments": {
+          "row_version": "1"
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "list_id",
+            "fieldValue": {
+              "template": "{{params.access.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "actor_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "actor_member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.preview.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.preview.row_version}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "applied_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "claim_one"
+    },
+    {
+      "uuid": "claim_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.claim.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "PREVIEW_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "advance"
+    },
+    {
+      "uuid": "advance",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__list_advance",
+        "params": {
+          "access": {
+            "template": "{{params.access}}"
+          },
+          "action": "scheduleApply",
+          "at": {
+            "template": "{{params.at}}"
+          },
+          "acl": false
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "template": "{{blocks.advance.outputs.result}}"
+  }
+}

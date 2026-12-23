@@ -1,0 +1,309 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__sso_flow_facts",
+  "fragment": true,
+  "params": [
+    "flow",
+    "account_id",
+    "auth_version",
+    "rules",
+    "facts"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "flow": {
+        "type": "object"
+      },
+      "account_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "auth_version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "rules": {
+        "type": "object",
+        "properties": {
+          "allowed_methods": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 5,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "description": "认证方式",
+              "enum": [
+                "password",
+                "phone_otp",
+                "email_otp",
+                "sso",
+                "qr"
+              ],
+              "example": "password"
+            },
+            "description": "同层冲突取交集，空集拒绝发布",
+            "example": [
+              "password",
+              "phone_otp"
+            ]
+          },
+          "member_mfa": {
+            "type": "string",
+            "description": "普通成员 MFA 要求",
+            "enum": [
+              "optional",
+              "password_channel",
+              "password_totp"
+            ],
+            "example": "optional"
+          },
+          "web_absolute_seconds": {
+            "type": "integer",
+            "description": "普通 Web 绝对寿命",
+            "minimum": 60,
+            "maximum": 2592000,
+            "example": 43200
+          },
+          "web_idle_seconds": {
+            "type": "integer",
+            "description": "普通 Web 闲置寿命",
+            "minimum": 60,
+            "maximum": 604800,
+            "example": 1800
+          },
+          "remember_absolute_seconds": {
+            "type": "integer",
+            "description": "记住登录绝对寿命",
+            "minimum": 60,
+            "maximum": 2592000,
+            "example": 2592000
+          },
+          "remember_idle_seconds": {
+            "type": "integer",
+            "description": "记住登录闲置寿命",
+            "minimum": 60,
+            "maximum": 604800,
+            "example": 604800
+          },
+          "admin_absolute_seconds": {
+            "type": "integer",
+            "description": "后台绝对寿命",
+            "minimum": 60,
+            "maximum": 28800,
+            "example": 28800
+          },
+          "admin_idle_seconds": {
+            "type": "integer",
+            "description": "后台闲置寿命",
+            "minimum": 60,
+            "maximum": 1800,
+            "example": 1800
+          },
+          "max_browser_sessions": {
+            "type": "integer",
+            "description": "浏览器会话上限",
+            "minimum": 1,
+            "maximum": 5,
+            "example": 5
+          },
+          "sso_only": {
+            "type": "boolean",
+            "description": "P1 支持；P0 必须 false",
+            "example": false
+          },
+          "identity_provider_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "allowed_methods",
+          "member_mfa",
+          "web_absolute_seconds",
+          "web_idle_seconds",
+          "remember_absolute_seconds",
+          "remember_idle_seconds",
+          "admin_absolute_seconds",
+          "admin_idle_seconds",
+          "max_browser_sessions",
+          "sso_only",
+          "identity_provider_ids"
+        ],
+        "additionalProperties": false
+      },
+      "facts": {
+        "type": "object",
+        "properties": {
+          "risk": {
+            "type": "boolean"
+          },
+          "totp": {
+            "type": "boolean"
+          },
+          "channel": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "risk",
+          "totp",
+          "channel"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "flow",
+      "account_id",
+      "auth_version",
+      "rules",
+      "facts"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "method"
+    },
+    {
+      "uuid": "method",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.flow.first_factor_method}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "method_oidc",
+          "value": "oidc",
+          "nextBlock": "source"
+        },
+        {
+          "uuid": "method_saml",
+          "value": "saml",
+          "nextBlock": "source"
+        },
+        {
+          "uuid": "method_default",
+          "type": "DEFAULT",
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "source",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__sso_candidate",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow.id}}"
+          },
+          "account_id": {
+            "template": "{{params.account_id}}"
+          },
+          "auth_version": {
+            "template": "{{params.auth_version}}"
+          },
+          "auth_time": {
+            "template": "{{params.flow.first_factor_at}}",
+            "processors": [
+              "datetime_normalize"
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "policy"
+    },
+    {
+      "uuid": "policy",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__sso_policy_provider",
+        "params": {
+          "rules": {
+            "template": "{{params.rules}}"
+          },
+          "provider_id": {
+            "template": "{{blocks.source.outputs.result.provider_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "method_default": {
+      "risk": {
+        "template": "{{params.facts.risk}}"
+      },
+      "totp": {
+        "template": "{{params.facts.totp}}"
+      },
+      "channel": {
+        "template": "{{params.facts.channel}}"
+      },
+      "sso": false
+    },
+    "policy": {
+      "risk": {
+        "template": "{{params.facts.risk}}"
+      },
+      "totp": {
+        "template": "{{params.facts.totp}}"
+      },
+      "channel": {
+        "template": "{{params.facts.channel}}"
+      },
+      "sso": {
+        "template": "{{blocks.source.outputs.result.trusted}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "risk": {
+        "type": "boolean"
+      },
+      "totp": {
+        "type": "boolean"
+      },
+      "channel": {
+        "type": "boolean"
+      },
+      "sso": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "risk",
+      "totp",
+      "channel",
+      "sso"
+    ],
+    "additionalProperties": false
+  }
+}

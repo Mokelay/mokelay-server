@@ -1,0 +1,296 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__retry_recovery_case",
+  "fragment": true,
+  "params": [
+    "request_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "request_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "request_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "request"
+    },
+    {
+      "uuid": "request",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.account_recovery_request",
+        "fields": [
+          "id",
+          "status",
+          "work_case_status",
+          "work_case_ref",
+          "expires_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.request_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.request.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "unexpired"
+    },
+    {
+      "uuid": "unexpired",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.request.outputs.data.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{now}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "submitted"
+    },
+    {
+      "uuid": "submitted",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.request.outputs.data.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "submitted"
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "unregistered"
+    },
+    {
+      "uuid": "unregistered",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.request.outputs.data.work_case_ref}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "state"
+    },
+    {
+      "uuid": "state",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.request.outputs.data.work_case_status}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "state_pending",
+          "value": "pending",
+          "nextBlock": null
+        },
+        {
+          "uuid": "state_failed",
+          "value": "failed",
+          "nextBlock": "reset"
+        },
+        {
+          "uuid": "state_default",
+          "type": "DEFAULT",
+          "nextBlock": "invalid"
+        }
+      ]
+    },
+    {
+      "uuid": "invalid",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "reset",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.account_recovery_request",
+        "fields": {
+          "work_case_status": "pending",
+          "decision_summary": null,
+          "updated_at": {
+            "template": "{{now}}"
+          },
+          "row_version": {
+            "template": "{{blocks.request.outputs.data.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.request.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.request.outputs.data.row_version}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": "submitted",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "work_case_status",
+            "fieldValue": "failed",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "expires_at",
+            "fieldValue": {
+              "template": "{{now}}"
+            },
+            "conditionType": "GT"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "changed"
+    },
+    {
+      "uuid": "changed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.reset.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "state_pending": {
+      "eligible": true
+    },
+    "changed": {
+      "eligible": true
+    },
+    "invalid": {
+      "eligible": true
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "eligible": {
+        "const": true
+      }
+    },
+    "required": [
+      "eligible"
+    ],
+    "additionalProperties": false
+  }
+}

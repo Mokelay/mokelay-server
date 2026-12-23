@@ -1,0 +1,182 @@
+{
+  "schemaVersion": 2,
+  "module": "platformjobs",
+  "uuid": "platformjobs__enqueue_file_upload",
+  "fragment": true,
+  "params": [
+    "tenant_id",
+    "object_id",
+    "scan_version",
+    "reason",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "tenant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "object_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "scan_version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "reason": {
+        "enum": [
+          "scan",
+          "cancel",
+          "expiry"
+        ]
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "tenant_id",
+      "object_id",
+      "scan_version",
+      "reason",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "scan"
+    },
+    {
+      "uuid": "scan",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.reason}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "scan"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "scan_yes",
+          "value": true,
+          "nextBlock": "scan_job"
+        },
+        {
+          "uuid": "scan_no",
+          "value": false,
+          "nextBlock": "gc_job"
+        }
+      ]
+    },
+    {
+      "uuid": "scan_job",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.platform_job",
+        "idField": "public_id",
+        "fields": {
+          "tenant_id": {
+            "template": "{{params.tenant_id}}"
+          },
+          "kind": "files.scan",
+          "source_event_id": {
+            "template": "{{params.object_id}}"
+          },
+          "dedupe_key": {
+            "template": "scan:{{params.object_id}}:{{params.scan_version}}"
+          },
+          "payload": {
+            "object_id": {
+              "template": "{{params.object_id}}"
+            },
+            "scan_version": {
+              "template": "{{params.scan_version}}"
+            }
+          },
+          "available_at": {
+            "template": "{{params.at}}"
+          },
+          "max_attempts": 10
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "gc_job",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.platform_job",
+        "idField": "public_id",
+        "fields": {
+          "tenant_id": {
+            "template": "{{params.tenant_id}}"
+          },
+          "kind": "files.gc",
+          "source_event_id": {
+            "template": "{{params.reason}}:{{params.object_id}}:{{params.scan_version}}"
+          },
+          "dedupe_key": {
+            "template": "{{params.reason}}:{{params.object_id}}:{{params.scan_version}}"
+          },
+          "payload": {
+            "object_id": {
+              "template": "{{params.object_id}}"
+            },
+            "scan_version": {
+              "template": "{{params.scan_version}}"
+            },
+            "candidate_key": null
+          },
+          "available_at": {
+            "template": "{{params.at}}"
+          },
+          "max_attempts": 100
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "queued": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "queued": {
+        "const": true
+      }
+    },
+    "required": [
+      "queued"
+    ],
+    "additionalProperties": false
+  }
+}

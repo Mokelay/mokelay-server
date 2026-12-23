@@ -1,0 +1,324 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__request_authority_policy",
+  "fragment": true,
+  "params": [
+    {
+      "key": "authority"
+    },
+    {
+      "key": "target"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "authority": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "enum": [
+              "discovery",
+              "share"
+            ]
+          },
+          "facts": {
+            "type": "object",
+            "properties": {
+              "tenant_id": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]*$"
+              },
+              "member_id": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]*$"
+              },
+              "tenant_public_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "member_public_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            },
+            "required": [
+              "tenant_id",
+              "member_id",
+              "tenant_public_id",
+              "member_public_id"
+            ],
+            "additionalProperties": false
+          },
+          "lookup": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "phone",
+                      "email"
+                    ]
+                  },
+                  "lookup": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "auth_hash": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "lookup",
+                  "auth_hash"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "share_hash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "mode",
+          "facts",
+          "lookup",
+          "share_hash",
+          "expires_at"
+        ],
+        "additionalProperties": false
+      },
+      "target": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "来源租户公开ID",
+            "example": "10000000-0000-4000-8000-000000000001"
+          },
+          "member_id": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "来源租户内不透明成员公开ID",
+            "example": "member-a1"
+          }
+        },
+        "additionalProperties": false,
+        "description": "",
+        "required": [
+          "tenant_id",
+          "member_id"
+        ]
+      }
+    },
+    "required": [
+      "authority",
+      "target"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "own"
+    },
+    {
+      "uuid": "own",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__external_eligibility",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "own_allowed"
+    },
+    {
+      "uuid": "own_allowed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.own.outputs.result.allowed}}"
+        },
+        "code": "EXTERNAL_DISABLED"
+      },
+      "outputs": [],
+      "nextBlock": "discovery"
+    },
+    {
+      "uuid": "discovery",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.authority.mode}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "discovery"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "discovery_yes",
+          "value": true,
+          "nextBlock": "discovery_peer"
+        },
+        {
+          "uuid": "discovery_no",
+          "value": false,
+          "nextBlock": "share_peer"
+        }
+      ]
+    },
+    {
+      "uuid": "discovery_peer",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__subject_card",
+        "params": {},
+        "readScope": {
+          "fragmentUuid": "contacts__discovery_subject",
+          "params": {
+            "kind": {
+              "template": "{{params.authority.lookup.kind}}"
+            },
+            "lookup": {
+              "template": "{{params.authority.lookup.lookup}}"
+            },
+            "auth_hash": {
+              "template": "{{params.authority.lookup.auth_hash}}"
+            },
+            "target": {
+              "template": "{{params.target}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "discovery_active"
+    },
+    {
+      "uuid": "discovery_active",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.discovery_peer.outputs.result.available}}"
+        },
+        "code": "EXTERNAL_DISABLED"
+      },
+      "outputs": [],
+      "nextBlock": "discovery_allowed"
+    },
+    {
+      "uuid": "discovery_allowed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.discovery_peer.outputs.result.external_allowed}}"
+        },
+        "code": "EXTERNAL_DISABLED"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "share_peer",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__subject_card",
+        "params": {},
+        "readScope": {
+          "fragmentUuid": "contacts__share_subject",
+          "params": {
+            "hash": {
+              "template": "{{params.authority.share_hash}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "share_active"
+    },
+    {
+      "uuid": "share_active",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.share_peer.outputs.result.available}}"
+        },
+        "code": "EXTERNAL_DISABLED"
+      },
+      "outputs": [],
+      "nextBlock": "share_allowed"
+    },
+    {
+      "uuid": "share_allowed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.share_peer.outputs.result.external_allowed}}"
+        },
+        "code": "EXTERNAL_DISABLED"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "discovery_allowed": {
+      "allowed": true
+    },
+    "share_allowed": {
+      "allowed": true
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "allowed": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "allowed"
+    ],
+    "additionalProperties": false
+  }
+}

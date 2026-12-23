@@ -1,0 +1,277 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__send_limit_bucket",
+  "fragment": true,
+  "params": [
+    "dimension",
+    "key_hash",
+    "seconds",
+    "limit",
+    "hard",
+    "window_start",
+    "window_end"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "dimension": {
+        "enum": [
+          "identifier",
+          "ip"
+        ]
+      },
+      "key_hash": {
+        "type": "string"
+      },
+      "seconds": {
+        "enum": [
+          3600,
+          86400
+        ]
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "hard": {
+        "type": "boolean"
+      },
+      "window_start": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "window_end": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "dimension",
+      "key_hash",
+      "seconds",
+      "limit",
+      "hard",
+      "window_start",
+      "window_end"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "insert"
+    },
+    {
+      "uuid": "insert",
+      "functionName": "upsert",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_rate_limit_bucket",
+        "idField": "key_hash",
+        "conflictFields": [
+          "dimension",
+          "key_hash",
+          "window_start",
+          "window_seconds"
+        ],
+        "conflictAction": "doNothing",
+        "fields": {
+          "dimension": {
+            "template": "{{params.dimension}}"
+          },
+          "key_hash": {
+            "template": "{{params.key_hash}}"
+          },
+          "window_start": {
+            "template": "{{params.window_start}}"
+          },
+          "window_seconds": {
+            "template": "{{params.seconds}}"
+          },
+          "expires_at": {
+            "template": "{{params.window_end}}"
+          }
+        }
+      },
+      "outputs": [
+        "uuid",
+        "skipped"
+      ],
+      "nextBlock": "bucket"
+    },
+    {
+      "uuid": "bucket",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_rate_limit_bucket",
+        "fields": [
+          "id",
+          "attempt_count"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "dimension",
+            "fieldValue": {
+              "template": "{{params.dimension}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "key_hash",
+            "fieldValue": {
+              "template": "{{params.key_hash}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "window_start",
+            "fieldValue": {
+              "template": "{{params.window_start}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "window_seconds",
+            "fieldValue": {
+              "template": "{{params.seconds}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "hard"
+    },
+    {
+      "uuid": "hard",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.hard}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "hard_yes",
+          "value": true,
+          "nextBlock": "below"
+        },
+        {
+          "uuid": "hard_no",
+          "value": false,
+          "nextBlock": "increment"
+        }
+      ]
+    },
+    {
+      "uuid": "below",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.bucket.outputs.data.attempt_count}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.limit}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "RATE_LIMITED",
+        "details": {
+          "retry_at": {
+            "template": "{{params.window_end}}"
+          }
+        }
+      },
+      "outputs": [],
+      "nextBlock": "increment"
+    },
+    {
+      "uuid": "increment",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_rate_limit_bucket",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.bucket.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "fields": {
+          "attempt_count": {
+            "template": "{{blocks.bucket.outputs.data.attempt_count}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "softRisk": {
+      "template": "{{blocks.bucket.outputs.data.attempt_count}}",
+      "processors": [
+        {
+          "processor": "compare",
+          "param": {
+            "operator": "ge",
+            "type": "strict",
+            "value": {
+              "template": "{{params.limit}}"
+            }
+          }
+        }
+      ]
+    },
+    "thresholdReached": {
+      "template": "{{blocks.bucket.outputs.data.attempt_count}}",
+      "processors": [
+        {
+          "processor": "compare",
+          "param": {
+            "operator": "eq",
+            "type": "strict",
+            "value": {
+              "template": "{{params.limit}}"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

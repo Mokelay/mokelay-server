@@ -81,6 +81,7 @@ async function startServer(): Promise<TestServer> {
   const app = createApp()
   const router = createRouter()
   const orchestrationHandler = createMokelayOrchestrationHandler({
+    authorizeDebug: () => true,
     blockDefinitions: serverBlockDefinitions,
     executeSql: executeDocumentationSql,
   })

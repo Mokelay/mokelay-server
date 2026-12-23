@@ -1,0 +1,407 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__room_device_list",
+  "fragment": true,
+  "params": [
+    "command"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "command": {
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 2048
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "room_id",
+          "limit",
+          "cursor"
+        ]
+      }
+    },
+    "required": [
+      "command"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_tenant_exclusive",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "mfa"
+    },
+    {
+      "uuid": "mfa",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{identity.authLevel}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "admin_mfa"
+              }
+            }
+          ]
+        },
+        "code": "MFA_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "room"
+    },
+    {
+      "uuid": "room",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_room",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "code",
+          "name",
+          "hierarchy_id",
+          "room_type",
+          "building",
+          "floor",
+          "capacity",
+          "equipment",
+          "booking_scope_id",
+          "approval_required",
+          "timezone",
+          "opening_hours",
+          "allowed_members",
+          "max_duration_minutes",
+          "horizon_days",
+          "enabled",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.command.room_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "room_exists"
+    },
+    {
+      "uuid": "room_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.room.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "ROOM_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "admin"
+    },
+    {
+      "uuid": "admin",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__room_manager",
+        "params": {
+          "room_id": {
+            "template": "{{blocks.room.outputs.data.id}}"
+          },
+          "delegate": true
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "permitted"
+    },
+    {
+      "uuid": "permitted",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.admin.outputs.result.allowed}}"
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "items"
+    },
+    {
+      "uuid": "items",
+      "functionName": "list",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_room_device",
+        "fields": [
+          "id",
+          "public_id",
+          "room_id",
+          "device_key",
+          "name",
+          "kind",
+          "platform",
+          "software_version",
+          "status",
+          "last_seen_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "room_id",
+            "fieldValue": {
+              "template": "{{blocks.room.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 1000
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "bounded"
+    },
+    {
+      "uuid": "bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.items.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "integer",
+                "value": 1000
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "views"
+    },
+    {
+      "uuid": "views",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.items.outputs.datas}}"
+        },
+        "maxItems": 1000,
+        "fragmentUuid": "calendar__room_device_view",
+        "params": {
+          "entry": {
+            "template": "{{iteration.item}}"
+          },
+          "room_id": {
+            "template": "{{params.command.room_id}}"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "views_done",
+          "value": "done",
+          "nextBlock": "page"
+        }
+      ]
+    },
+    {
+      "uuid": "page",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__room_page",
+        "params": {
+          "scope": "roomDeviceList",
+          "items": {
+            "template": "{{blocks.views.outputs.results}}"
+          },
+          "filters": {
+            "limit": {
+              "template": "{{params.command.limit}}"
+            },
+            "room_id": {
+              "template": "{{params.command.room_id}}"
+            }
+          },
+          "cursor": {
+            "template": "{{params.command.cursor}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "room_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "device_key": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "kind": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "platform": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "software_version": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "online",
+                "offline",
+                "disabled"
+              ]
+            },
+            "last_seen_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "room_id",
+            "device_key",
+            "name",
+            "kind",
+            "status",
+            "version"
+          ]
+        },
+        "maxItems": 200
+      },
+      "next_cursor": {
+        "type": "string",
+        "maxLength": 2048
+      },
+      "total_visible": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "items",
+      "next_cursor",
+      "total_visible"
+    ]
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0,
+    "mode": "root"
+  },
+  "response": {
+    "template": "{{blocks.page.outputs.result}}"
+  }
+}

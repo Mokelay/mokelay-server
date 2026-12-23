@@ -1,0 +1,1102 @@
+{
+  "schemaVersion": 2,
+  "module": "files",
+  "uuid": "files__job_retry_eligibility",
+  "fragment": true,
+  "params": [
+    "kind",
+    "payload",
+    "tenant_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "kind": {
+        "enum": [
+          "files.scan",
+          "messenger.media"
+        ]
+      },
+      "payload": {
+        "type": "object"
+      },
+      "tenant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      }
+    },
+    "required": [
+      "kind",
+      "payload",
+      "tenant_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "scan"
+    },
+    {
+      "uuid": "scan",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "files.scan"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "scan_yes",
+          "value": true,
+          "nextBlock": "scan_contract"
+        },
+        {
+          "uuid": "scan_no",
+          "value": false,
+          "nextBlock": "media_contract"
+        }
+      ]
+    },
+    {
+      "uuid": "scan_contract",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.payload}}",
+          "processors": [
+            {
+              "processor": "schema_check",
+              "param": {
+                "type": "object",
+                "properties": {
+                  "object_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "scan_version": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,18}$"
+                  }
+                },
+                "required": [
+                  "object_id",
+                  "scan_version"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "not_null"
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "media_contract",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.payload}}",
+          "processors": [
+            {
+              "processor": "schema_check",
+              "param": {
+                "type": "object",
+                "properties": {
+                  "object_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "upload_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "scan_version": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,18}$"
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "object_id",
+                  "upload_id",
+                  "scan_version",
+                  "sha256"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "not_null"
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant",
+        "fields": [
+          "id",
+          "status"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "tenant_active"
+    },
+    {
+      "uuid": "tenant_active",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.tenant.outputs.data.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "active"
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "probe"
+    },
+    {
+      "uuid": "probe",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.stored_object",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.object_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.probe.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "upload_probe"
+    },
+    {
+      "uuid": "upload_probe",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.file_upload",
+        "fields": [
+          "public_id",
+          "purpose"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "stored_object_id",
+            "fieldValue": {
+              "template": "{{blocks.probe.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "upload_exists"
+    },
+    {
+      "uuid": "upload_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.upload_probe.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "messenger"
+    },
+    {
+      "uuid": "messenger",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.upload_probe.outputs.data.purpose}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "messenger"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "messenger_yes",
+          "value": true,
+          "nextBlock": "message_lock"
+        },
+        {
+          "uuid": "messenger_no",
+          "value": false,
+          "nextBlock": "object"
+        }
+      ]
+    },
+    {
+      "uuid": "message_lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__file_retry_lock",
+        "params": {
+          "upload_id": {
+            "template": "{{blocks.upload_probe.outputs.data.public_id}}"
+          },
+          "tenant_id": {
+            "template": "{{params.tenant_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "object"
+    },
+    {
+      "uuid": "object",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.stored_object",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "resource_id",
+          "object_state",
+          "scan_state",
+          "scan_version",
+          "sha256",
+          "size_bytes",
+          "bytes_committed_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.probe.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "upload"
+    },
+    {
+      "uuid": "upload",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.file_upload",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "stored_object_id",
+          "purpose",
+          "state",
+          "expires_at",
+          "expected_sha256",
+          "expected_bytes"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "stored_object_id",
+            "fieldValue": {
+              "template": "{{blocks.object.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "upload_stable"
+    },
+    {
+      "uuid": "upload_stable",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.upload.outputs.data.public_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.upload_probe.outputs.data.public_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "resource"
+    },
+    {
+      "uuid": "resource",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.managed_resource",
+        "fields": [
+          "id",
+          "status"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.object.outputs.data.resource_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "active"
+    },
+    {
+      "uuid": "active",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.resource.outputs.data.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "active"
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.upload.outputs.data.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.data.at}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "committed"
+    },
+    {
+      "uuid": "committed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object.outputs.data.bytes_committed_at}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "generation"
+    },
+    {
+      "uuid": "generation",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object.outputs.data.scan_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "integer",
+                "value": {
+                  "template": "{{params.payload.scan_version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "hash"
+    },
+    {
+      "uuid": "hash",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object.outputs.data.sha256}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.upload.outputs.data.expected_sha256}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "bytes"
+    },
+    {
+      "uuid": "bytes",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object.outputs.data.size_bytes}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "integer",
+                "value": {
+                  "template": "{{blocks.upload.outputs.data.expected_bytes}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "specific"
+    },
+    {
+      "uuid": "specific",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "files.scan"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "specific_yes",
+          "value": true,
+          "nextBlock": "scanning"
+        },
+        {
+          "uuid": "specific_no",
+          "value": false,
+          "nextBlock": "processing"
+        }
+      ]
+    },
+    {
+      "uuid": "scanning",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.upload.outputs.data.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "scanning"
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "scan_pending"
+    },
+    {
+      "uuid": "scan_pending",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object.outputs.data.scan_state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "scanning"
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "scan_object"
+    },
+    {
+      "uuid": "scan_object",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object.outputs.data.object_state}}",
+          "processors": [
+            {
+              "processor": "regex",
+              "param": [
+                "^(uploading|processing)$",
+                "test"
+              ]
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "message"
+    },
+    {
+      "uuid": "processing",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.upload.outputs.data.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "processing"
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "clean"
+    },
+    {
+      "uuid": "clean",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object.outputs.data.scan_state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "clean"
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "media_object"
+    },
+    {
+      "uuid": "media_object",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object.outputs.data.object_state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "processing"
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "media_purpose"
+    },
+    {
+      "uuid": "media_purpose",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.upload.outputs.data.purpose}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "messenger"
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "media_upload"
+    },
+    {
+      "uuid": "media_upload",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.upload.outputs.data.public_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.payload.upload_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "media_hash"
+    },
+    {
+      "uuid": "media_hash",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object.outputs.data.sha256}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.payload.sha256}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "message"
+    },
+    {
+      "uuid": "message",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.upload.outputs.data.purpose}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "messenger"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "message_yes",
+          "value": true,
+          "nextBlock": "message_live"
+        },
+        {
+          "uuid": "message_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "message_live",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.message_lock.outputs.result.upload.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.data.at}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "message_hash"
+    },
+    {
+      "uuid": "message_hash",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.message_lock.outputs.result.upload.sha256}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.object.outputs.data.sha256}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "message_bytes"
+    },
+    {
+      "uuid": "message_bytes",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.message_lock.outputs.result.upload.size_bytes}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "integer",
+                "value": {
+                  "template": "{{blocks.object.outputs.data.size_bytes}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "message_scan"
+    },
+    {
+      "uuid": "message_scan",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "files.scan"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "message_scan_yes",
+          "value": true,
+          "nextBlock": "message_scanning"
+        },
+        {
+          "uuid": "message_scan_no",
+          "value": false,
+          "nextBlock": "message_processing"
+        }
+      ]
+    },
+    {
+      "uuid": "message_scanning",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.message_lock.outputs.result.upload.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "scanning"
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "message_processing",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.message_lock.outputs.result.upload.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "processing"
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "message_video"
+    },
+    {
+      "uuid": "message_video",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.message_lock.outputs.result.upload.media_kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "video"
+              }
+            }
+          ]
+        },
+        "code": "JOB_RETRY_DOMAIN_STATE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "eligible": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "eligible": {
+        "const": true
+      }
+    },
+    "required": [
+      "eligible"
+    ],
+    "additionalProperties": false
+  }
+}

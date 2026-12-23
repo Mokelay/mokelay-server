@@ -1,0 +1,393 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__session_revoke",
+  "fragment": true,
+  "params": [
+    "context_id",
+    "scope",
+    {
+      "key": "device_context_id"
+    },
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "context_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "scope": {
+        "enum": [
+          "current_account",
+          "current_browser_all_accounts",
+          "current_account_all_devices",
+          "specific_device"
+        ]
+      },
+      "device_context_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "uuid"
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "context_id",
+      "scope",
+      "device_context_id",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "specific"
+    },
+    {
+      "uuid": "specific",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.scope}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "specific_device"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "specific_yes",
+          "value": true,
+          "nextBlock": "target_present"
+        },
+        {
+          "uuid": "specific_no",
+          "value": false,
+          "nextBlock": "target_absent"
+        }
+      ]
+    },
+    {
+      "uuid": "target_present",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.device_context_id}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "INVALID_REVOKE_SCOPE"
+      },
+      "outputs": [],
+      "nextBlock": "cookies"
+    },
+    {
+      "uuid": "target_absent",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.device_context_id}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "INVALID_REVOKE_SCOPE"
+      },
+      "outputs": [],
+      "nextBlock": "cookies"
+    },
+    {
+      "uuid": "cookies",
+      "functionName": "readCookies",
+      "inputs": {
+        "prefix": "__Host-auth_",
+        "maxItems": 30
+      },
+      "outputs": [
+        "items"
+      ],
+      "nextBlock": "candidates"
+    },
+    {
+      "uuid": "candidates",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.cookies.outputs.items}}",
+          "processors": [
+            {
+              "processor": "array_filter",
+              "param": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "pattern": "^__Host-auth_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            }
+          ]
+        },
+        "fragmentUuid": "auth__revoke_cookie",
+        "params": {
+          "name": {
+            "template": "{{iteration.item.name}}"
+          },
+          "value": {
+            "template": "{{iteration.item.value}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "candidates_done",
+          "value": "done",
+          "nextBlock": "values"
+        }
+      ]
+    },
+    {
+      "uuid": "values",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__revoke_values",
+        "params": {
+          "rows": {
+            "template": "{{blocks.candidates.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_map",
+                "param": "/session"
+              },
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "selected"
+    },
+    {
+      "uuid": "selected",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__revoke_selected",
+        "params": {
+          "rows": {
+            "template": "{{blocks.values.outputs.result.rows}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "context_id": {
+                      "const": {
+                        "template": "{{params.context_id}}"
+                      }
+                    }
+                  },
+                  "required": [
+                    "context_id"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "rows"
+    },
+    {
+      "uuid": "rows",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__revoke_rows",
+        "params": {
+          "scope": {
+            "template": "{{params.scope}}"
+          },
+          "selected": {
+            "template": "{{blocks.selected.outputs.result.selected}}"
+          },
+          "rows": {
+            "template": "{{blocks.values.outputs.result.rows}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "commit"
+    },
+    {
+      "uuid": "commit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__revoke_commit",
+        "params": {
+          "context_id": {
+            "template": "{{params.context_id}}"
+          },
+          "scope": {
+            "template": "{{params.scope}}"
+          },
+          "device_context_id": {
+            "template": "{{params.device_context_id}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "selected": {
+            "template": "{{blocks.selected.outputs.result.selected}}"
+          },
+          "rows": {
+            "template": "{{blocks.rows.outputs.result.rows}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clear"
+    },
+    {
+      "uuid": "clear",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.commit.outputs.result.clear_contexts}}"
+        },
+        "fragmentUuid": "auth__clear_session_cookie",
+        "params": {
+          "context_id": {
+            "template": "{{iteration.item}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "clear_done",
+          "value": "done",
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "response": {
+    "result": "completed",
+    "resource_id": null,
+    "next_action": null
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "result": {
+        "type": "string",
+        "description": "幂等结果",
+        "enum": [
+          "completed",
+          "already_completed",
+          "accepted"
+        ],
+        "example": "completed"
+      },
+      "resource_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid",
+            "description": "公开随机 ID",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "公开随机 ID",
+        "example": null
+      },
+      "next_action": {
+        "anyOf": [
+          {
+            "type": "string",
+            "description": "后续动作",
+            "enum": [
+              "ENTER_OTP",
+              "SELECT_ACCOUNT",
+              "CREATE_OR_JOIN",
+              "SET_PASSWORD",
+              "ENROLL_MFA",
+              "VERIFY_MFA",
+              "WAIT_APPROVAL",
+              "ACK_RECOVERY_CODES",
+              "COMPLETE",
+              "BLOCKED"
+            ],
+            "example": "ENTER_OTP"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "后续动作",
+        "example": null
+      }
+    },
+    "required": [
+      "result",
+      "resource_id",
+      "next_action"
+    ],
+    "additionalProperties": false,
+    "description": ""
+  }
+}

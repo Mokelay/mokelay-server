@@ -1,0 +1,406 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__sync_offer",
+  "fragment": true,
+  "params": [
+    "conversation_id",
+    "participant_id",
+    "membership_version",
+    "device_id",
+    "through",
+    "after"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "conversation_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "participant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "membership_version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "device_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "through": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,18})$"
+      },
+      "after": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,18})$"
+      }
+    },
+    "required": [
+      "conversation_id",
+      "participant_id",
+      "membership_version",
+      "device_id",
+      "through",
+      "after"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "baseline"
+    },
+    {
+      "uuid": "baseline",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.after}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "0"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "baseline_yes",
+          "value": true,
+          "nextBlock": "uuid"
+        },
+        {
+          "uuid": "baseline_no",
+          "value": false,
+          "nextBlock": "row"
+        }
+      ]
+    },
+    {
+      "uuid": "uuid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "ensure"
+    },
+    {
+      "uuid": "ensure",
+      "functionName": "upsert",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_device_cursor",
+        "idField": "public_id",
+        "conflictFields": [
+          "conversation_id",
+          "participant_id",
+          "membership_version",
+          "device_id"
+        ],
+        "conflictAction": "doNothing",
+        "fields": {
+          "conversation_id": {
+            "template": "{{params.conversation_id}}"
+          },
+          "participant_id": {
+            "template": "{{params.participant_id}}"
+          },
+          "membership_version": {
+            "template": "{{params.membership_version}}"
+          },
+          "device_id": {
+            "template": "{{params.device_id}}"
+          },
+          "public_id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "delivered_event_seq": "0",
+          "offered_event_seq": "0"
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "row",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_device_cursor",
+        "fields": [
+          "id",
+          "row_version",
+          "offered_event_seq"
+        ],
+        "lock": "update",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{params.conversation_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "participant_id",
+            "fieldValue": {
+              "template": "{{params.participant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "membership_version",
+            "fieldValue": {
+              "template": "{{params.membership_version}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "device_id",
+            "fieldValue": {
+              "template": "{{params.device_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.row.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "exists_yes",
+          "value": true,
+          "nextBlock": "adjacent"
+        },
+        {
+          "uuid": "exists_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "adjacent",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.after}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "integer",
+                "value": {
+                  "template": "{{blocks.row.outputs.data.offered_event_seq}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "adjacent_yes",
+          "value": true,
+          "nextBlock": "newer"
+        },
+        {
+          "uuid": "adjacent_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "newer",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.through}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "integer",
+                "value": {
+                  "template": "{{blocks.row.outputs.data.offered_event_seq}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "newer_yes",
+          "value": true,
+          "nextBlock": "clock"
+        },
+        {
+          "uuid": "newer_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "advance"
+    },
+    {
+      "uuid": "advance",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_device_cursor",
+        "fields": {
+          "offered_event_seq": {
+            "template": "{{params.through}}"
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "row_version": {
+            "template": "{{blocks.row.outputs.data.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.row.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.row.outputs.data.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "one"
+    },
+    {
+      "uuid": "one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.advance.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "continuous": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "continuous"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "exists_no": {
+      "continuous": false
+    },
+    "adjacent_no": {
+      "continuous": false
+    },
+    "newer_no": {
+      "continuous": true
+    },
+    "one": {
+      "continuous": true
+    }
+  }
+}

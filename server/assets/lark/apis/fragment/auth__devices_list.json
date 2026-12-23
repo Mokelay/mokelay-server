@@ -1,0 +1,342 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__devices_list",
+  "fragment": true,
+  "params": [
+    {
+      "key": "cursor"
+    },
+    "limit"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "cursor": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 1024
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      }
+    },
+    "required": [
+      "cursor",
+      "limit"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "cursor"
+    },
+    {
+      "uuid": "cursor",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__device_cursor",
+        "params": {
+          "cursor": {
+            "template": "{{params.cursor}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "page"
+    },
+    {
+      "uuid": "page",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.login_session",
+        "fields": [
+          "id",
+          "public_id",
+          "auth_version",
+          "browser_session_id",
+          "device_id",
+          "client_kind",
+          "last_active_at",
+          "expires_at",
+          "absolute_expires_at",
+          "idle_expires_at",
+          "revoked_at",
+          "revoked_reason"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_account_id",
+            "fieldValue": {
+              "template": "{{identity.accountId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": true,
+            "groupType": "OR",
+            "groups": [
+              {
+                "group": false,
+                "fieldName": "revoked_at",
+                "fieldValue": null,
+                "conditionType": "ISNULL"
+              },
+              {
+                "group": false,
+                "fieldName": "revoked_at",
+                "fieldValue": {
+                  "template": "{{blocks.clock.outputs.value}}",
+                  "processors": [
+                    {
+                      "processor": "datetime_normalize",
+                      "param": -2592000
+                    }
+                  ]
+                },
+                "conditionType": "GE"
+              }
+            ]
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.cursor.outputs.result.last_id}}"
+            },
+            "conditionType": "LT",
+            "optional": true
+          }
+        ],
+        "page": 1,
+        "pageSize": {
+          "template": "{{params.limit}}"
+        },
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "DESC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "items"
+    },
+    {
+      "uuid": "items",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.page.outputs.datas}}"
+        },
+        "fragmentUuid": "auth__device_item",
+        "params": {
+          "session": {
+            "template": "{{iteration.item}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "items_done",
+          "value": "done",
+          "nextBlock": "next"
+        }
+      ]
+    },
+    {
+      "uuid": "next",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__device_next_cursor",
+        "params": {
+          "rows": {
+            "template": "{{blocks.page.outputs.datas}}"
+          },
+          "total": {
+            "template": "{{blocks.page.outputs.total}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "items": {
+      "template": "{{blocks.items.outputs.results}}"
+    },
+    "next_cursor": {
+      "template": "{{blocks.next.outputs.result.cursor}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "maxItems": 100,
+        "items": {
+          "type": "object",
+          "properties": {
+            "context_id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "公开随机 ID",
+              "example": "00000000-0000-4000-8000-000000000001"
+            },
+            "browser_name": {
+              "type": "string",
+              "description": "粗粒度浏览器名",
+              "minLength": 1,
+              "maxLength": 160,
+              "example": "Chrome / macOS"
+            },
+            "device_type": {
+              "type": "string",
+              "description": "设备类型",
+              "enum": [
+                "browser",
+                "mobile"
+              ],
+              "example": "browser"
+            },
+            "location_label": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "description": "仅粗粒度位置",
+                  "minLength": 1,
+                  "maxLength": 160,
+                  "example": "新加坡"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "仅粗粒度位置",
+              "example": null
+            },
+            "last_active_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "UTC 时间",
+              "example": "2026-11-18T10:00:00Z"
+            },
+            "is_current": {
+              "type": "boolean",
+              "description": "是否为当前账号当前浏览器",
+              "example": true
+            },
+            "expires_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "UTC 时间",
+              "example": "2026-11-18T10:00:00Z"
+            },
+            "state": {
+              "enum": [
+                "active",
+                "expired",
+                "revoked"
+              ]
+            },
+            "revoked_reason": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 100
+            }
+          },
+          "required": [
+            "context_id",
+            "browser_name",
+            "device_type",
+            "location_label",
+            "last_active_at",
+            "is_current",
+            "expires_at",
+            "state",
+            "revoked_reason"
+          ],
+          "additionalProperties": false,
+          "description": ""
+        }
+      },
+      "next_cursor": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 1024
+      }
+    },
+    "required": [
+      "items",
+      "next_cursor"
+    ],
+    "additionalProperties": false
+  }
+}

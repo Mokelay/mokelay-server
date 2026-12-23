@@ -1,0 +1,378 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__list_authority",
+  "fragment": true,
+  "params": [
+    "list_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "list_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "list_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "tenants"
+    },
+    {
+      "uuid": "tenants",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__list_lock_tenants",
+        "params": {
+          "list_id": {
+            "template": "{{params.list_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "locked"
+    },
+    {
+      "uuid": "locked",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__list_row",
+        "params": {
+          "list_id": {
+            "template": "{{params.list_id}}"
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "tasks__list_subject",
+          "params": {
+            "list_id": {
+              "template": "{{params.list_id}}"
+            },
+            "subject": "owner"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "facts"
+    },
+    {
+      "uuid": "facts",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_task_list_facts",
+        "args": [
+          {
+            "template": "{{params.list_id}}"
+          }
+        ],
+        "mode": "read",
+        "fields": [
+          "list_id",
+          "public_id",
+          "tenant_id",
+          "tenant_public_id",
+          "owner_member_id",
+          "owner_public_id",
+          "owner_status",
+          "actor_owner",
+          "actor_editor",
+          "actor_viewer"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "facts_exists"
+    },
+    {
+      "uuid": "facts_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.facts.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "LIST_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "owner_same"
+    },
+    {
+      "uuid": "owner_same",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.facts.outputs.data.owner_member_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{blocks.locked.outputs.result.row.owner_member_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "LIST_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "cross"
+    },
+    {
+      "uuid": "cross",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__list_cross",
+        "params": {
+          "list_id": {
+            "template": "{{params.list_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "permitted"
+    },
+    {
+      "uuid": "permitted",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.cross.outputs.result.allowed}}"
+        },
+        "code": "LIST_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "owner"
+    },
+    {
+      "uuid": "owner",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.facts.outputs.data.actor_owner}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "1"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "owner_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "owner_no",
+          "value": false,
+          "nextBlock": "editor"
+        }
+      ]
+    },
+    {
+      "uuid": "editor",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.facts.outputs.data.actor_editor}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "1"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "editor_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "editor_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "tenant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "owner_member_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "row_version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "acl_version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "role": {
+        "enum": [
+          "owner",
+          "editor",
+          "viewer"
+        ]
+      },
+      "can_edit": {
+        "type": "boolean"
+      },
+      "row": {
+        "type": "object"
+      },
+      "facts": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "tenant_id",
+      "id",
+      "owner_member_id",
+      "row_version",
+      "acl_version",
+      "role",
+      "can_edit",
+      "row",
+      "facts"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "owner_yes": {
+      "id": {
+        "template": "{{blocks.locked.outputs.result.row.id}}"
+      },
+      "tenant_id": {
+        "template": "{{blocks.locked.outputs.result.row.tenant_id}}"
+      },
+      "owner_member_id": {
+        "template": "{{blocks.locked.outputs.result.row.owner_member_id}}"
+      },
+      "row_version": {
+        "template": "{{blocks.locked.outputs.result.row.row_version}}"
+      },
+      "acl_version": {
+        "template": "{{blocks.locked.outputs.result.row.acl_version}}"
+      },
+      "row": {
+        "template": "{{blocks.locked.outputs.result.row}}"
+      },
+      "facts": {
+        "template": "{{blocks.facts.outputs.data}}"
+      },
+      "role": "owner",
+      "can_edit": true
+    },
+    "editor_yes": {
+      "id": {
+        "template": "{{blocks.locked.outputs.result.row.id}}"
+      },
+      "tenant_id": {
+        "template": "{{blocks.locked.outputs.result.row.tenant_id}}"
+      },
+      "owner_member_id": {
+        "template": "{{blocks.locked.outputs.result.row.owner_member_id}}"
+      },
+      "row_version": {
+        "template": "{{blocks.locked.outputs.result.row.row_version}}"
+      },
+      "acl_version": {
+        "template": "{{blocks.locked.outputs.result.row.acl_version}}"
+      },
+      "row": {
+        "template": "{{blocks.locked.outputs.result.row}}"
+      },
+      "facts": {
+        "template": "{{blocks.facts.outputs.data}}"
+      },
+      "role": "editor",
+      "can_edit": true
+    },
+    "editor_no": {
+      "id": {
+        "template": "{{blocks.locked.outputs.result.row.id}}"
+      },
+      "tenant_id": {
+        "template": "{{blocks.locked.outputs.result.row.tenant_id}}"
+      },
+      "owner_member_id": {
+        "template": "{{blocks.locked.outputs.result.row.owner_member_id}}"
+      },
+      "row_version": {
+        "template": "{{blocks.locked.outputs.result.row.row_version}}"
+      },
+      "acl_version": {
+        "template": "{{blocks.locked.outputs.result.row.acl_version}}"
+      },
+      "row": {
+        "template": "{{blocks.locked.outputs.result.row}}"
+      },
+      "facts": {
+        "template": "{{blocks.facts.outputs.data}}"
+      },
+      "role": "viewer",
+      "can_edit": false
+    }
+  }
+}

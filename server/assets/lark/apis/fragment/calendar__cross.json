@@ -1,0 +1,203 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__cross",
+  "fragment": true,
+  "params": [
+    "calendar_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "calendar_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "calendar_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "facts"
+    },
+    {
+      "uuid": "facts",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_calendar_facts",
+        "mode": "read",
+        "fields": [
+          "calendar_id",
+          "public_id",
+          "tenant_id",
+          "tenant_public_id",
+          "owner_member_id",
+          "owner_public_id",
+          "owner_status",
+          "actor_owner",
+          "grant_role",
+          "internal_visibility",
+          "archived"
+        ],
+        "args": [
+          {
+            "template": "{{params.calendar_id}}"
+          }
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "known"
+    },
+    {
+      "uuid": "known",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.facts.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "CALENDAR_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "local"
+    },
+    {
+      "uuid": "local",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.facts.outputs.data.tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{identity.tenantId}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "local_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "local_no",
+          "value": false,
+          "nextBlock": "actor"
+        }
+      ]
+    },
+    {
+      "uuid": "actor",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__files_read_subject_policy",
+        "params": {},
+        "readScope": {
+          "fragmentUuid": "calendar__subject",
+          "params": {
+            "calendar_id": {
+              "template": "{{params.calendar_id}}"
+            },
+            "subject": "actor"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "policy"
+    },
+    {
+      "uuid": "policy",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.actor.outputs.result.allowed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "policy_yes",
+          "value": true,
+          "nextBlock": "owner"
+        },
+        {
+          "uuid": "policy_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "owner",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__files_read_subject_policy",
+        "params": {},
+        "readScope": {
+          "fragmentUuid": "calendar__subject",
+          "params": {
+            "calendar_id": {
+              "template": "{{params.calendar_id}}"
+            },
+            "subject": "owner"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "allowed": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "allowed"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "local_yes": {
+      "allowed": true
+    },
+    "policy_no": {
+      "allowed": false
+    },
+    "owner": {
+      "allowed": {
+        "template": "{{blocks.owner.outputs.result.allowed}}"
+      }
+    }
+  }
+}

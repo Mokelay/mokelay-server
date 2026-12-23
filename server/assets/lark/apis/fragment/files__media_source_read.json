@@ -1,0 +1,575 @@
+{
+  "schemaVersion": 2,
+  "module": "files",
+  "uuid": "files__media_source_read",
+  "fragment": true,
+  "params": [
+    "payload",
+    "claim"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "upload_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scan_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "object_id",
+          "upload_id",
+          "scan_version",
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "claim": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lease_token": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lease_until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "job_id",
+          "lease_token",
+          "lease_until",
+          "at"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload",
+      "claim"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "object"
+    },
+    {
+      "uuid": "object",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.stored_object",
+        "fields": [
+          "id",
+          "tenant_id",
+          "resource_id",
+          "public_id",
+          "provider",
+          "bucket",
+          "object_key",
+          "version_key",
+          "content_type",
+          "size_bytes",
+          "sha256",
+          "bytes_committed_at",
+          "original_name",
+          "scan_version",
+          "scan_state",
+          "object_state",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.object_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "object_found"
+    },
+    {
+      "uuid": "object_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "generation"
+    },
+    {
+      "uuid": "generation",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object.outputs.data.scan_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "integer",
+                "value": {
+                  "template": "{{params.payload.scan_version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "hash"
+    },
+    {
+      "uuid": "hash",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object.outputs.data.sha256}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.payload.sha256}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "clean"
+    },
+    {
+      "uuid": "clean",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object.outputs.data.scan_state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "clean"
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "processing"
+    },
+    {
+      "uuid": "processing",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object.outputs.data.object_state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "processing"
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "upload"
+    },
+    {
+      "uuid": "upload",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.file_upload",
+        "fields": [
+          "id",
+          "tenant_id",
+          "public_id",
+          "stored_object_id",
+          "purpose",
+          "state",
+          "expected_sha256",
+          "expected_bytes",
+          "expires_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.upload_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "stored_object_id",
+            "fieldValue": {
+              "template": "{{blocks.object.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{blocks.object.outputs.data.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "purpose",
+            "fieldValue": "messenger",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "processing",
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "upload_found"
+    },
+    {
+      "uuid": "upload_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.upload.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "declaration_hash"
+    },
+    {
+      "uuid": "declaration_hash",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.upload.outputs.data.expected_sha256}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.payload.sha256}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "declaration_bytes"
+    },
+    {
+      "uuid": "declaration_bytes",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.upload.outputs.data.expected_bytes}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "integer",
+                "value": {
+                  "template": "{{blocks.object.outputs.data.size_bytes}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "resource"
+    },
+    {
+      "uuid": "resource",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.managed_resource",
+        "fields": [
+          "id",
+          "tenant_id",
+          "owner_member_id",
+          "parent_resource_id",
+          "status",
+          "kind",
+          "size_bytes",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.object.outputs.data.resource_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{blocks.object.outputs.data.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "file",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": "active",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "purged_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "resource_found"
+    },
+    {
+      "uuid": "resource_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.resource.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "owner"
+    },
+    {
+      "uuid": "owner",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.resource.outputs.data.owner_member_id}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "claim"
+    },
+    {
+      "uuid": "claim",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__media_file_claim",
+        "params": {
+          "tenant_id": {
+            "template": "{{blocks.object.outputs.data.tenant_id}}"
+          },
+          "payload": {
+            "template": "{{params.payload}}"
+          },
+          "claim": {
+            "template": "{{params.claim}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "upload_live"
+    },
+    {
+      "uuid": "upload_live",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.upload.outputs.data.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.claim.outputs.result.at}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "physical"
+    },
+    {
+      "uuid": "physical",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object.outputs.data.bytes_committed_at}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "object": {
+      "template": "{{blocks.object.outputs.data}}"
+    },
+    "upload": {
+      "template": "{{blocks.upload.outputs.data}}"
+    },
+    "resource": {
+      "template": "{{blocks.resource.outputs.data}}"
+    },
+    "claim": {
+      "template": "{{blocks.claim.outputs.result}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "object": {
+        "type": "object"
+      },
+      "upload": {
+        "type": "object"
+      },
+      "resource": {
+        "type": "object"
+      },
+      "claim": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lease_token": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lease_until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "job_id",
+          "lease_token",
+          "lease_until",
+          "at"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "object",
+      "upload",
+      "resource",
+      "claim"
+    ],
+    "additionalProperties": false
+  }
+}

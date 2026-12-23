@@ -1,0 +1,538 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__schedule_apply",
+  "fragment": true,
+  "params": [
+    "body",
+    "key",
+    "if_match"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "body": {
+        "type": "object",
+        "properties": {
+          "digest": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "preview_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "digest",
+          "preview_id"
+        ],
+        "additionalProperties": false
+      },
+      "key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "if_match": {
+        "type": "string",
+        "pattern": "^\"[1-9][0-9]{0,15}\"$"
+      }
+    },
+    "required": [
+      "body",
+      "key",
+      "if_match"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "replayed": {
+        "type": "boolean"
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "version",
+      "replayed"
+    ]
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "route"
+    },
+    {
+      "uuid": "route",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_task_schedule_target",
+        "fields": [
+          "list_public_id"
+        ],
+        "args": [
+          "preview",
+          {
+            "template": "{{params.body.preview_id}}"
+          }
+        ],
+        "limit": 1,
+        "mode": "read"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "route_present"
+    },
+    {
+      "uuid": "route_present",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.route.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "PREVIEW_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "access"
+    },
+    {
+      "uuid": "access",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__list_access",
+        "params": {
+          "list_id": {
+            "template": "{{blocks.route.outputs.data.list_public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "editor"
+    },
+    {
+      "uuid": "editor",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.can_edit}}"
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__request_begin",
+        "params": {
+          "tenant_id": {
+            "template": "{{blocks.access.outputs.result.tenant_id}}"
+          },
+          "operation": "scheduleApply",
+          "target_key": {
+            "template": "{{params.body.preview_id}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replayed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "clock"
+        }
+      ]
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "load"
+    },
+    {
+      "uuid": "load",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__schedule_load",
+        "params": {
+          "access": {
+            "template": "{{blocks.access.outputs.result}}"
+          },
+          "id": {
+            "template": "{{params.body.preview_id}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "tasks__list_subject",
+          "params": {
+            "list_id": {
+              "template": "{{blocks.route.outputs.data.list_public_id}}"
+            },
+            "subject": "owner"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "expected"
+    },
+    {
+      "uuid": "expected",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.if_match}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "\"{{blocks.load.outputs.result.row.row_version}}\""
+                }
+              }
+            }
+          ]
+        },
+        "code": "PREVIEW_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "digest"
+    },
+    {
+      "uuid": "digest",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.load.outputs.result.row.digest}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.body.digest}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "PREVIEW_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "recompute"
+    },
+    {
+      "uuid": "recompute",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__schedule_snapshot",
+        "params": {
+          "access": {
+            "template": "{{blocks.access.outputs.result}}"
+          },
+          "body": {
+            "template": "{{blocks.load.outputs.result.row.changes.command}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "unchanged"
+    },
+    {
+      "uuid": "unchanged",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.recompute.outputs.result.snapshot}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.load.outputs.result.row.digest}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "PREVIEW_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "identical"
+    },
+    {
+      "uuid": "identical",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.recompute.outputs.result.changes}}",
+          "processors": [
+            "canonical_json",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.load.outputs.result.row.changes.changes}}",
+                  "processors": [
+                    "canonical_json"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "PREVIEW_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "write"
+    },
+    {
+      "uuid": "write",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.recompute.outputs.result.changes}}"
+        },
+        "fragmentUuid": "tasks__schedule_apply_item",
+        "params": {
+          "change": {
+            "template": "{{iteration.item}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "write_done",
+          "value": "done",
+          "nextBlock": "current"
+        }
+      ]
+    },
+    {
+      "uuid": "current",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "in_time"
+    },
+    {
+      "uuid": "in_time",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.load.outputs.result.row.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.current.outputs.data.at}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "PREVIEW_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "commit"
+    },
+    {
+      "uuid": "commit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__schedule_commit",
+        "params": {
+          "access": {
+            "template": "{{blocks.access.outputs.result}}"
+          },
+          "at": {
+            "template": "{{blocks.current.outputs.data.at}}"
+          },
+          "preview": {
+            "template": "{{blocks.load.outputs.result.row}}"
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "tasks__list_subject",
+          "params": {
+            "list_id": {
+              "template": "{{blocks.route.outputs.data.list_public_id}}"
+            },
+            "subject": "owner"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__request_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "result": {
+            "id": {
+              "template": "{{params.body.preview_id}}"
+            },
+            "version": {
+              "template": "{{blocks.commit.outputs.result.version}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 3
+  },
+  "responses": {
+    "replay_yes": {
+      "id": {
+        "template": "{{blocks.receipt.outputs.result.result.id}}"
+      },
+      "version": {
+        "template": "{{blocks.receipt.outputs.result.result.version}}"
+      },
+      "replayed": true
+    },
+    "finish": {
+      "id": {
+        "template": "{{params.body.preview_id}}"
+      },
+      "version": {
+        "template": "{{blocks.commit.outputs.result.version}}"
+      },
+      "replayed": false
+    }
+  }
+}

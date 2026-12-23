@@ -1,0 +1,305 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__event_schedule",
+  "fragment": true,
+  "params": [
+    "time",
+    {
+      "key": "rule"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "time": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "timed"
+                ]
+              },
+              "timezone": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "start_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "end_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "timezone",
+              "start_at",
+              "end_at"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "all_day"
+                ]
+              },
+              "timezone": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "start_date": {
+                "type": "string",
+                "format": "date"
+              },
+              "end_date": {
+                "type": "string",
+                "format": "date"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "timezone",
+              "start_date",
+              "end_date"
+            ]
+          }
+        ]
+      },
+      "rule": {
+        "type": [
+          "object",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "time",
+      "rule"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        },
+        "maxItems": 200
+      },
+      "rule": {
+        "type": [
+          "object",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "items",
+      "rule"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "when"
+    },
+    {
+      "uuid": "when",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__event_validate_time",
+        "params": {
+          "time": {
+            "template": "{{params.time}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "repeat"
+    },
+    {
+      "uuid": "repeat",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.rule}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "repeat_yes",
+          "value": true,
+          "nextBlock": "valid"
+        },
+        {
+          "uuid": "repeat_no",
+          "value": false,
+          "nextBlock": "single"
+        }
+      ]
+    },
+    {
+      "uuid": "valid",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__event_validate_rule",
+        "params": {
+          "rule": {
+            "template": "{{params.rule}}"
+          },
+          "time": {
+            "template": "{{params.time}}"
+          },
+          "clock": {
+            "template": "{{blocks.when.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "definition"
+    },
+    {
+      "uuid": "definition",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__recurrence_definition",
+        "params": {
+          "event": {
+            "time_kind": {
+              "template": "{{params.time.kind}}"
+            }
+          },
+          "recurrence": {
+            "template": "{{blocks.valid.outputs.result.row}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "expand"
+    },
+    {
+      "uuid": "expand",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__event_series",
+        "params": {
+          "page": {
+            "template": "{{blocks.definition.outputs.result.definition}}",
+            "processors": [
+              {
+                "processor": "recurrence_expand",
+                "param": {
+                  "invalidDay": "skip",
+                  "limit": 94,
+                  "maxPeriods": 2000
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "single",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.time.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "timed"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "single_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "single_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "responses": {
+    "expand": {
+      "items": {
+        "template": "{{blocks.expand.outputs.result.items}}"
+      },
+      "rule": {
+        "template": "{{blocks.valid.outputs.result.row}}"
+      }
+    },
+    "single_yes": {
+      "items": [
+        {
+          "local": {
+            "template": "{{blocks.when.outputs.result.anchor}}"
+          },
+          "instant": {
+            "template": "{{params.time.start_at}}"
+          },
+          "endInstant": {
+            "template": "{{params.time.end_at}}"
+          }
+        }
+      ],
+      "rule": null
+    },
+    "single_no": {
+      "items": [
+        {
+          "local": {
+            "template": "{{blocks.when.outputs.result.anchor}}"
+          },
+          "date": {
+            "template": "{{params.time.start_date}}"
+          },
+          "endDate": {
+            "template": "{{params.time.end_date}}"
+          }
+        }
+      ],
+      "rule": null
+    }
+  }
+}

@@ -1,0 +1,424 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__share_create",
+  "fragment": true,
+  "params": [
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "key": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_security_change",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "digest"
+    },
+    {
+      "uuid": "digest",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__request_digest",
+        "params": {
+          "request": {}
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__idempotency_begin",
+        "params": {
+          "operation": "shareCreate",
+          "target": "self",
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "hash": {
+            "template": "{{blocks.digest.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "new"
+    },
+    {
+      "uuid": "new",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.receipt.outputs.result.replay}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "SECRET_NOT_REPLAYABLE"
+      },
+      "outputs": [],
+      "nextBlock": "eligibility"
+    },
+    {
+      "uuid": "eligibility",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__external_eligibility",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "allowed"
+    },
+    {
+      "uuid": "allowed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.eligibility.outputs.result.allowed}}"
+        },
+        "code": "EXTERNAL_DISABLED"
+      },
+      "outputs": [],
+      "nextBlock": "configuration"
+    },
+    {
+      "uuid": "configuration",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__share_configuration",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "uuid"
+    },
+    {
+      "uuid": "uuid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "secret"
+    },
+    {
+      "uuid": "secret",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "token",
+        "bytes": 32,
+        "encoding": "base64url"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "hash"
+    },
+    {
+      "uuid": "hash",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "hmac",
+        "credentialRef": "lark.contacts.share.v1",
+        "data": {
+          "template": "{{blocks.secret.outputs.value}}"
+        }
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "create"
+    },
+    {
+      "uuid": "create",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_share_token",
+        "idField": "public_id",
+        "fields": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "member_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "public_id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "token_hash": {
+            "template": "{{blocks.hash.outputs.value}}",
+            "processors": [
+              {
+                "processor": "binary_codec",
+                "param": {
+                  "from": "base64url",
+                  "to": "hex"
+                }
+              }
+            ]
+          },
+          "created_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          },
+          "expires_at": {
+            "template": "{{blocks.clock.outputs.value}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": 2592000
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "stored"
+    },
+    {
+      "uuid": "stored",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_share_token",
+        "fields": [
+          "expires_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{blocks.uuid.outputs.value}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "actor"
+    },
+    {
+      "uuid": "actor",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__actor_public",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_management",
+        "params": {
+          "action": "contacts.share.created",
+          "kind": "contact_share",
+          "id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "changes": {
+            "version": 1
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_management",
+        "params": {
+          "event": "contacts.share.created",
+          "kind": "contact_share",
+          "id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "payload": {
+            "owner": {
+              "template": "{{blocks.actor.outputs.result}}"
+            },
+            "version": 1
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__idempotency_secret",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "hash": {
+            "template": "{{blocks.digest.outputs.result.hash}}"
+          },
+          "resource_id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "id": {
+      "template": "{{blocks.uuid.outputs.value}}"
+    },
+    "version": 1,
+    "share_url": {
+      "template": "{{blocks.configuration.outputs.result.url}}#{{blocks.secret.outputs.value}}"
+    },
+    "expires_at": {
+      "template": "{{blocks.stored.outputs.data.expires_at}}",
+      "processors": [
+        "datetime_normalize"
+      ]
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "分享公开ID",
+        "example": "10000000-0000-4000-8000-000000000001"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647,
+        "description": "撤销使用的当前版本",
+        "example": 1
+      },
+      "share_url": {
+        "type": "string",
+        "maxLength": 2048,
+        "description": "仅创建时返回的带fragment秘密链接",
+        "example": "https://mokelay.example/contacts/share#demo-secret"
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "30天后到期",
+        "example": "2026-11-20T08:00:00Z"
+      }
+    },
+    "additionalProperties": false,
+    "description": "",
+    "required": [
+      "id",
+      "version",
+      "share_url",
+      "expires_at"
+    ]
+  }
+}

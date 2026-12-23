@@ -1,0 +1,475 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__contacts_batch_scope",
+  "fragment": true,
+  "params": [
+    "scope_id",
+    "member_ids"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "scope_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "member_ids": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "maxItems": 1000,
+        "uniqueItems": true,
+        "minItems": 1
+      }
+    },
+    "required": [
+      "scope_id",
+      "member_ids"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "scope"
+    },
+    {
+      "uuid": "scope",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.scope_set",
+        "fields": [
+          "base_mode",
+          "domain"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.scope_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.scope.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "people"
+    },
+    {
+      "uuid": "people",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.scope.outputs.data.domain}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": "people",
+                "type": "strict"
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "members"
+    },
+    {
+      "uuid": "members",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.scope_member",
+        "fields": [
+          "target_id",
+          "effect"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "scope_id",
+            "fieldValue": {
+              "template": "{{params.scope_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "target_id",
+            "fieldValue": {
+              "template": "{{params.member_ids}}"
+            },
+            "conditionType": "IN"
+          }
+        ],
+        "page": 1,
+        "pageSize": 1000,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "members_limit"
+    },
+    {
+      "uuid": "members_limit",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.members.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "value": 1000,
+                "type": "strict"
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "groups"
+    },
+    {
+      "uuid": "groups",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.scope_group",
+        "fields": [
+          "target_id",
+          "effect"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "scope_id",
+            "fieldValue": {
+              "template": "{{params.scope_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "groups_limit"
+    },
+    {
+      "uuid": "groups_limit",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.groups.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "value": 100,
+                "type": "strict"
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "group_facts"
+    },
+    {
+      "uuid": "group_facts",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.groups.outputs.datas}}"
+        },
+        "fragmentUuid": "organization__contacts_batch_group",
+        "params": {
+          "rule": {
+            "template": "{{iteration.item}}"
+          },
+          "member_ids": {
+            "template": "{{params.member_ids}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "group_facts_done",
+          "value": "done",
+          "nextBlock": "departments"
+        }
+      ]
+    },
+    {
+      "uuid": "departments",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.scope_department",
+        "fields": [
+          "target_id",
+          "effect",
+          "include_descendants"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "scope_id",
+            "fieldValue": {
+              "template": "{{params.scope_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "departments_limit"
+    },
+    {
+      "uuid": "departments_limit",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.departments.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "value": 100,
+                "type": "strict"
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "base": {
+        "enum": [
+          "all",
+          "selected",
+          "none"
+        ]
+      },
+      "members": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "target_id": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "effect": {
+              "enum": [
+                "include",
+                "exclude"
+              ]
+            }
+          },
+          "required": [
+            "target_id",
+            "effect"
+          ],
+          "additionalProperties": false
+        },
+        "maxItems": 1000
+      },
+      "groups": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "target_id": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "effect": {
+              "enum": [
+                "include",
+                "exclude"
+              ]
+            },
+            "member_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,18}$"
+              },
+              "maxItems": 1000,
+              "uniqueItems": true,
+              "minItems": 0
+            }
+          },
+          "required": [
+            "target_id",
+            "effect",
+            "member_ids"
+          ],
+          "additionalProperties": false
+        },
+        "maxItems": 100
+      },
+      "departments": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "target_id": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "effect": {
+              "enum": [
+                "include",
+                "exclude"
+              ]
+            },
+            "include_descendants": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "target_id",
+            "effect",
+            "include_descendants"
+          ],
+          "additionalProperties": false
+        },
+        "maxItems": 100
+      }
+    },
+    "required": [
+      "id",
+      "base",
+      "members",
+      "groups",
+      "departments"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "id": {
+      "template": "{{params.scope_id}}"
+    },
+    "base": {
+      "template": "{{blocks.scope.outputs.data.base_mode}}"
+    },
+    "members": {
+      "template": "{{blocks.members.outputs.datas}}"
+    },
+    "groups": {
+      "template": "{{blocks.group_facts.outputs.results}}"
+    },
+    "departments": {
+      "template": "{{blocks.departments.outputs.datas}}"
+    }
+  }
+}

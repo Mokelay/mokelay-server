@@ -1,0 +1,215 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__delivery_advance",
+  "fragment": true,
+  "params": [
+    "cursor",
+    "through"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "cursor": {
+        "type": "object"
+      },
+      "through": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,18})$"
+      }
+    },
+    "required": [
+      "cursor",
+      "through"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "newer"
+    },
+    {
+      "uuid": "newer",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.through}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "integer",
+                "value": {
+                  "template": "{{params.cursor.delivered_event_seq}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "newer_yes",
+          "value": true,
+          "nextBlock": "clock"
+        },
+        {
+          "uuid": "newer_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "advance"
+    },
+    {
+      "uuid": "advance",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_device_cursor",
+        "fields": {
+          "row_version": {
+            "template": "{{params.cursor.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "delivered_event_seq": {
+            "template": "{{params.through}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.cursor.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.cursor.row_version}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "offered_event_seq",
+            "fieldValue": {
+              "template": "{{params.through}}"
+            },
+            "conditionType": "GE"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "one"
+    },
+    {
+      "uuid": "one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.advance.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "version": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      }
+    },
+    "required": [
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "newer_no": {
+      "version": {
+        "template": "{{params.cursor.row_version}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      }
+    },
+    "one": {
+      "version": {
+        "template": "{{params.cursor.row_version}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": {
+              "representation": "int64",
+              "addend": "1"
+            }
+          },
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      }
+    }
+  }
+}

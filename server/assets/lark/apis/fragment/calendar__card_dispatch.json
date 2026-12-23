@@ -1,0 +1,443 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__card_dispatch",
+  "fragment": true,
+  "params": [
+    "body",
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "body": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "calendar",
+              "event"
+            ]
+          },
+          "resource_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "original_key": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "resource_id",
+          "conversation_id"
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "body",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "sent",
+          "failed",
+          "cancelled"
+        ]
+      },
+      "resource_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "message_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "failure_code": {
+        "type": "string",
+        "maxLength": 80
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "state",
+      "resource_id",
+      "failure_code",
+      "version"
+    ]
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "authority"
+    },
+    {
+      "uuid": "authority",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__card_authority",
+        "params": {
+          "kind": {
+            "template": "{{params.body.kind}}"
+          },
+          "resource_id": {
+            "template": "{{params.body.resource_id}}"
+          },
+          "original_key": {
+            "template": "{{params.body.original_key}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  null,
+                  "missing"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "target"
+    },
+    {
+      "uuid": "target",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__card_target",
+        "params": {
+          "conversation_id": {
+            "template": "{{params.body.conversation_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__request_begin",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "operation": "cardDispatch",
+          "target_key": {
+            "template": "{{params.body.resource_id}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replayed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "old"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "id"
+        }
+      ]
+    },
+    {
+      "uuid": "old",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__card_delivery_view",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.result.id}}"
+          },
+          "resource_id": {
+            "template": "{{params.body.resource_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "id",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "activity"
+    },
+    {
+      "uuid": "activity",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__record_change",
+        "params": {
+          "event_id": {
+            "template": "{{blocks.authority.outputs.result.event_id}}"
+          },
+          "calendar_id": {
+            "template": "{{blocks.authority.outputs.result.calendar_id}}"
+          },
+          "id": {
+            "template": "{{blocks.id.outputs.value}}"
+          },
+          "version": 1,
+          "action": "cardDispatch",
+          "changes": {
+            "delivery_id": {
+              "template": "{{blocks.id.outputs.value}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "save"
+    },
+    {
+      "uuid": "save",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_card_delivery",
+        "idField": "public_id",
+        "fields": {
+          "event_id": {
+            "template": "{{blocks.authority.outputs.result.event_id}}"
+          },
+          "calendar_id": {
+            "template": "{{blocks.authority.outputs.result.calendar_id}}"
+          },
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "public_id": {
+            "template": "{{blocks.id.outputs.value}}"
+          },
+          "state": "pending",
+          "event_key": {
+            "template": "{{blocks.activity.outputs.result.event_key}}"
+          },
+          "conversation_id": {
+            "template": "{{blocks.target.outputs.result.id}}"
+          },
+          "original_key": {
+            "template": "{{params.body.original_key}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  null,
+                  "missing"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "queue"
+    },
+    {
+      "uuid": "queue",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__calendar_card_enqueue",
+        "params": {
+          "payload": {
+            "delivery_id": {
+              "template": "{{blocks.id.outputs.value}}"
+            },
+            "event_id": {
+              "template": "{{blocks.activity.outputs.result.event_key}}"
+            },
+            "kind": {
+              "template": "{{params.body.kind}}"
+            },
+            "resource_id": {
+              "template": "{{params.body.resource_id}}"
+            },
+            "conversation_id": {
+              "template": "{{params.body.conversation_id}}"
+            },
+            "actor_id": {
+              "template": "{{identity.memberId}}"
+            },
+            "bot_id": {
+              "template": "{{now}}",
+              "processors": [
+                {
+                  "processor": "env_value",
+                  "param": "larkCalendarCardMember"
+                }
+              ]
+            },
+            "generation": "1",
+            "original_key": {
+              "template": "{{params.body.original_key}}",
+              "processors": [
+                {
+                  "processor": "default_value",
+                  "param": [
+                    null,
+                    "missing"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__request_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "result": {
+            "id": {
+              "template": "{{blocks.id.outputs.value}}"
+            },
+            "version": 1
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "view"
+    },
+    {
+      "uuid": "view",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__card_delivery_view",
+        "params": {
+          "id": {
+            "template": "{{blocks.id.outputs.value}}"
+          },
+          "resource_id": {
+            "template": "{{params.body.resource_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 3
+  },
+  "responses": {
+    "old": {
+      "template": "{{blocks.old.outputs.result}}"
+    },
+    "view": {
+      "template": "{{blocks.view.outputs.result}}"
+    }
+  }
+}

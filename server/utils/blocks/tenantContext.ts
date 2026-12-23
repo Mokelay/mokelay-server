@@ -4,7 +4,7 @@ import type { BlockExecutor } from 'mokelay-server-core/utils/orchestration-sche
 import { readSessionValue } from 'mokelay-server-core/utils/session'
 
 function sessionEnterpriseUuid(event: Parameters<BlockExecutor>[0]['event']) {
-  const user = readSessionValue(event, 'user')
+  const user = readSessionValue(requireHttpEvent(event), 'user')
   if (typeof user !== 'object' || user === null || Array.isArray(user)) {
     throw mokelayError('BLOCK_SESSION_KEY_NOT_FOUND', '请先登录。', 401)
   }
@@ -104,3 +104,4 @@ export const executeRequireTenantContextBlock: BlockExecutor = async ({ inputs, 
 
   return { enterpriseUuid, appUuid }
 }
+import { requireHttpEvent } from 'mokelay-server-core/utils/execution-context'

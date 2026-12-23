@@ -1,0 +1,307 @@
+{
+  "schemaVersion": 2,
+  "module": "docs",
+  "uuid": "docs__doc_storage_get",
+  "fragment": true,
+  "params": [
+    "body"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "body": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "body"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "used_bytes": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "reserved_bytes": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "quota_bytes": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "trash_included": {
+        "const": true
+      }
+    },
+    "required": [
+      "used_bytes",
+      "reserved_bytes",
+      "quota_bytes",
+      "trash_included"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "grant"
+    },
+    {
+      "uuid": "grant",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__docs_storage_authority",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "all"
+    },
+    {
+      "uuid": "all",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.grant.outputs.result.allowed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "all_yes",
+          "value": true,
+          "nextBlock": "global"
+        },
+        {
+          "uuid": "all_no",
+          "value": false,
+          "nextBlock": "member"
+        }
+      ]
+    },
+    {
+      "uuid": "global",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformadministration__docs_global_quota",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformadministration__docs_storage_tenant",
+        "params": {
+          "at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "has_global"
+    },
+    {
+      "uuid": "has_global",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.global.outputs.result.rule}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "has_global_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "has_global_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "member",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformadministration__file_quota_select",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "member_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "quota_code": "docs.bytes",
+          "period": "total"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "personal"
+    },
+    {
+      "uuid": "personal",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformadministration__docs_storage_personal",
+        "params": {
+          "at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "has_member"
+    },
+    {
+      "uuid": "has_member",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.member.outputs.result.rule}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "has_member_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "has_member_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "has_global_yes": {
+      "used_bytes": {
+        "template": "{{blocks.tenant.outputs.result.used}}"
+      },
+      "reserved_bytes": {
+        "template": "{{blocks.tenant.outputs.result.reserved}}"
+      },
+      "quota_bytes": {
+        "template": "{{blocks.global.outputs.result.rule.limit_value}}",
+        "processors": [
+          {
+            "processor": "decimal_fixed",
+            "param": 0
+          },
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      },
+      "trash_included": true
+    },
+    "has_global_no": {
+      "used_bytes": {
+        "template": "{{blocks.tenant.outputs.result.used}}"
+      },
+      "reserved_bytes": {
+        "template": "{{blocks.tenant.outputs.result.reserved}}"
+      },
+      "quota_bytes": 0,
+      "trash_included": true
+    },
+    "has_member_yes": {
+      "used_bytes": {
+        "template": "{{blocks.personal.outputs.result.used}}"
+      },
+      "reserved_bytes": {
+        "template": "{{blocks.personal.outputs.result.reserved}}"
+      },
+      "quota_bytes": {
+        "template": "{{blocks.member.outputs.result.rule.limit_value}}",
+        "processors": [
+          {
+            "processor": "decimal_fixed",
+            "param": 0
+          },
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      },
+      "trash_included": true
+    },
+    "has_member_no": {
+      "used_bytes": {
+        "template": "{{blocks.personal.outputs.result.used}}"
+      },
+      "reserved_bytes": {
+        "template": "{{blocks.personal.outputs.result.reserved}}"
+      },
+      "quota_bytes": 0,
+      "trash_included": true
+    }
+  }
+}

@@ -1,0 +1,507 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__member_export",
+  "fragment": true,
+  "params": [
+    "body"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "body": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "conversation_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "body"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "seats": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "member_id": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "role": {
+              "enum": [
+                "owner",
+                "admin",
+                "member"
+              ]
+            },
+            "joined_at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "member_id",
+            "role",
+            "joined_at"
+          ],
+          "additionalProperties": false
+        },
+        "minItems": 1,
+        "maxItems": 5000
+      },
+      "labels": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "display_name": {
+              "type": "string",
+              "maxLength": 1024,
+              "pattern": "^[^\\u0000]*$"
+            },
+            "organization_name": {
+              "type": "string",
+              "maxLength": 1024,
+              "pattern": "^[^\\u0000]*$"
+            }
+          },
+          "required": [
+            "id",
+            "display_name",
+            "organization_name"
+          ],
+          "additionalProperties": false
+        },
+        "minItems": 1,
+        "maxItems": 5000
+      }
+    },
+    "required": [
+      "seats",
+      "labels"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "facts"
+    },
+    {
+      "uuid": "facts",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__conversation_read_lock",
+        "params": {
+          "conversation_id": {
+            "template": "{{params.body.conversation_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "group"
+    },
+    {
+      "uuid": "group",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.facts.outputs.result.conversation.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "group"
+              }
+            }
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "active"
+    },
+    {
+      "uuid": "active",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.facts.outputs.result.conversation.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "active"
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "owner"
+    },
+    {
+      "uuid": "owner",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.facts.outputs.result.actor.role}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "owner"
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "current_tenant"
+    },
+    {
+      "uuid": "current_tenant",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.facts.outputs.result.conversation.owner_tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{identity.tenantId}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "current_owner"
+    },
+    {
+      "uuid": "current_owner",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.facts.outputs.result.conversation.owner_member_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{identity.memberId}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "policy"
+    },
+    {
+      "uuid": "policy",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_policy",
+        "fields": [
+          "member_export_allowed"
+        ],
+        "lock": "share",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "policy_present"
+    },
+    {
+      "uuid": "policy_present",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.policy.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "EXPORT_DISABLED"
+      },
+      "outputs": [],
+      "nextBlock": "enabled"
+    },
+    {
+      "uuid": "enabled",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.policy.outputs.data.member_export_allowed}}",
+          "processors": [
+            "boolean_value"
+          ]
+        },
+        "code": "EXPORT_DISABLED"
+      },
+      "outputs": [],
+      "nextBlock": "seats"
+    },
+    {
+      "uuid": "seats",
+      "functionName": "list",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_participant",
+        "fields": [
+          "member_id",
+          "role",
+          "joined_at"
+        ],
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 5000,
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{blocks.facts.outputs.result.conversation.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "joined",
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "complete"
+    },
+    {
+      "uuid": "complete",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.seats.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "integer",
+                "value": {
+                  "template": "{{blocks.facts.outputs.result.conversation.active_member_count}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "tenants"
+    },
+    {
+      "uuid": "tenants",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.facts.outputs.result.participants}}",
+          "processors": [
+            {
+              "processor": "array_unique",
+              "param": {
+                "keyPointers": [
+                  "/identity_tenant_id"
+                ],
+                "maxItems": 5000
+              }
+            }
+          ]
+        },
+        "fragmentUuid": "messenger__member_export_row",
+        "params": {
+          "conversation_id": {
+            "template": "{{blocks.facts.outputs.result.conversation.id}}"
+          },
+          "participant_id": {
+            "template": "{{iteration.item.id}}"
+          },
+          "members": {
+            "template": "{{blocks.facts.outputs.result.participants}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": [
+                  {
+                    "properties": {
+                      "identity_tenant_id": {
+                        "const": {
+                          "template": "{{iteration.item.identity_tenant_id}}"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "maxItems": 5000
+                  }
+                ]
+              },
+              {
+                "processor": "array_map",
+                "param": {
+                  "projection": "/member_id",
+                  "maxItems": 5000
+                }
+              }
+            ]
+          }
+        },
+        "maxItems": 5000
+      },
+      "nodes": [
+        {
+          "uuid": "tenants_done",
+          "value": "done",
+          "nextBlock": "audit_id"
+        }
+      ]
+    },
+    {
+      "uuid": "audit_id",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_audit",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.audit_id.outputs.value}}"
+          },
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "actor_member_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "conversation_id": {
+            "template": "{{blocks.facts.outputs.result.conversation.id}}"
+          },
+          "action": "memberExport",
+          "request_id": {
+            "template": "{{traceId}}"
+          },
+          "details": {
+            "resource_id": {
+              "template": "{{params.body.conversation_id}}"
+            },
+            "version": {
+              "template": "{{blocks.facts.outputs.result.conversation.row_version}}"
+            },
+            "count": {
+              "template": "{{blocks.seats.outputs.datas.length}}"
+            }
+          },
+          "outcome": "success"
+        },
+        "idField": "public_id"
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 3
+  },
+  "response": {
+    "seats": {
+      "template": "{{blocks.seats.outputs.datas}}"
+    },
+    "labels": {
+      "template": "{{blocks.tenants.outputs.results}}",
+      "processors": [
+        {
+          "processor": "array_map",
+          "param": {
+            "maxItems": 5000,
+            "projection": "/rows"
+          }
+        },
+        {
+          "processor": "array_flatten",
+          "param": {
+            "maxItems": 5000
+          }
+        }
+      ]
+    }
+  }
+}

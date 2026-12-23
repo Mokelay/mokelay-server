@@ -1,0 +1,715 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__notification_visible",
+  "fragment": true,
+  "params": [
+    "row"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "row": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "row"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "#/$defs/Notification"
+            }
+          },
+          "required": [
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        "maxItems": 1
+      }
+    },
+    "required": [
+      "items"
+    ],
+    "additionalProperties": false,
+    "$defs": {
+      "Notification": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "invitation",
+              "change",
+              "cancellation",
+              "reminder",
+              "booking",
+              "sharing"
+            ]
+          },
+          "resource_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "seen": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "resource_id",
+          "summary",
+          "seen",
+          "created_at"
+        ]
+      }
+    }
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "target"
+    },
+    {
+      "uuid": "target",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_calendar_relation_target",
+        "args": [
+          "notification",
+          {
+            "template": "{{params.row.public_id}}"
+          }
+        ],
+        "fields": [
+          "event_public_id",
+          "calendar_public_id",
+          "occurrence_public_id"
+        ],
+        "mode": "read",
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "found"
+    },
+    {
+      "uuid": "found",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.target.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "found_yes",
+          "value": true,
+          "nextBlock": "event"
+        },
+        {
+          "uuid": "found_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "event",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.target.outputs.data.event_public_id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "event_yes",
+          "value": true,
+          "nextBlock": "authority"
+        },
+        {
+          "uuid": "event_no",
+          "value": false,
+          "nextBlock": "calendar"
+        }
+      ]
+    },
+    {
+      "uuid": "authority",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__event_visibility",
+        "params": {
+          "event_id": {
+            "template": "{{blocks.target.outputs.data.event_public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "view"
+    },
+    {
+      "uuid": "view",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.authority.outputs.result.can_read}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "view_yes",
+          "value": true,
+          "nextBlock": "details"
+        },
+        {
+          "uuid": "view_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "details",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__event_access",
+        "params": {
+          "event_id": {
+            "template": "{{blocks.target.outputs.data.event_public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "cancelled"
+    },
+    {
+      "uuid": "cancelled",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.row.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "cancellation"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "cancelled_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "cancelled_no",
+          "value": false,
+          "nextBlock": "active"
+        }
+      ]
+    },
+    {
+      "uuid": "active",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.details.outputs.result.event.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "active"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "active_yes",
+          "value": true,
+          "nextBlock": "reminder"
+        },
+        {
+          "uuid": "active_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "reminder",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.row.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "reminder"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "reminder_yes",
+          "value": true,
+          "nextBlock": "instance"
+        },
+        {
+          "uuid": "reminder_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "instance",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_occurrence",
+        "fields": [
+          "id",
+          "schedule_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.row.occurrence_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.row.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_id",
+            "fieldValue": {
+              "template": "{{params.row.event_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "active",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "schedule_version",
+            "fieldValue": {
+              "template": "{{blocks.details.outputs.result.event.schedule_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "current",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.instance.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "current_yes",
+          "value": true,
+          "nextBlock": "schedule"
+        },
+        {
+          "uuid": "current_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "schedule",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_reminder",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.row.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "occurrence_id",
+            "fieldValue": {
+              "template": "{{blocks.instance.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "schedule_version",
+            "fieldValue": {
+              "template": "{{blocks.instance.outputs.data.schedule_version}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "recipient_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "recipient_member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "sent",
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "sent"
+    },
+    {
+      "uuid": "sent",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.schedule.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "sent_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "sent_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "calendar",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.target.outputs.data.calendar_public_id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "calendar_yes",
+          "value": true,
+          "nextBlock": "calendar_grant"
+        },
+        {
+          "uuid": "calendar_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "calendar_grant",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__visibility",
+        "params": {
+          "calendar_id": {
+            "template": "{{blocks.target.outputs.data.calendar_public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "granted"
+    },
+    {
+      "uuid": "granted",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.calendar_grant.outputs.result.can_read}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "granted_yes",
+          "value": true,
+          "nextBlock": "access"
+        },
+        {
+          "uuid": "granted_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "access",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__access",
+        "params": {
+          "calendar_id": {
+            "template": "{{blocks.target.outputs.data.calendar_public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "found_no": {
+      "items": []
+    },
+    "view_no": {
+      "items": []
+    },
+    "active_no": {
+      "items": []
+    },
+    "current_no": {
+      "items": []
+    },
+    "sent_no": {
+      "items": []
+    },
+    "calendar_no": {
+      "items": []
+    },
+    "granted_no": {
+      "items": []
+    },
+    "cancelled_yes": {
+      "items": [
+        {
+          "value": {
+            "id": {
+              "template": "{{params.row.public_id}}"
+            },
+            "kind": {
+              "template": "{{params.row.kind}}"
+            },
+            "resource_id": {
+              "template": "{{blocks.target.outputs.data.event_public_id}}"
+            },
+            "summary": {
+              "template": "{{blocks.details.outputs.result.event.title}}"
+            },
+            "seen": {
+              "template": "{{params.row.seen_at}}",
+              "processors": [
+                "not_null"
+              ]
+            },
+            "created_at": {
+              "template": "{{params.row.created_at}}"
+            }
+          }
+        }
+      ]
+    },
+    "reminder_no": {
+      "items": [
+        {
+          "value": {
+            "id": {
+              "template": "{{params.row.public_id}}"
+            },
+            "kind": {
+              "template": "{{params.row.kind}}"
+            },
+            "resource_id": {
+              "template": "{{blocks.target.outputs.data.event_public_id}}"
+            },
+            "summary": {
+              "template": "{{blocks.details.outputs.result.event.title}}"
+            },
+            "seen": {
+              "template": "{{params.row.seen_at}}",
+              "processors": [
+                "not_null"
+              ]
+            },
+            "created_at": {
+              "template": "{{params.row.created_at}}"
+            }
+          }
+        }
+      ]
+    },
+    "sent_yes": {
+      "items": [
+        {
+          "value": {
+            "id": {
+              "template": "{{params.row.public_id}}"
+            },
+            "kind": {
+              "template": "{{params.row.kind}}"
+            },
+            "resource_id": {
+              "template": "{{blocks.target.outputs.data.event_public_id}}"
+            },
+            "summary": {
+              "template": "{{blocks.details.outputs.result.event.title}}"
+            },
+            "seen": {
+              "template": "{{params.row.seen_at}}",
+              "processors": [
+                "not_null"
+              ]
+            },
+            "created_at": {
+              "template": "{{params.row.created_at}}"
+            }
+          }
+        }
+      ]
+    },
+    "access": {
+      "items": [
+        {
+          "value": {
+            "id": {
+              "template": "{{params.row.public_id}}"
+            },
+            "kind": {
+              "template": "{{params.row.kind}}"
+            },
+            "resource_id": {
+              "template": "{{blocks.target.outputs.data.calendar_public_id}}"
+            },
+            "summary": {
+              "template": "{{blocks.access.outputs.result.calendar.name}}"
+            },
+            "seen": {
+              "template": "{{params.row.seen_at}}",
+              "processors": [
+                "not_null"
+              ]
+            },
+            "created_at": {
+              "template": "{{params.row.created_at}}"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

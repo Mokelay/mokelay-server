@@ -1,0 +1,621 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__sso_reserve",
+  "fragment": true,
+  "params": [
+    "flow_id",
+    {
+      "key": "provider_id"
+    },
+    {
+      "key": "test_account_id"
+    },
+    "key",
+    "provider_version",
+    "redirect_uri"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "flow_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "provider_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "test_account_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      },
+      "provider_version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "redirect_uri": {
+        "type": "string",
+        "format": "uri",
+        "maxLength": 1024
+      }
+    },
+    "required": [
+      "flow_id",
+      "provider_id",
+      "test_account_id",
+      "key",
+      "provider_version",
+      "redirect_uri"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "facts"
+    },
+    {
+      "uuid": "facts",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__sso_start_facts",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "provider_id": {
+            "template": "{{params.provider_id}}"
+          },
+          "test_account_id": {
+            "template": "{{params.test_account_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "version"
+    },
+    {
+      "uuid": "version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.facts.outputs.result.provider.configuration_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.provider_version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "idem"
+    },
+    {
+      "uuid": "idem",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_begin",
+        "params": {
+          "scope": {
+            "template": "auth.sso.start:{{browser.publicId}}:{{params.flow_id}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "requestHash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.idem.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "unavailable"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "id"
+        }
+      ]
+    },
+    {
+      "uuid": "unavailable",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "SSO_REDIRECT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "id",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "job"
+    },
+    {
+      "uuid": "job",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "state"
+    },
+    {
+      "uuid": "state",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "token",
+        "bytes": 32,
+        "encoding": "base64url"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "nonce"
+    },
+    {
+      "uuid": "nonce",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "token",
+        "bytes": 32,
+        "encoding": "base64url"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "verifier"
+    },
+    {
+      "uuid": "verifier",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "token",
+        "bytes": 32,
+        "encoding": "base64url"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "request"
+    },
+    {
+      "uuid": "request",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "token",
+        "bytes": 32,
+        "encoding": "base64url"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "expiry"
+    },
+    {
+      "uuid": "expiry",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__earlier_deadline",
+        "params": {
+          "first": {
+            "template": "{{blocks.facts.outputs.result.flow.expires_at}}",
+            "processors": [
+              "datetime_normalize"
+            ]
+          },
+          "second": {
+            "template": "{{blocks.facts.outputs.result.at}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": 300
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "cancel"
+    },
+    {
+      "uuid": "cancel",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.sso_auth_transaction",
+        "fields": {
+          "status": "cancelled",
+          "verification_token": null,
+          "verification_until": null
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "flow_id",
+            "fieldValue": {
+              "template": "{{blocks.facts.outputs.result.flow.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": [
+              "pending",
+              "verified"
+            ],
+            "conditionType": "IN"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "create"
+    },
+    {
+      "uuid": "create",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.sso_auth_transaction",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.id.outputs.value}}"
+          },
+          "tenant_id": {
+            "template": "{{blocks.facts.outputs.result.provider.tenant_id}}"
+          },
+          "provider_id": {
+            "template": "{{blocks.facts.outputs.result.provider.id}}"
+          },
+          "flow_id": {
+            "template": "{{blocks.facts.outputs.result.flow.id}}"
+          },
+          "provider_version": {
+            "template": "{{params.provider_version}}"
+          },
+          "state_hash": {
+            "template": "{{blocks.state.outputs.value}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "nonce_hash": {
+            "template": "{{blocks.nonce.outputs.value}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "pkce_verifier_ref": {
+            "template": "vault://lark/auth/sso/{{blocks.id.outputs.value}}"
+          },
+          "saml_request_id": {
+            "template": "_{{blocks.request.outputs.value}}"
+          },
+          "redirect_uri": {
+            "template": "{{params.redirect_uri}}"
+          },
+          "expires_at": {
+            "template": "{{blocks.expiry.outputs.result.value}}"
+          },
+          "created_at": {
+            "template": "{{blocks.facts.outputs.result.at}}"
+          },
+          "is_test": {
+            "template": "{{params.test_account_id}}",
+            "processors": [
+              "not_null"
+            ]
+          },
+          "test_account_id": {
+            "template": "{{blocks.facts.outputs.result.test_account_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "select_attempt"
+    },
+    {
+      "uuid": "cleanup",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__enqueue_sso_cleanup",
+        "params": {
+          "transaction_id": {
+            "template": "{{blocks.id.outputs.value}}"
+          },
+          "tenant_id": {
+            "template": "{{blocks.facts.outputs.result.provider.tenant_id}}"
+          },
+          "available_at": {
+            "template": "{{blocks.expiry.outputs.result.value}}"
+          },
+          "event_key": {
+            "template": "{{blocks.job.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_auth_event",
+        "params": {
+          "event_type": "sso.started",
+          "intent": {
+            "template": "{{blocks.facts.outputs.result.flow.intent}}"
+          },
+          "outcome": "success",
+          "flow_public_id": {
+            "template": "{{params.flow_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_finish",
+        "params": {
+          "scope": {
+            "template": "auth.sso.start:{{browser.publicId}}:{{params.flow_id}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "result": "sso",
+          "resource": {
+            "template": "{{blocks.id.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "transaction"
+    },
+    {
+      "uuid": "transaction",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.sso_auth_transaction",
+        "fields": [
+          "id",
+          "tenant_id",
+          "public_id",
+          "provider_id",
+          "flow_id",
+          "provider_version",
+          "state_hash",
+          "nonce_hash",
+          "pkce_verifier_ref",
+          "saml_request_id",
+          "redirect_uri",
+          "status",
+          "expires_at",
+          "created_at",
+          "consumed_at",
+          "is_test",
+          "test_account_id",
+          "material_ready_at",
+          "verification_token",
+          "verification_until",
+          "verified_binding_id",
+          "verified_binding_version",
+          "verified_account_id",
+          "verified_auth_version",
+          "verified_at",
+          "verified_auth_time",
+          "verified_amr",
+          "verified_acr",
+          "failure_code",
+          "cleanup_completed_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{blocks.id.outputs.value}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "select_attempt",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow",
+        "fields": {
+          "sso_transaction_public_id": {
+            "template": "{{blocks.id.outputs.value}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.facts.outputs.result.flow.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "started",
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "cleanup"
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "transaction": {
+      "template": "{{blocks.transaction.outputs.data}}"
+    },
+    "secret": {
+      "state": {
+        "template": "{{blocks.state.outputs.value}}"
+      },
+      "nonce": {
+        "template": "{{blocks.nonce.outputs.value}}"
+      },
+      "verifier": {
+        "template": "{{blocks.verifier.outputs.value}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "transaction": {
+        "type": "object"
+      },
+      "secret": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          },
+          "nonce": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          },
+          "verifier": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{43}$"
+          }
+        },
+        "required": [
+          "state",
+          "nonce",
+          "verifier"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "transaction",
+      "secret"
+    ],
+    "additionalProperties": false
+  }
+}

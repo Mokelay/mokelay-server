@@ -1,0 +1,447 @@
+{
+  "schemaVersion": 2,
+  "module": "docs",
+  "uuid": "docs__link_audience",
+  "fragment": true,
+  "params": [
+    "scope",
+    "role",
+    "resource_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "scope": {
+        "enum": [
+          "anonymous",
+          "tenant"
+        ]
+      },
+      "role": {
+        "enum": [
+          "viewer",
+          "editor"
+        ]
+      },
+      "resource_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      }
+    },
+    "required": [
+      "scope",
+      "role",
+      "resource_id"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "member_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "resource": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "member_id",
+      "resource"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "resource"
+    },
+    {
+      "uuid": "resource",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_resource",
+        "fields": [
+          "id",
+          "public_id",
+          "title",
+          "space_id",
+          "external_allowed"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "active",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.resource_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "document",
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "resource_found"
+    },
+    {
+      "uuid": "resource_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.resource.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "LINK_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "space"
+    },
+    {
+      "uuid": "space",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_space",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "active",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.resource.outputs.data.space_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "space_found"
+    },
+    {
+      "uuid": "space_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.space.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "LINK_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "policy"
+    },
+    {
+      "uuid": "policy",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_policy",
+        "fields": [
+          "external_allowed"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "policy_found"
+    },
+    {
+      "uuid": "policy_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.policy.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "LINK_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "chain"
+    },
+    {
+      "uuid": "chain",
+      "functionName": "treeQuery",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_resource",
+        "fields": [
+          "id",
+          "tenant_id",
+          "parent_id",
+          "row_version"
+        ],
+        "startIds": [
+          {
+            "template": "{{blocks.resource.outputs.data.id}}"
+          }
+        ],
+        "direction": "ancestors",
+        "maxDepth": 19,
+        "maxNodes": 20
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.chain.outputs.datas[0]}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "LINK_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "active"
+    },
+    {
+      "uuid": "active",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.chain.outputs.datas}}"
+        },
+        "fragmentUuid": "docs__link_node",
+        "params": {
+          "item": {
+            "template": "{{iteration.item}}"
+          },
+          "space_id": {
+            "template": "{{blocks.resource.outputs.data.space_id}}"
+          }
+        },
+        "maxItems": 20
+      },
+      "nodes": [
+        {
+          "uuid": "active_done",
+          "value": "done",
+          "nextBlock": "anonymous"
+        }
+      ]
+    },
+    {
+      "uuid": "anonymous",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.scope}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "anonymous"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "anonymous_yes",
+          "value": true,
+          "nextBlock": "viewer"
+        },
+        {
+          "uuid": "anonymous_no",
+          "value": false,
+          "nextBlock": "member"
+        }
+      ]
+    },
+    {
+      "uuid": "viewer",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.role}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "viewer"
+              }
+            }
+          ]
+        },
+        "code": "LINK_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "resource_ext"
+    },
+    {
+      "uuid": "resource_ext",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.resource.outputs.data.external_allowed}}"
+        },
+        "code": "LINK_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "tenant_ext"
+    },
+    {
+      "uuid": "tenant_ext",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.policy.outputs.data.external_allowed}}"
+        },
+        "code": "LINK_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "member",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{identity.memberId}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                null,
+                "missing"
+              ]
+            },
+            "not_null"
+          ]
+        },
+        "code": "LINK_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{identity.sessionId}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                null,
+                "missing"
+              ]
+            },
+            "not_null"
+          ]
+        },
+        "code": "LINK_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "authenticated"
+    },
+    {
+      "uuid": "authenticated",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__docs_link_member",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "tenant_ext": {
+      "member_id": null,
+      "resource": {
+        "template": "{{blocks.resource.outputs.data}}"
+      }
+    },
+    "authenticated": {
+      "member_id": {
+        "template": "{{identity.memberId}}"
+      },
+      "resource": {
+        "template": "{{blocks.resource.outputs.data}}"
+      }
+    }
+  }
+}

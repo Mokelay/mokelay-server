@@ -1,0 +1,263 @@
+{
+  "schemaVersion": 2,
+  "module": "files",
+  "uuid": "2a348009-3c1e-5526-b1ec-28e4133000b8",
+  "alias": "流式上传共享文件字节",
+  "method": "PUT",
+  "request": {
+    "header": [
+      "Idempotency-Key"
+    ],
+    "query": [
+      "upload_id"
+    ],
+    "body": []
+  },
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "header": {
+        "type": "object",
+        "properties": {
+          "Idempotency-Key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "Idempotency-Key"
+        ],
+        "additionalProperties": false
+      },
+      "query": {
+        "type": "object",
+        "properties": {
+          "upload_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "upload_id"
+        ],
+        "additionalProperties": false
+      },
+      "body": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "header",
+      "query",
+      "body"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "credential"
+    },
+    {
+      "uuid": "credential",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__files_link_credential",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "begin"
+    },
+    {
+      "uuid": "begin",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__upload_write_begin",
+        "params": {
+          "upload_id": {
+            "template": "{{request.query.upload_id}}"
+          },
+          "link_session_hash": {
+            "template": "{{blocks.credential.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "put"
+    },
+    {
+      "uuid": "put",
+      "functionName": "putObject",
+      "inputs": {
+        "providerRef": {
+          "template": "{{blocks.begin.outputs.result.provider_ref}}"
+        },
+        "objectKey": {
+          "template": "{{blocks.begin.outputs.result.candidate.object_key}}"
+        },
+        "sourceRef": "lark.files.upload.body",
+        "expectedBytes": {
+          "template": "{{blocks.begin.outputs.result.candidate.expected_bytes}}"
+        },
+        "expectedSha256": {
+          "template": "{{blocks.begin.outputs.result.candidate.expected_sha256}}"
+        },
+        "maxBytes": {
+          "template": "{{blocks.begin.outputs.result.candidate.max_bytes}}"
+        }
+      },
+      "outputs": [
+        "sizeBytes",
+        "sha256",
+        "versionKey",
+        "etag",
+        "errorCode"
+      ],
+      "nextBlock": "verified"
+    },
+    {
+      "uuid": "verified",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__upload_write_result",
+        "params": {
+          "error_code": {
+            "template": "{{blocks.put.outputs.errorCode}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__upload_write_finish",
+        "params": {
+          "upload_id": {
+            "template": "{{request.query.upload_id}}"
+          },
+          "candidate_id": {
+            "template": "{{blocks.begin.outputs.result.candidate.candidate_id}}"
+          },
+          "actual_bytes": {
+            "template": "{{blocks.put.outputs.sizeBytes}}"
+          },
+          "actual_sha256": {
+            "template": "{{blocks.put.outputs.sha256}}"
+          },
+          "version_key": {
+            "template": "{{blocks.put.outputs.versionKey}}"
+          },
+          "link_session_hash": {
+            "template": "{{blocks.credential.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "response": {
+    "template": "{{blocks.finish.outputs.result}}"
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "upload_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "object": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 104857600
+          },
+          "scan_state": {
+            "enum": [
+              "pending",
+              "scanning",
+              "clean",
+              "rejected"
+            ]
+          },
+          "object_state": {
+            "enum": [
+              "uploading",
+              "processing",
+              "ready",
+              "rejected",
+              "deleting",
+              "purged"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "object_id",
+          "name",
+          "bytes",
+          "scan_state",
+          "object_state",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "state": {
+        "enum": [
+          "issued",
+          "uploaded",
+          "scanning",
+          "processing",
+          "ready",
+          "rejected",
+          "cancelled"
+        ]
+      },
+      "upload_url": {
+        "type": "string",
+        "maxLength": 2048
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "upload_id",
+      "object",
+      "state",
+      "upload_url",
+      "expires_at"
+    ],
+    "additionalProperties": false
+  }
+}

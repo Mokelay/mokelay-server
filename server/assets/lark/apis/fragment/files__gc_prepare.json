@@ -1,0 +1,390 @@
+{
+  "schemaVersion": 2,
+  "module": "files",
+  "uuid": "files__gc_prepare",
+  "fragment": true,
+  "params": [
+    "payload"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scan_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "candidate_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "upload_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "object_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "upload_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "object_id",
+          "scan_version",
+          "candidate_key"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "phase"
+    },
+    {
+      "uuid": "phase",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{job.phase}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "prepare"
+              }
+            }
+          ]
+        },
+        "code": "FILE_GC_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "load"
+    },
+    {
+      "uuid": "load",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__gc_load",
+        "params": {
+          "payload": {
+            "template": "{{params.payload}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "provider"
+    },
+    {
+      "uuid": "provider",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.load.outputs.result.object.provider}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "s3"
+              }
+            }
+          ]
+        },
+        "code": "FILE_STORAGE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "decision"
+    },
+    {
+      "uuid": "decision",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__gc_decision",
+        "params": {
+          "payload": {
+            "template": "{{params.payload}}"
+          },
+          "loaded": {
+            "template": "{{blocks.load.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "selection"
+    },
+    {
+      "uuid": "selection",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__gc_selection",
+        "params": {
+          "payload": {
+            "template": "{{params.payload}}"
+          },
+          "loaded": {
+            "template": "{{blocks.load.outputs.result}}"
+          },
+          "decision": {
+            "template": "{{blocks.decision.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "remove"
+    },
+    {
+      "uuid": "remove",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.decision.outputs.result.action}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "remove"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "remove_yes",
+          "value": true,
+          "nextBlock": "version"
+        },
+        {
+          "uuid": "remove_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "version",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.decision.outputs.result.version}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "version_yes",
+          "value": true,
+          "nextBlock": "versioned"
+        },
+        {
+          "uuid": "version_no",
+          "value": false,
+          "nextBlock": "unversioned"
+        }
+      ]
+    },
+    {
+      "uuid": "versioned",
+      "functionName": "deleteObject",
+      "inputs": {
+        "providerRef": {
+          "template": "lark.files.gc:{{blocks.load.outputs.result.object.bucket}}"
+        },
+        "objectKey": {
+          "template": "{{blocks.decision.outputs.result.key}}"
+        },
+        "versionKey": {
+          "template": "{{blocks.decision.outputs.result.version}}"
+        }
+      },
+      "outputs": [
+        "deleted",
+        "errorCode"
+      ],
+      "nextBlock": "versioned_deleted"
+    },
+    {
+      "uuid": "versioned_deleted",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.versioned.outputs.deleted}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": true
+              }
+            }
+          ]
+        },
+        "code": "FILE_STORAGE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "unversioned",
+      "functionName": "deleteObject",
+      "inputs": {
+        "providerRef": {
+          "template": "lark.files.gc:{{blocks.load.outputs.result.object.bucket}}"
+        },
+        "objectKey": {
+          "template": "{{blocks.decision.outputs.result.key}}"
+        }
+      },
+      "outputs": [
+        "deleted",
+        "errorCode"
+      ],
+      "nextBlock": "unversioned_deleted"
+    },
+    {
+      "uuid": "unversioned_deleted",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.unversioned.outputs.deleted}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": true
+              }
+            }
+          ]
+        },
+        "code": "FILE_STORAGE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "response": {
+    "template": "{{blocks.selection.outputs.result}}"
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "result": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lease_token": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "object_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scan_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "candidate_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "outcome": {
+            "enum": [
+              "purged",
+              "candidate_removed",
+              "skipped",
+              "retained"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id",
+          "lease_token",
+          "object_id",
+          "scan_version",
+          "candidate_key",
+          "outcome",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "object_version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "object_key": {
+        "type": "string"
+      },
+      "version_key": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "bucket": {
+        "type": "string"
+      },
+      "action": {
+        "enum": [
+          "remove",
+          "skip",
+          "retry"
+        ]
+      }
+    },
+    "required": [
+      "result",
+      "object_version",
+      "object_key",
+      "version_key",
+      "bucket",
+      "action"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,516 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__create",
+  "fragment": true,
+  "params": [
+    "command",
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "command": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "color": {
+            "type": "string",
+            "maxLength": 7,
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          },
+          "timezone": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "internal_visibility": {
+            "type": "string",
+            "enum": [
+              "none",
+              "free_busy",
+              "reader"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "timezone"
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "command",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_tenant_exclusive",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "zone"
+    },
+    {
+      "uuid": "zone",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.command.timezone}}",
+          "processors": [
+            "timezone_check",
+            "not_null"
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__request_begin",
+        "params": {
+          "operation": "calendarCreate",
+          "target_key": {
+            "template": "{{identity.memberId}}"
+          },
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replayed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "original"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "uid"
+        }
+      ]
+    },
+    {
+      "uuid": "original",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__project",
+        "params": {
+          "calendar_id": {
+            "template": "{{blocks.receipt.outputs.result.result.id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "uid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "create"
+    },
+    {
+      "uuid": "create",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_calendar",
+        "fields": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "owner_tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "owner_member_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "kind": "shared",
+          "public_id": {
+            "template": "{{blocks.uid.outputs.value}}"
+          },
+          "name": {
+            "template": "{{params.command.name}}"
+          },
+          "timezone": {
+            "template": "{{params.command.timezone}}"
+          },
+          "description": {
+            "template": "{{params.command.description}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  "",
+                  "missing"
+                ]
+              }
+            ]
+          },
+          "color": {
+            "template": "{{params.command.color}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  "#4e6fe8",
+                  "missing"
+                ]
+              }
+            ]
+          },
+          "internal_visibility": {
+            "template": "{{params.command.internal_visibility}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  "none",
+                  "missing"
+                ]
+              }
+            ]
+          },
+          "external_visibility": "none"
+        },
+        "idField": "public_id"
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "saved"
+    },
+    {
+      "uuid": "saved",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_calendar",
+        "fields": [
+          "id",
+          "public_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{blocks.uid.outputs.value}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "record"
+    },
+    {
+      "uuid": "record",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__record_change",
+        "params": {
+          "id": {
+            "template": "{{blocks.uid.outputs.value}}"
+          },
+          "version": 1,
+          "event_id": null,
+          "calendar_id": {
+            "template": "{{blocks.saved.outputs.data.id}}"
+          },
+          "action": "calendar.create",
+          "changes": {
+            "kind": "shared"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__request_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "request_hash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "result": {
+            "id": {
+              "template": "{{blocks.uid.outputs.value}}"
+            },
+            "version": 1
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "current",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__project",
+        "params": {
+          "calendar_id": {
+            "template": "{{blocks.uid.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "owner": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "member_id": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "tenant_id",
+          "member_id"
+        ]
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "primary",
+          "shared"
+        ]
+      },
+      "name": {
+        "type": "string",
+        "maxLength": 100
+      },
+      "description": {
+        "type": "string",
+        "maxLength": 1000
+      },
+      "color": {
+        "type": "string",
+        "maxLength": 7
+      },
+      "timezone": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "internal_visibility": {
+        "type": "string",
+        "enum": [
+          "none",
+          "free_busy",
+          "reader"
+        ]
+      },
+      "external_visibility": {
+        "type": "string",
+        "enum": [
+          "none"
+        ]
+      },
+      "archived": {
+        "type": "boolean"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "acl_version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "capabilities": {
+        "type": "object",
+        "properties": {
+          "can_read_details": {
+            "type": "boolean"
+          },
+          "can_edit": {
+            "type": "boolean"
+          },
+          "can_invite": {
+            "type": "boolean"
+          },
+          "can_view_attendees": {
+            "type": "boolean"
+          },
+          "can_cancel": {
+            "type": "boolean"
+          },
+          "can_share": {
+            "type": "boolean"
+          },
+          "can_manage": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "can_read_details",
+          "can_edit",
+          "can_invite",
+          "can_view_attendees",
+          "can_cancel",
+          "can_share",
+          "can_manage"
+        ]
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "owner",
+      "kind",
+      "name",
+      "description",
+      "color",
+      "timezone",
+      "internal_visibility",
+      "external_visibility",
+      "archived",
+      "version",
+      "acl_version",
+      "capabilities"
+    ]
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0,
+    "mode": "root"
+  },
+  "responses": {
+    "original": {
+      "template": "{{blocks.original.outputs.result}}"
+    },
+    "current": {
+      "template": "{{blocks.current.outputs.result}}"
+    }
+  }
+}

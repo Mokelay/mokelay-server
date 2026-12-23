@@ -1,0 +1,154 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__message_history_cursor",
+  "fragment": true,
+  "params": [
+    "facts",
+    "limit",
+    "more",
+    "tail",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "facts": {
+        "type": "object"
+      },
+      "limit": {
+        "type": "integer"
+      },
+      "more": {
+        "type": "boolean"
+      },
+      "tail": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        },
+        "maxItems": 1
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "facts",
+      "limit",
+      "more",
+      "tail",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "more"
+    },
+    {
+      "uuid": "more",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.more}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "more_yes",
+          "value": true,
+          "nextBlock": "claims"
+        },
+        {
+          "uuid": "more_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "claims",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__snapshot_cursor_encode",
+        "params": {
+          "v": 2,
+          "snapshot_id": {
+            "template": "{{params.facts.conversation.public_id}}"
+          },
+          "after": {
+            "template": "{{params.tail[0].seq}}"
+          },
+          "expires_at": {
+            "template": "{{params.at}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": {
+                  "offsetSeconds": 900,
+                  "precision": "microsecond"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "encrypt"
+    },
+    {
+      "uuid": "encrypt",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "encrypt",
+        "credentialRef": "lark.messenger.cursor",
+        "data": {
+          "template": "{{blocks.claims.outputs.result.value}}"
+        },
+        "aad": {
+          "template": "messenger.history.v1:{{identity.tenantPublicId}}:{{identity.memberPublicId}}:{{identity.accountPublicId}}:{{identity.sessionPublicId}}:{{params.facts.conversation.public_id}}:{{params.facts.actor.membership_version}}:{{params.facts.epoch.history_from_seq}}:{{params.limit}}"
+        }
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "cursor": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "cursor"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "more_no": {
+      "cursor": null
+    },
+    "encrypt": {
+      "cursor": {
+        "template": "{{blocks.encrypt.outputs.value}}"
+      }
+    }
+  }
+}

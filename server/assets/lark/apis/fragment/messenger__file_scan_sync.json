@@ -1,0 +1,288 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__file_scan_sync",
+  "fragment": true,
+  "params": [
+    "upload",
+    "object",
+    "state",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "upload": {
+        "type": "object"
+      },
+      "object": {
+        "type": "object"
+      },
+      "state": {
+        "type": "object",
+        "properties": {
+          "scan_state": {
+            "enum": [
+              "clean",
+              "rejected"
+            ]
+          },
+          "object_state": {
+            "enum": [
+              "ready",
+              "processing",
+              "rejected"
+            ]
+          },
+          "failure_code": {
+            "enum": [
+              null,
+              "FILE_SCAN_REJECTED",
+              "FILE_LIMIT_EXCEEDED"
+            ]
+          }
+        },
+        "required": [
+          "scan_state",
+          "object_state",
+          "failure_code"
+        ],
+        "additionalProperties": false
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "upload",
+      "object",
+      "state",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "upload"
+    },
+    {
+      "uuid": "upload",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_upload",
+        "fields": [
+          "id",
+          "conversation_id",
+          "row_version",
+          "state",
+          "sha256",
+          "size_bytes",
+          "storage_key"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.upload.public_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "owner_tenant_id",
+            "fieldValue": {
+              "template": "{{params.object.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.upload.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "scanning"
+    },
+    {
+      "uuid": "scanning",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.upload.outputs.data.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "scanning"
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "kind"
+    },
+    {
+      "uuid": "kind",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__media_kind",
+        "params": {
+          "mime_type": {
+            "template": "{{params.object.content_type}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "update"
+    },
+    {
+      "uuid": "update",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_upload",
+        "fields": {
+          "state": {
+            "template": "{{params.state.object_state}}"
+          },
+          "mime_type": {
+            "template": "{{params.object.content_type}}"
+          },
+          "media_kind": {
+            "template": "{{blocks.kind.outputs.result.media_kind}}"
+          },
+          "size_bytes": {
+            "template": "{{params.object.size_bytes}}"
+          },
+          "sha256": {
+            "template": "{{params.object.sha256}}"
+          },
+          "storage_key": {
+            "template": "{{params.object.object_key}}"
+          },
+          "failure_code": {
+            "template": "{{params.state.failure_code}}"
+          },
+          "updated_at": {
+            "template": "{{params.at}}"
+          },
+          "row_version": {
+            "template": "{{blocks.upload.outputs.data.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.upload.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "owner_tenant_id",
+            "fieldValue": {
+              "template": "{{params.object.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "scanning",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.upload.outputs.data.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "update_affected"
+    },
+    {
+      "uuid": "update_affected",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.update.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "updated": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "updated": {
+        "const": true
+      }
+    },
+    "required": [
+      "updated"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,934 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__factor_decision",
+  "fragment": true,
+  "params": [
+    "flow",
+    "account",
+    "rules",
+    "password_set",
+    "totp_set",
+    "facts",
+    "method_allowed",
+    "password_allowed"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "flow": {
+        "type": "object"
+      },
+      "account": {
+        "type": "object"
+      },
+      "rules": {
+        "type": "object"
+      },
+      "password_set": {
+        "type": "boolean"
+      },
+      "totp_set": {
+        "type": "boolean"
+      },
+      "facts": {
+        "type": "object",
+        "properties": {
+          "risk": {
+            "type": "boolean"
+          },
+          "totp": {
+            "type": "boolean"
+          },
+          "channel": {
+            "type": "boolean"
+          },
+          "sso": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "risk",
+          "totp",
+          "channel"
+        ],
+        "additionalProperties": false
+      },
+      "method_allowed": {
+        "type": "boolean"
+      },
+      "password_allowed": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "flow",
+      "account",
+      "rules",
+      "password_set",
+      "totp_set",
+      "facts",
+      "method_allowed",
+      "password_allowed"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "sso"
+    },
+    {
+      "uuid": "sso",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.rules.sso_only}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "sso_yes",
+          "value": true,
+          "nextBlock": "sso_proof"
+        },
+        {
+          "uuid": "sso_no",
+          "value": false,
+          "nextBlock": "federation_method"
+        }
+      ]
+    },
+    {
+      "uuid": "sso_proof",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.flow.first_factor_method}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "sso_proof_oidc",
+          "value": "oidc",
+          "nextBlock": "federation_allowed"
+        },
+        {
+          "uuid": "sso_proof_saml",
+          "value": "saml",
+          "nextBlock": "federation_allowed"
+        },
+        {
+          "uuid": "sso_proof_default",
+          "type": "DEFAULT",
+          "nextBlock": "sso_denied"
+        }
+      ]
+    },
+    {
+      "uuid": "local",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.account.password_required}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "local_yes",
+          "value": true,
+          "nextBlock": "password_exists"
+        },
+        {
+          "uuid": "local_no",
+          "value": false,
+          "nextBlock": "purpose"
+        }
+      ]
+    },
+    {
+      "uuid": "password_exists",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.password_set}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "password_exists_yes",
+          "value": true,
+          "nextBlock": "purpose"
+        },
+        {
+          "uuid": "password_exists_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "purpose",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.flow.intent}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "purpose_admin",
+          "value": "admin",
+          "nextBlock": "password_first"
+        },
+        {
+          "uuid": "purpose_reset",
+          "value": "reset",
+          "nextBlock": "user_totp"
+        },
+        {
+          "uuid": "purpose_default",
+          "type": "DEFAULT",
+          "nextBlock": "user_mfa"
+        }
+      ]
+    },
+    {
+      "uuid": "user_mfa",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.rules.member_mfa}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": "optional"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "user_mfa_yes",
+          "value": true,
+          "nextBlock": "password_first"
+        },
+        {
+          "uuid": "user_mfa_no",
+          "value": false,
+          "nextBlock": "opted_in"
+        }
+      ]
+    },
+    {
+      "uuid": "opted_in",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.account.mfa_enabled}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "opted_in_yes",
+          "value": true,
+          "nextBlock": "password_first"
+        },
+        {
+          "uuid": "opted_in_no",
+          "value": false,
+          "nextBlock": "risk"
+        }
+      ]
+    },
+    {
+      "uuid": "risk",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.facts.risk}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "risk_yes",
+          "value": true,
+          "nextBlock": "password_first"
+        },
+        {
+          "uuid": "risk_no",
+          "value": false,
+          "nextBlock": "allowed"
+        }
+      ]
+    },
+    {
+      "uuid": "allowed",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.method_allowed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "allowed_yes",
+          "value": true,
+          "nextBlock": "ack"
+        },
+        {
+          "uuid": "allowed_no",
+          "value": false,
+          "nextBlock": "password_permitted"
+        }
+      ]
+    },
+    {
+      "uuid": "password_first",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.flow.first_factor_method}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "password"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "password_first_yes",
+          "value": true,
+          "nextBlock": "factor"
+        },
+        {
+          "uuid": "password_first_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "factor",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.flow.intent}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "factor_admin",
+          "value": "admin",
+          "nextBlock": "totp"
+        },
+        {
+          "uuid": "factor_default",
+          "type": "DEFAULT",
+          "nextBlock": "user_totp"
+        }
+      ]
+    },
+    {
+      "uuid": "user_totp",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.account.mfa_enabled}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "user_totp_yes",
+          "value": true,
+          "nextBlock": "totp"
+        },
+        {
+          "uuid": "user_totp_no",
+          "value": false,
+          "nextBlock": "policy_totp"
+        }
+      ]
+    },
+    {
+      "uuid": "policy_totp",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.rules.member_mfa}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "password_totp"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "policy_totp_yes",
+          "value": true,
+          "nextBlock": "totp"
+        },
+        {
+          "uuid": "policy_totp_no",
+          "value": false,
+          "nextBlock": "channel_policy"
+        }
+      ]
+    },
+    {
+      "uuid": "channel_policy",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.rules.member_mfa}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "password_channel"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "channel_policy_yes",
+          "value": true,
+          "nextBlock": "channel"
+        },
+        {
+          "uuid": "channel_policy_no",
+          "value": false,
+          "nextBlock": "risk_channel"
+        }
+      ]
+    },
+    {
+      "uuid": "risk_channel",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.facts.risk}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "risk_channel_yes",
+          "value": true,
+          "nextBlock": "channel"
+        },
+        {
+          "uuid": "risk_channel_no",
+          "value": false,
+          "nextBlock": "ack"
+        }
+      ]
+    },
+    {
+      "uuid": "totp",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.totp_set}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "totp_yes",
+          "value": true,
+          "nextBlock": "totp_verified"
+        },
+        {
+          "uuid": "totp_no",
+          "value": false,
+          "nextBlock": "enrollment_sso"
+        }
+      ]
+    },
+    {
+      "uuid": "totp_verified",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.facts.totp}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "totp_verified_yes",
+          "value": true,
+          "nextBlock": "ack"
+        },
+        {
+          "uuid": "totp_verified_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "channel",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.facts.channel}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "channel_yes",
+          "value": true,
+          "nextBlock": "ack"
+        },
+        {
+          "uuid": "channel_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "ack",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.account.recovery_batch_id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "ack_yes",
+          "value": true,
+          "nextBlock": "acknowledged"
+        },
+        {
+          "uuid": "ack_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "acknowledged",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.account.recovery_codes_acknowledged_at}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "acknowledged_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "acknowledged_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "local_method",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.flow.first_factor_method}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "password"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "local_method_yes",
+          "value": true,
+          "nextBlock": "password_method_allowed"
+        },
+        {
+          "uuid": "local_method_no",
+          "value": false,
+          "nextBlock": "reset_mode"
+        }
+      ]
+    },
+    {
+      "uuid": "password_method_allowed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.method_allowed}}"
+        },
+        "code": "METHOD_NOT_ALLOWED"
+      },
+      "outputs": [],
+      "nextBlock": "reset_mode"
+    },
+    {
+      "uuid": "reset_mode",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.flow.intent}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "reset"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "reset_mode_yes",
+          "value": true,
+          "nextBlock": "user_totp"
+        },
+        {
+          "uuid": "reset_mode_no",
+          "value": false,
+          "nextBlock": "local"
+        }
+      ]
+    },
+    {
+      "uuid": "password_permitted",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.password_allowed}}"
+        },
+        "code": "METHOD_NOT_ALLOWED"
+      },
+      "outputs": [],
+      "nextBlock": "password_first"
+    },
+    {
+      "uuid": "sso_denied",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "SSO_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "enrollment_sso",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.rules.sso_only}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "enrollment_sso_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "enrollment_sso_no",
+          "value": false,
+          "nextBlock": "enrollment_channel"
+        }
+      ]
+    },
+    {
+      "uuid": "enrollment_channel",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.facts.channel}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "enrollment_channel_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "enrollment_channel_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "federation_method",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.flow.first_factor_method}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "federation_method_oidc",
+          "value": "oidc",
+          "nextBlock": "federation_allowed"
+        },
+        {
+          "uuid": "federation_method_saml",
+          "value": "saml",
+          "nextBlock": "federation_allowed"
+        },
+        {
+          "uuid": "federation_method_default",
+          "type": "DEFAULT",
+          "nextBlock": "local_method"
+        }
+      ]
+    },
+    {
+      "uuid": "federation_allowed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.method_allowed}}"
+        },
+        "code": "METHOD_NOT_ALLOWED"
+      },
+      "outputs": [],
+      "nextBlock": "federation_admin"
+    },
+    {
+      "uuid": "federation_admin",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.flow.intent}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "admin"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "federation_admin_yes",
+          "value": true,
+          "nextBlock": "totp"
+        },
+        {
+          "uuid": "federation_admin_no",
+          "value": false,
+          "nextBlock": "federation_trust"
+        }
+      ]
+    },
+    {
+      "uuid": "federation_trust",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.facts.sso}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                false,
+                "missing"
+              ]
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "federation_trust_yes",
+          "value": true,
+          "nextBlock": "ack"
+        },
+        {
+          "uuid": "federation_trust_no",
+          "value": false,
+          "nextBlock": "user_totp"
+        }
+      ]
+    }
+  ],
+  "responses": {
+    "password_exists_no": {
+      "state": "factor_required",
+      "next_action": "SET_PASSWORD",
+      "required_factors": [
+        "password"
+      ]
+    },
+    "password_first_no": {
+      "state": "factor_required",
+      "next_action": "VERIFY_MFA",
+      "required_factors": [
+        "password"
+      ]
+    },
+    "totp_verified_no": {
+      "state": "factor_required",
+      "next_action": "VERIFY_MFA",
+      "required_factors": [
+        "totp"
+      ]
+    },
+    "channel_no": {
+      "state": "factor_required",
+      "next_action": "VERIFY_MFA",
+      "required_factors": [
+        "channel"
+      ]
+    },
+    "ack_no": {
+      "state": "ready",
+      "next_action": "COMPLETE",
+      "required_factors": []
+    },
+    "acknowledged_yes": {
+      "state": "ready",
+      "next_action": "COMPLETE",
+      "required_factors": []
+    },
+    "acknowledged_no": {
+      "state": "factor_required",
+      "next_action": "ACK_RECOVERY_CODES",
+      "required_factors": []
+    },
+    "sso_denied": {
+      "state": "factor_required",
+      "next_action": "VERIFY_MFA",
+      "required_factors": [
+        "trusted_sso"
+      ]
+    },
+    "enrollment_sso_yes": {
+      "state": "factor_required",
+      "next_action": "ENROLL_MFA",
+      "required_factors": [
+        "totp"
+      ]
+    },
+    "enrollment_channel_yes": {
+      "state": "factor_required",
+      "next_action": "ENROLL_MFA",
+      "required_factors": [
+        "totp"
+      ]
+    },
+    "enrollment_channel_no": {
+      "state": "factor_required",
+      "next_action": "ENROLL_MFA",
+      "required_factors": [
+        "channel",
+        "totp"
+      ]
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "state": {
+        "enum": [
+          "factor_required",
+          "ready",
+          "account_selected"
+        ]
+      },
+      "next_action": {
+        "enum": [
+          "SET_PASSWORD",
+          "ENROLL_MFA",
+          "VERIFY_MFA",
+          "ACK_RECOVERY_CODES",
+          "COMPLETE"
+        ]
+      },
+      "required_factors": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 3
+      }
+    },
+    "required": [
+      "state",
+      "next_action",
+      "required_factors"
+    ],
+    "additionalProperties": false
+  }
+}

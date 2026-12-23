@@ -1,0 +1,380 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__notify_identifier",
+  "fragment": true,
+  "params": [
+    "tenant_id",
+    "account_id",
+    "account_public_id",
+    "identifier_id",
+    "kind",
+    {
+      "key": "context_id"
+    },
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "tenant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "account_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "account_public_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "identifier_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "kind": {
+        "enum": [
+          "new_device",
+          "password_changed",
+          "binding_changed",
+          "mfa_changed",
+          "recovery_decision",
+          "recovery_executed"
+        ]
+      },
+      "context_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "uuid"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "tenant_id",
+      "account_id",
+      "account_public_id",
+      "identifier_id",
+      "kind",
+      "context_id",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "identifier"
+    },
+    {
+      "uuid": "identifier",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.login_identifier",
+        "fields": [
+          "id",
+          "kind",
+          "normalized_hmac",
+          "ciphertext",
+          "key_ref",
+          "status"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.identifier_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "visible"
+    },
+    {
+      "uuid": "visible",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.identifier.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "CONTACT_NOT_VERIFIED"
+      },
+      "outputs": [],
+      "nextBlock": "active"
+    },
+    {
+      "uuid": "active",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.identifier.outputs.data.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "active"
+              }
+            }
+          ]
+        },
+        "code": "CONTACT_NOT_VERIFIED"
+      },
+      "outputs": [],
+      "nextBlock": "reference"
+    },
+    {
+      "uuid": "reference",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.identifier.outputs.data.key_ref}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "lark.auth.identifier"
+              }
+            }
+          ]
+        },
+        "code": "CONTACT_NOT_VERIFIED"
+      },
+      "outputs": [],
+      "nextBlock": "decrypt"
+    },
+    {
+      "uuid": "decrypt",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "decrypt",
+        "credentialRef": "lark.auth.identifier",
+        "data": {
+          "template": "{{blocks.identifier.outputs.data.ciphertext}}",
+          "processors": [
+            {
+              "processor": "binary_codec",
+              "param": {
+                "from": "bytes",
+                "to": "utf8"
+              }
+            }
+          ]
+        },
+        "aad": {
+          "template": "auth.identifier.v1:{{blocks.identifier.outputs.data.normalized_hmac}}"
+        }
+      },
+      "outputs": [
+        "valid",
+        "value"
+      ],
+      "nextBlock": "decrypted"
+    },
+    {
+      "uuid": "decrypted",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.decrypt.outputs.valid}}"
+        },
+        "code": "CONTACT_NOT_VERIFIED"
+      },
+      "outputs": [],
+      "nextBlock": "message"
+    },
+    {
+      "uuid": "message",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__security_message",
+        "params": {
+          "kind": {
+            "template": "{{params.kind}}"
+          },
+          "destination": {
+            "template": "{{blocks.decrypt.outputs.value}}"
+          },
+          "channel": {
+            "template": "{{blocks.identifier.outputs.data.kind}}"
+          },
+          "account_public_id": {
+            "template": "{{params.account_public_id}}"
+          },
+          "context_id": {
+            "template": "{{params.context_id}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "delivery"
+    },
+    {
+      "uuid": "delivery",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "encrypt"
+    },
+    {
+      "uuid": "encrypt",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "encrypt",
+        "credentialRef": "lark.auth.delivery",
+        "data": {
+          "template": "{{blocks.message.outputs.result.message}}",
+          "processors": [
+            "canonical_json"
+          ]
+        },
+        "aad": {
+          "template": "auth.delivery.v1:{{blocks.event.outputs.value}}"
+        }
+      },
+      "outputs": [
+        "valid",
+        "value"
+      ],
+      "nextBlock": "insert"
+    },
+    {
+      "uuid": "insert",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_delivery",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.delivery.outputs.value}}"
+          },
+          "event_key": {
+            "template": "{{blocks.event.outputs.value}}"
+          },
+          "target_tenant_id": {
+            "template": "{{params.tenant_id}}"
+          },
+          "target_account_id": {
+            "template": "{{params.account_id}}"
+          },
+          "recipient_id": {
+            "template": "{{params.identifier_id}}"
+          },
+          "kind": {
+            "template": "{{params.kind}}"
+          },
+          "payload_ciphertext": {
+            "template": "{{blocks.encrypt.outputs.value}}",
+            "processors": [
+              {
+                "processor": "binary_codec",
+                "param": {
+                  "from": "utf8",
+                  "to": "bytes"
+                }
+              }
+            ]
+          },
+          "key_ref": "lark.auth.delivery",
+          "provider": "configured",
+          "available_at": {
+            "template": "{{params.at}}"
+          },
+          "expires_at": {
+            "template": "{{params.at}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": 300
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "job"
+    },
+    {
+      "uuid": "job",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__enqueue_auth_delivery",
+        "params": {
+          "event_key": {
+            "template": "{{blocks.event.outputs.value}}"
+          },
+          "delivery_id": {
+            "template": "{{blocks.delivery.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "delivery_id": {
+      "template": "{{blocks.delivery.outputs.value}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "delivery_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "delivery_id"
+    ],
+    "additionalProperties": false
+  }
+}

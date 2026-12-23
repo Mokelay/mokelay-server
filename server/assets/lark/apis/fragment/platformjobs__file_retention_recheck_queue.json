@@ -1,0 +1,269 @@
+{
+  "schemaVersion": 2,
+  "module": "platformjobs",
+  "uuid": "platformjobs__file_retention_recheck_queue",
+  "fragment": true,
+  "params": [
+    "tenant_id",
+    "payload",
+    "available_at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "tenant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "payload": {
+        "type": "object",
+        "properties": {
+          "resource_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "phase": {
+            "enum": [
+              "objects",
+              "children"
+            ]
+          },
+          "cursor": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "resource_id",
+          "run_id"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "cursor"
+              ]
+            },
+            "then": {
+              "required": [
+                "phase"
+              ]
+            }
+          }
+        ]
+      },
+      "available_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "tenant_id",
+      "payload",
+      "available_at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{identity.tenantId}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FILE_GC_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "resource"
+    },
+    {
+      "uuid": "resource",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__retention_recheck_resource",
+        "params": {
+          "resource_id": {
+            "template": "{{params.payload.resource_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "position"
+    },
+    {
+      "uuid": "position",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__retention_recheck_position",
+        "params": {
+          "payload": {
+            "template": "{{params.payload}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "uuid"
+    },
+    {
+      "uuid": "uuid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "enqueue"
+    },
+    {
+      "uuid": "enqueue",
+      "functionName": "upsert",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.platform_job",
+        "idField": "public_id",
+        "conflictFields": [
+          "kind",
+          "dedupe_key"
+        ],
+        "conflictAction": "doNothing",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "kind": "files.retention_recheck",
+          "source_event_id": {
+            "template": "recheck:{{params.payload.run_id}}:{{params.payload.resource_id}}:{{blocks.position.outputs.result.phase}}:{{blocks.position.outputs.result.cursor}}"
+          },
+          "dedupe_key": {
+            "template": "recheck:{{params.payload.run_id}}:{{params.payload.resource_id}}:{{blocks.position.outputs.result.phase}}:{{blocks.position.outputs.result.cursor}}"
+          },
+          "payload": {
+            "template": "{{params.payload}}"
+          },
+          "available_at": {
+            "template": "{{params.available_at}}"
+          },
+          "max_attempts": 100
+        }
+      },
+      "outputs": [
+        "uuid",
+        "skipped"
+      ],
+      "nextBlock": "stored"
+    },
+    {
+      "uuid": "stored",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.platform_job",
+        "fields": [
+          "public_id",
+          "tenant_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "files.retention_recheck",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "dedupe_key",
+            "fieldValue": {
+              "template": "recheck:{{params.payload.run_id}}:{{params.payload.resource_id}}:{{blocks.position.outputs.result.phase}}:{{blocks.position.outputs.result.cursor}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.stored.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FILE_GC_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "jobId": {
+      "template": "{{blocks.stored.outputs.data.public_id}}"
+    },
+    "registered": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "jobId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "registered": {
+        "const": true
+      }
+    },
+    "required": [
+      "jobId",
+      "registered"
+    ],
+    "additionalProperties": false
+  }
+}

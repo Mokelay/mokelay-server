@@ -1,0 +1,740 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__flow_codes_regenerate_tenant",
+  "fragment": true,
+  "params": [
+    "flow_id",
+    "verification_secret",
+    "key",
+    "candidate"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "flow_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "verification_secret": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      },
+      "candidate": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "tenant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "public_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "pending",
+              "restricted"
+            ]
+          }
+        },
+        "required": [
+          "account_id",
+          "tenant_id",
+          "member_id",
+          "public_id",
+          "status"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "flow_id",
+      "verification_secret",
+      "key",
+      "candidate"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "state"
+    },
+    {
+      "uuid": "state",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__recovery_flow_state",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "candidate": {
+            "template": "{{params.candidate}}"
+          },
+          "batch_id": null
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "attempt"
+    },
+    {
+      "uuid": "attempt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__credential_attempt_begin",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "account_id": {
+            "template": "{{params.candidate.account_id}}"
+          },
+          "operation": "flow_codes_regenerate",
+          "verification_secret": {
+            "template": "{{params.verification_secret}}"
+          },
+          "credential_id": {
+            "template": "{{blocks.state.outputs.result.credential.public_id}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.attempt.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "replayed"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "unacknowledged"
+        }
+      ]
+    },
+    {
+      "uuid": "replayed",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.attempt.outputs.result.result}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "replayed_recovery_codes",
+          "value": "recovery_codes",
+          "nextBlock": "same_batch"
+        },
+        {
+          "uuid": "replayed_invalid_verification",
+          "value": "invalid_verification",
+          "nextBlock": null
+        },
+        {
+          "uuid": "replayed_factor_replayed",
+          "value": "factor_replayed",
+          "nextBlock": null
+        },
+        {
+          "uuid": "replayed_source_cooldown",
+          "value": "source_cooldown",
+          "nextBlock": null
+        },
+        {
+          "uuid": "replayed_default",
+          "type": "DEFAULT",
+          "nextBlock": "bad_receipt"
+        }
+      ]
+    },
+    {
+      "uuid": "bad_receipt",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "IDEMPOTENCY_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "same_batch",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.attempt.outputs.result.resource}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.state.outputs.result.account.recovery_batch_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "RECOVERY_BATCH_STALE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "unacknowledged",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.state.outputs.result.account.recovery_codes_acknowledged_at}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "INVALID_FLOW_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "blocked"
+    },
+    {
+      "uuid": "blocked",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.attempt.outputs.result.blocked}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "blocked_yes",
+          "value": true,
+          "nextBlock": "cooldown"
+        },
+        {
+          "uuid": "blocked_no",
+          "value": false,
+          "nextBlock": "syntax"
+        }
+      ]
+    },
+    {
+      "uuid": "syntax",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.verification_secret}}",
+          "processors": [
+            {
+              "processor": "regex",
+              "param": [
+                "^[0-9]{6}$",
+                "test"
+              ]
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "syntax_yes",
+          "value": true,
+          "nextBlock": "clock"
+        },
+        {
+          "uuid": "syntax_no",
+          "value": false,
+          "nextBlock": "failure"
+        }
+      ]
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "verify"
+    },
+    {
+      "uuid": "verify",
+      "functionName": "verifyTotp",
+      "inputs": {
+        "credentialRef": {
+          "template": "{{blocks.state.outputs.result.credential.secret_ref}}"
+        },
+        "code": {
+          "template": "{{params.verification_secret}}"
+        },
+        "at": {
+          "template": "{{blocks.clock.outputs.value}}"
+        },
+        "algorithm": "sha1",
+        "digits": 6,
+        "periodSeconds": 30,
+        "window": 1
+      },
+      "outputs": [
+        "valid",
+        "step"
+      ],
+      "nextBlock": "valid"
+    },
+    {
+      "uuid": "valid",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.verify.outputs.valid}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "valid_yes",
+          "value": true,
+          "nextBlock": "recheck"
+        },
+        {
+          "uuid": "valid_no",
+          "value": false,
+          "nextBlock": "failure"
+        }
+      ]
+    },
+    {
+      "uuid": "recheck",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__recovery_flow_state",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "candidate": {
+            "template": "{{params.candidate}}"
+          },
+          "batch_id": {
+            "template": "{{blocks.state.outputs.result.account.recovery_batch_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "consume"
+    },
+    {
+      "uuid": "consume",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account_credential",
+        "fields": {
+          "last_used_step": {
+            "template": "{{blocks.verify.outputs.step}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.state.outputs.result.credential.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": "enabled",
+            "conditionType": "EQ"
+          },
+          {
+            "group": true,
+            "groupType": "OR",
+            "groups": [
+              {
+                "group": false,
+                "fieldName": "last_used_step",
+                "fieldValue": null,
+                "conditionType": "ISNULL"
+              },
+              {
+                "group": false,
+                "fieldName": "last_used_step",
+                "fieldValue": {
+                  "template": "{{blocks.verify.outputs.step}}"
+                },
+                "conditionType": "LT"
+              }
+            ]
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "consumed"
+    },
+    {
+      "uuid": "consumed",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.consume.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "consumed_yes",
+          "value": true,
+          "nextBlock": "codes"
+        },
+        {
+          "uuid": "consumed_no",
+          "value": false,
+          "nextBlock": "used"
+        }
+      ]
+    },
+    {
+      "uuid": "codes",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__recovery_batch_create",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "intent": {
+            "template": "{{blocks.state.outputs.result.flow.intent}}"
+          },
+          "tenant_id": {
+            "template": "{{params.candidate.tenant_id}}"
+          },
+          "account_id": {
+            "template": "{{params.candidate.account_id}}"
+          },
+          "account_public_id": {
+            "template": "{{params.candidate.public_id}}"
+          },
+          "auth_version": {
+            "template": "{{blocks.state.outputs.result.account.auth_version}}"
+          },
+          "proof_version": {
+            "template": "{{blocks.state.outputs.result.flow.proof_version}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "refresh"
+    },
+    {
+      "uuid": "refresh",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__enrollment_refresh",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "candidate": {
+            "template": "{{params.candidate}}"
+          },
+          "batch_id": {
+            "template": "{{blocks.codes.outputs.result.batch_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_finish",
+        "params": {
+          "scope": {
+            "template": "{{blocks.attempt.outputs.result.scope}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "result": "recovery_codes",
+          "resource": {
+            "template": "{{blocks.codes.outputs.result.batch_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "failure",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__credential_attempt_failure",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "intent": {
+            "template": "{{blocks.state.outputs.result.flow.intent}}"
+          },
+          "attempt": {
+            "template": "{{blocks.attempt.outputs.result}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "outcome": "invalid_verification"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "used",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__credential_attempt_failure",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "intent": {
+            "template": "{{blocks.state.outputs.result.flow.intent}}"
+          },
+          "attempt": {
+            "template": "{{blocks.attempt.outputs.result}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "outcome": "factor_replayed"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "cooldown",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__credential_attempt_failure",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "intent": {
+            "template": "{{blocks.state.outputs.result.flow.intent}}"
+          },
+          "attempt": {
+            "template": "{{blocks.attempt.outputs.result}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "outcome": "source_cooldown"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "bad_receipt": {
+      "outcome": "invalid_verification",
+      "batch_id": null,
+      "data": null
+    },
+    "same_batch": {
+      "outcome": "one_time",
+      "batch_id": {
+        "template": "{{blocks.attempt.outputs.result.resource}}"
+      },
+      "data": null
+    },
+    "finish": {
+      "outcome": "created",
+      "batch_id": {
+        "template": "{{blocks.codes.outputs.result.batch_id}}"
+      },
+      "data": {
+        "template": "{{blocks.codes.outputs.result}}"
+      }
+    },
+    "failure": {
+      "outcome": "invalid_verification",
+      "batch_id": null,
+      "data": null
+    },
+    "used": {
+      "outcome": "factor_replayed",
+      "batch_id": null,
+      "data": null
+    },
+    "cooldown": {
+      "outcome": "source_cooldown",
+      "batch_id": null,
+      "data": null
+    },
+    "replayed_invalid_verification": {
+      "outcome": "invalid_verification",
+      "batch_id": null,
+      "data": null
+    },
+    "replayed_factor_replayed": {
+      "outcome": "factor_replayed",
+      "batch_id": null,
+      "data": null
+    },
+    "replayed_source_cooldown": {
+      "outcome": "source_cooldown",
+      "batch_id": null,
+      "data": null
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "outcome": {
+        "enum": [
+          "created",
+          "one_time",
+          "invalid_verification",
+          "factor_replayed",
+          "source_cooldown"
+        ]
+      },
+      "batch_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "uuid"
+      },
+      "data": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "batch_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "codes": {
+                "type": "array",
+                "minItems": 10,
+                "maxItems": 10,
+                "items": {
+                  "type": "string",
+                  "minLength": 16,
+                  "maxLength": 128
+                }
+              },
+              "requires_acknowledgement": {
+                "const": true
+              }
+            },
+            "required": [
+              "batch_id",
+              "codes",
+              "requires_acknowledgement"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "outcome",
+      "batch_id",
+      "data"
+    ],
+    "additionalProperties": false
+  }
+}

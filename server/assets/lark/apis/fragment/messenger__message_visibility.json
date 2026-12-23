@@ -1,0 +1,422 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__message_visibility",
+  "fragment": true,
+  "params": [
+    "message_id",
+    "conversation_id",
+    "actor_id",
+    "history_from_seq",
+    "at",
+    {
+      "key": "retention_days"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "message_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "conversation_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "actor_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "history_from_seq": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "retention_days": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]{0,18}$"
+      }
+    },
+    "required": [
+      "message_id",
+      "conversation_id",
+      "actor_id",
+      "history_from_seq",
+      "at",
+      "retention_days"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "m"
+    },
+    {
+      "uuid": "m",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_message",
+        "fields": [
+          "id",
+          "public_id",
+          "conversation_id",
+          "sender_participant_id",
+          "client_message_id",
+          "request_hash",
+          "seq",
+          "message_type",
+          "body_json",
+          "plain_text",
+          "root_message_id",
+          "reply_to_id",
+          "status",
+          "sent_at",
+          "edited_at",
+          "expires_at",
+          "member_set_version",
+          "recipient_count",
+          "created_event_seq",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.message_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{params.conversation_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "seq",
+            "fieldValue": {
+              "template": "{{params.history_from_seq}}"
+            },
+            "conditionType": "GE"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "visible"
+    },
+    {
+      "uuid": "visible",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.m.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "hidden"
+    },
+    {
+      "uuid": "hidden",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_hidden",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{params.conversation_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "message_id",
+            "fieldValue": {
+              "template": "{{blocks.m.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "participant_id",
+            "fieldValue": {
+              "template": "{{params.actor_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "not_hidden"
+    },
+    {
+      "uuid": "not_hidden",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.hidden.outputs.data}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.m.outputs.data.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "active"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "live_yes",
+          "value": true,
+          "nextBlock": "expiry"
+        },
+        {
+          "uuid": "live_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "expiry",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.m.outputs.data.expires_at}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "expiry_yes",
+          "value": true,
+          "nextBlock": "within_expiry"
+        },
+        {
+          "uuid": "expiry_no",
+          "value": false,
+          "nextBlock": "policy"
+        }
+      ]
+    },
+    {
+      "uuid": "within_expiry",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.m.outputs.data.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{params.at}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "within_expiry_yes",
+          "value": true,
+          "nextBlock": "policy"
+        },
+        {
+          "uuid": "within_expiry_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "policy",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.retention_days}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "policy_yes",
+          "value": true,
+          "nextBlock": "retained"
+        },
+        {
+          "uuid": "policy_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "retained",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.at}}",
+          "processors": [
+            {
+              "processor": "datetime_diff",
+              "param": {
+                "from": {
+                  "template": "{{blocks.m.outputs.data.sent_at}}"
+                },
+                "unit": "days"
+              }
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "integer",
+                "value": {
+                  "template": "{{params.retention_days}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "retained_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "retained_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "message": {
+        "type": "object"
+      },
+      "status": {
+        "enum": [
+          "active",
+          "expired",
+          "purged",
+          "recalled"
+        ]
+      }
+    },
+    "required": [
+      "message",
+      "status"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "live_no": {
+      "message": {
+        "template": "{{blocks.m.outputs.data}}"
+      },
+      "status": {
+        "template": "{{blocks.m.outputs.data.status}}"
+      }
+    },
+    "within_expiry_no": {
+      "message": {
+        "template": "{{blocks.m.outputs.data}}"
+      },
+      "status": "expired"
+    },
+    "policy_no": {
+      "message": {
+        "template": "{{blocks.m.outputs.data}}"
+      },
+      "status": "active"
+    },
+    "retained_yes": {
+      "message": {
+        "template": "{{blocks.m.outputs.data}}"
+      },
+      "status": "active"
+    },
+    "retained_no": {
+      "message": {
+        "template": "{{blocks.m.outputs.data}}"
+      },
+      "status": "expired"
+    }
+  }
+}

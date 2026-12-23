@@ -1,0 +1,313 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__notification_preferences",
+  "fragment": true,
+  "params": [
+    "marketing_enabled",
+    "expected_version",
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "marketing_enabled": {
+        "type": "boolean",
+        "description": "用户主动选择；false 不影响安全通知",
+        "example": false
+      },
+      "expected_version": {
+        "type": "integer",
+        "description": "提交前读取的 row_version，不匹配返回 409",
+        "minimum": 1,
+        "maximum": 2147483647,
+        "example": 1
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "marketing_enabled",
+      "expected_version",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "idempotency"
+    },
+    {
+      "uuid": "idempotency",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_begin",
+        "params": {
+          "scope": {
+            "template": "notification.preferences:{{identity.accountPublicId}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "requestHash": {
+            "template": "{{params}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.idempotency.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "initialize"
+        }
+      ]
+    },
+    {
+      "uuid": "initialize",
+      "functionName": "upsert",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.account_notification_preference",
+        "idField": "tenant_account_id",
+        "conflictFields": [
+          "tenant_id",
+          "tenant_account_id"
+        ],
+        "conflictAction": "doNothing",
+        "fields": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "tenant_account_id": {
+            "template": "{{identity.accountId}}"
+          },
+          "marketing_enabled": false,
+          "changed_at": {
+            "template": "{{now}}"
+          }
+        }
+      },
+      "outputs": [
+        "uuid",
+        "skipped"
+      ],
+      "nextBlock": "save"
+    },
+    {
+      "uuid": "save",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.account_notification_preference",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_account_id",
+            "fieldValue": {
+              "template": "{{identity.accountId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.expected_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "fields": {
+          "marketing_enabled": {
+            "template": "{{params.marketing_enabled}}"
+          },
+          "changed_at": {
+            "template": "{{now}}"
+          },
+          "updated_at": {
+            "template": "{{now}}"
+          },
+          "row_version": {
+            "template": "{{params.expected_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "cas"
+    },
+    {
+      "uuid": "cas",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.save.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "equals",
+              "param": 1
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_account_event",
+        "params": {
+          "event_type": "notification.preference.changed"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_finish",
+        "params": {
+          "scope": {
+            "template": "notification.preferences:{{identity.accountPublicId}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "result": "completed",
+          "resource": {
+            "template": "{{identity.accountPublicId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "responses": {
+    "replay_yes": {
+      "result": "completed",
+      "resource_id": null,
+      "next_action": null
+    },
+    "finish": {
+      "result": "completed",
+      "resource_id": null,
+      "next_action": null
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "result": {
+        "type": "string",
+        "enum": [
+          "completed",
+          "already_completed",
+          "accepted"
+        ]
+      },
+      "resource_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "uuid"
+      },
+      "next_action": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "result",
+      "resource_id",
+      "next_action"
+    ],
+    "additionalProperties": false
+  }
+}

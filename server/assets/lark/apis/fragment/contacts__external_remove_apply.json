@@ -1,0 +1,459 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__external_remove_apply",
+  "fragment": true,
+  "params": [
+    {
+      "key": "pair"
+    },
+    {
+      "key": "peer"
+    },
+    {
+      "key": "version"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "pair": {
+        "type": "object"
+      },
+      "peer": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "tenant_id",
+          "member_id"
+        ],
+        "additionalProperties": false
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      }
+    },
+    "required": [
+      "pair",
+      "peer",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "bounded"
+    },
+    {
+      "uuid": "bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.pair.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "integer",
+                "value": "2147483647"
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "removed"
+    },
+    {
+      "uuid": "removed",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.pair.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "removed"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "removed_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "removed_no",
+          "value": false,
+          "nextBlock": "connected"
+        }
+      ]
+    },
+    {
+      "uuid": "connected",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.pair.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "connected"
+              }
+            }
+          ]
+        },
+        "code": "CONTACT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "version"
+    },
+    {
+      "uuid": "version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.pair.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "integer",
+                "value": {
+                  "template": "{{params.version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "version_room"
+    },
+    {
+      "uuid": "version_room",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.pair.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "integer",
+                "value": "2147483647"
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "pair"
+    },
+    {
+      "uuid": "pair",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_pair",
+        "fields": {
+          "state": "removed",
+          "removed_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.pair.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "connected",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.pair.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": 1
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "changed"
+    },
+    {
+      "uuid": "changed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.pair.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "own"
+    },
+    {
+      "uuid": "own",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__remove_projection",
+        "params": {
+          "owner": {
+            "tenant_id": {
+              "template": "{{identity.tenantId}}"
+            },
+            "member_id": {
+              "template": "{{identity.memberId}}"
+            }
+          },
+          "peer": {
+            "template": "{{params.peer}}"
+          },
+          "removed_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "peer"
+    },
+    {
+      "uuid": "peer",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__remove_peer",
+        "params": {
+          "removed_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "contacts__removed_peer_subject",
+          "params": {
+            "pair_id": {
+              "template": "{{params.pair.public_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "current",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_pair",
+        "fields": [
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.pair.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_management",
+        "params": {
+          "action": "contacts.external.remove",
+          "kind": "contact_relationship",
+          "id": {
+            "template": "{{params.pair.public_id}}"
+          },
+          "changes": {
+            "from_version": {
+              "template": "{{params.pair.row_version}}"
+            },
+            "to_version": {
+              "template": "{{blocks.current.outputs.data.row_version}}"
+            },
+            "state": "removed"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_management",
+        "params": {
+          "event": "contacts.relationship.removed",
+          "kind": "contact_relationship",
+          "id": {
+            "template": "{{params.pair.public_id}}"
+          },
+          "payload": {
+            "pair_id": {
+              "template": "{{params.pair.public_id}}"
+            },
+            "version": {
+              "template": "{{blocks.current.outputs.data.row_version}}"
+            },
+            "state": "removed"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "removed_yes": {
+      "id": {
+        "template": "{{params.pair.public_id}}"
+      },
+      "version": {
+        "template": "{{params.pair.row_version}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      },
+      "replayed": true
+    },
+    "event": {
+      "id": {
+        "template": "{{params.pair.public_id}}"
+      },
+      "version": {
+        "template": "{{blocks.current.outputs.data.row_version}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      },
+      "replayed": false
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "单对象为对象ID；批量/无对象幂等成功为ct_idempotency公开ID，随后重读列表",
+        "example": "10000000-0000-4000-8000-000000000001"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647,
+        "description": "提交后版本",
+        "example": 1
+      },
+      "replayed": {
+        "type": "boolean",
+        "description": "是否幂等回放",
+        "default": false,
+        "example": false
+      }
+    },
+    "additionalProperties": false,
+    "description": "",
+    "required": [
+      "id",
+      "version",
+      "replayed"
+    ]
+  }
+}

@@ -1,0 +1,352 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__remove_projection",
+  "fragment": true,
+  "params": [
+    {
+      "key": "owner"
+    },
+    {
+      "key": "peer"
+    },
+    {
+      "key": "removed_at"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "owner": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "tenant_id",
+          "member_id"
+        ],
+        "additionalProperties": false
+      },
+      "peer": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "tenant_id",
+          "member_id"
+        ],
+        "additionalProperties": false
+      },
+      "removed_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "owner",
+      "peer",
+      "removed_at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "identity"
+    },
+    {
+      "uuid": "identity",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_external_identity",
+        "fields": [
+          "external_contact_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.owner.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "target_tenant_id",
+            "fieldValue": {
+              "template": "{{params.peer.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "target_member_id",
+            "fieldValue": {
+              "template": "{{params.peer.member_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "has_identity"
+    },
+    {
+      "uuid": "has_identity",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.identity.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "has_identity_yes",
+          "value": true,
+          "nextBlock": "close"
+        },
+        {
+          "uuid": "has_identity_no",
+          "value": false,
+          "nextBlock": "personal"
+        }
+      ]
+    },
+    {
+      "uuid": "close",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__contacts_close_external",
+        "params": {
+          "owner": {
+            "template": "{{params.owner}}"
+          },
+          "external_contact_id": {
+            "template": "{{blocks.identity.outputs.data.external_contact_id}}"
+          },
+          "removed_at": {
+            "template": "{{params.removed_at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "personal"
+    },
+    {
+      "uuid": "personal",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_personal",
+        "fields": [
+          "id",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.owner.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{params.owner.member_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "target_tenant_id",
+            "fieldValue": {
+              "template": "{{params.peer.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "target_member_id",
+            "fieldValue": {
+              "template": "{{params.peer.member_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "starred",
+            "fieldValue": true,
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "starred"
+    },
+    {
+      "uuid": "starred",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.personal.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "starred_yes",
+          "value": true,
+          "nextBlock": "bounded"
+        },
+        {
+          "uuid": "starred_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.personal.outputs.data.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "integer",
+                "value": "2147483647"
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "unstar"
+    },
+    {
+      "uuid": "unstar",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_personal",
+        "fields": {
+          "starred": false,
+          "updated_at": {
+            "template": "{{params.removed_at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.personal.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.personal.outputs.data.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": 1
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "changed"
+    },
+    {
+      "uuid": "changed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.unstar.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "starred_no": {
+      "removed": true
+    },
+    "changed": {
+      "removed": true
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "removed": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "removed"
+    ],
+    "additionalProperties": false
+  }
+}

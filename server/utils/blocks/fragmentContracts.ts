@@ -30,7 +30,7 @@ export function executeFragmentCalls(apiJson: unknown) {
   const calls: ExecuteFragmentCall[] = []
 
   for (const block of apiJson.blocks) {
-    if (!isRecord(block) || block.functionName !== 'executeFragment' || !isRecord(block.inputs)) continue
+    if (!isRecord(block) || !['executeFragment', 'for_each_controller'].includes(String(block.functionName)) || !isRecord(block.inputs)) continue
     if (typeof block.inputs.fragmentUuid !== 'string' || !isRecord(block.inputs.params)) continue
     calls.push({
       fragmentUuid: block.inputs.fragmentUuid,

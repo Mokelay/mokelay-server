@@ -1,0 +1,217 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__mfa_flow_codes_regenerate",
+  "fragment": true,
+  "params": [
+    "flow_id",
+    "verification_secret",
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "flow_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "verification_secret": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "flow_id",
+      "verification_secret",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "transaction"
+    },
+    {
+      "uuid": "transaction",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__flow_codes_regenerate_transaction",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "verification_secret": {
+            "template": "{{params.verification_secret}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "once"
+    },
+    {
+      "uuid": "once",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.transaction.outputs.result.outcome}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "one_time"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "once_yes",
+          "value": true,
+          "nextBlock": "unavailable"
+        },
+        {
+          "uuid": "once_no",
+          "value": false,
+          "nextBlock": "cooldown"
+        }
+      ]
+    },
+    {
+      "uuid": "unavailable",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "ONE_TIME_RESULT_UNAVAILABLE",
+        "details": {
+          "batch_id": {
+            "template": "{{blocks.transaction.outputs.result.batch_id}}"
+          },
+          "next_action": "ACK_RECOVERY_CODES"
+        }
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "cooldown",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.transaction.outputs.result.outcome}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": "source_cooldown"
+              }
+            }
+          ]
+        },
+        "code": "SOURCE_COOLDOWN"
+      },
+      "outputs": [],
+      "nextBlock": "replayed"
+    },
+    {
+      "uuid": "replayed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.transaction.outputs.result.outcome}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": "factor_replayed"
+              }
+            }
+          ]
+        },
+        "code": "FACTOR_REPLAYED"
+      },
+      "outputs": [],
+      "nextBlock": "created"
+    },
+    {
+      "uuid": "created",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.transaction.outputs.result.outcome}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "created"
+              }
+            }
+          ]
+        },
+        "code": "INVALID_VERIFICATION"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "response": {
+    "batch_id": {
+      "template": "{{blocks.transaction.outputs.result.data.batch_id}}"
+    },
+    "codes": {
+      "template": "{{blocks.transaction.outputs.result.data.codes}}"
+    },
+    "requires_acknowledgement": {
+      "template": "{{blocks.transaction.outputs.result.data.requires_acknowledgement}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "batch_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "codes": {
+        "type": "array",
+        "minItems": 10,
+        "maxItems": 10,
+        "items": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128
+        }
+      },
+      "requires_acknowledgement": {
+        "const": true
+      }
+    },
+    "required": [
+      "batch_id",
+      "codes",
+      "requires_acknowledgement"
+    ],
+    "additionalProperties": false
+  }
+}

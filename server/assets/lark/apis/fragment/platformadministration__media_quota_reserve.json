@@ -1,0 +1,302 @@
+{
+  "schemaVersion": 2,
+  "module": "platformadministration",
+  "uuid": "platformadministration__media_quota_reserve",
+  "fragment": true,
+  "params": [
+    "tenant_id",
+    "member_id",
+    "object_id",
+    "quota_code",
+    "quantity",
+    "at",
+    "expires_at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "tenant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "member_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "object_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "quota_code": {
+        "const": "storage.bytes"
+      },
+      "quantity": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,17})$"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "tenant_id",
+      "member_id",
+      "object_id",
+      "quota_code",
+      "quantity",
+      "at",
+      "expires_at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_tenant",
+        "params": {
+          "tenant_id": {
+            "template": "{{params.tenant_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "object"
+    },
+    {
+      "uuid": "object",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__quota_object_lock",
+        "params": {
+          "tenant_id": {
+            "template": "{{params.tenant_id}}"
+          },
+          "object_id": {
+            "template": "{{params.object_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "object_exists"
+    },
+    {
+      "uuid": "object_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object.outputs.result.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FILE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "rules"
+    },
+    {
+      "uuid": "rules",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.quota_rule",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "quota_code",
+            "fieldValue": [
+              "storage.bytes",
+              "docs.bytes"
+            ],
+            "conditionType": "IN"
+          }
+        ],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "rules_bounded"
+    },
+    {
+      "uuid": "rules_bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.rules.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.rules.outputs.datas}}"
+        },
+        "fragmentUuid": "platformadministration__file_quota_lock_rule",
+        "params": {
+          "id": {
+            "template": "{{iteration.item.id}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "lock_done",
+          "value": "done",
+          "nextBlock": "periods"
+        }
+      ]
+    },
+    {
+      "uuid": "periods",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": [
+          "total",
+          "year",
+          "month",
+          "day"
+        ],
+        "fragmentUuid": "platformadministration__media_quota_reserve_period",
+        "params": {
+          "tenant_id": {
+            "template": "{{params.tenant_id}}"
+          },
+          "member_id": {
+            "template": "{{params.member_id}}"
+          },
+          "object_id": {
+            "template": "{{params.object_id}}"
+          },
+          "quota_code": {
+            "template": "{{params.quota_code}}"
+          },
+          "quantity": {
+            "template": "{{params.quantity}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          },
+          "expires_at": {
+            "template": "{{params.expires_at}}"
+          },
+          "period": {
+            "template": "{{iteration.item}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "periods_done",
+          "value": "done",
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "reservations": {
+      "template": "{{blocks.periods.outputs.results}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "reservations": {
+        "type": "array",
+        "minItems": 4,
+        "maxItems": 4,
+        "items": {
+          "type": "object",
+          "properties": {
+            "reservation_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "rule_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "exceeded": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "reservation_id",
+            "rule_id",
+            "exceeded"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "reservations"
+    ],
+    "additionalProperties": false
+  }
+}

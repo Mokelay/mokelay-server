@@ -1,0 +1,303 @@
+{
+  "schemaVersion": 2,
+  "module": "platformjobs",
+  "uuid": "platformjobs__file_candidate_sweep_next",
+  "fragment": true,
+  "params": [
+    "run_id",
+    "cursor",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "run_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "cursor": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "run_id",
+      "cursor",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "id"
+    },
+    {
+      "uuid": "id",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "enqueue"
+    },
+    {
+      "uuid": "enqueue",
+      "functionName": "upsert",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.platform_job",
+        "idField": "public_id",
+        "conflictFields": [
+          "kind",
+          "dedupe_key"
+        ],
+        "conflictAction": "doNothing",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.id.outputs.value}}"
+          },
+          "tenant_id": null,
+          "kind": "files.candidate_sweep",
+          "source_event_id": {
+            "template": "candidate-sweep:{{params.run_id}}:{{params.cursor}}"
+          },
+          "dedupe_key": {
+            "template": "candidate-sweep:{{params.run_id}}:{{params.cursor}}"
+          },
+          "payload": {
+            "run_id": {
+              "template": "{{params.run_id}}"
+            },
+            "cursor": {
+              "template": "{{params.cursor}}"
+            }
+          },
+          "state": "pending",
+          "max_attempts": 100,
+          "available_at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "uuid",
+        "skipped"
+      ],
+      "nextBlock": "child"
+    },
+    {
+      "uuid": "child",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.platform_job",
+        "fields": [
+          "public_id",
+          "tenant_id",
+          "payload",
+          "source_event_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "files.candidate_sweep",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "dedupe_key",
+            "fieldValue": {
+              "template": "candidate-sweep:{{params.run_id}}:{{params.cursor}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.child.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FILE_CANDIDATE_SWEEP_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "global"
+    },
+    {
+      "uuid": "global",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.child.outputs.data.tenant_id}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "FILE_CANDIDATE_SWEEP_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "source"
+    },
+    {
+      "uuid": "source",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.child.outputs.data.source_event_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "candidate-sweep:{{params.run_id}}:{{params.cursor}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FILE_CANDIDATE_SWEEP_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "payload"
+    },
+    {
+      "uuid": "payload",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.child.outputs.data.payload}}",
+          "processors": [
+            {
+              "processor": "schema_check",
+              "param": {
+                "type": "object",
+                "properties": {
+                  "run_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "cursor": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,18}$"
+                  }
+                },
+                "required": [
+                  "run_id",
+                  "cursor"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "not_null"
+          ]
+        },
+        "code": "FILE_CANDIDATE_SWEEP_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "run"
+    },
+    {
+      "uuid": "run",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.child.outputs.data.payload.run_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.run_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FILE_CANDIDATE_SWEEP_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "cursor"
+    },
+    {
+      "uuid": "cursor",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.child.outputs.data.payload.cursor}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.cursor}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FILE_CANDIDATE_SWEEP_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "job_id": {
+      "template": "{{blocks.child.outputs.data.public_id}}"
+    },
+    "scheduled": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "job_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "scheduled": {
+        "const": true
+      }
+    },
+    "required": [
+      "job_id",
+      "scheduled"
+    ],
+    "additionalProperties": false
+  }
+}

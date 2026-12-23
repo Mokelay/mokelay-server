@@ -1,0 +1,428 @@
+{
+  "schemaVersion": 2,
+  "module": "docs",
+  "uuid": "docs__files_read_binding",
+  "fragment": true,
+  "params": [
+    "object_id",
+    "resource_id",
+    "target_id",
+    "rank"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "object_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "resource_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "target_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "rank": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 4
+      }
+    },
+    "required": [
+      "object_id",
+      "resource_id",
+      "target_id",
+      "rank"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "resource"
+    },
+    {
+      "uuid": "resource",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_resource",
+        "fields": [
+          "id",
+          "kind",
+          "current_file_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.target_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.resource_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "active",
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "resource_exists"
+    },
+    {
+      "uuid": "resource_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.resource.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FILE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "object"
+    },
+    {
+      "uuid": "object",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__bound_object_read_lock",
+        "params": {
+          "object_id": {
+            "template": "{{params.object_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "bindings"
+    },
+    {
+      "uuid": "bindings",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_file_binding",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "resource_id",
+            "fieldValue": {
+              "template": "{{params.target_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "stored_object_id",
+            "fieldValue": {
+              "template": "{{blocks.object.outputs.result.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "removed_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "page": 1,
+        "pageSize": 1000,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "budget"
+    },
+    {
+      "uuid": "budget",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.bindings.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 1000
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "candidates"
+    },
+    {
+      "uuid": "candidates",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.bindings.outputs.datas}}"
+        },
+        "fragmentUuid": "docs__files_read_binding_candidate",
+        "params": {
+          "binding_id": {
+            "template": "{{iteration.item.id}}"
+          },
+          "resource": {
+            "template": "{{blocks.resource.outputs.data}}"
+          },
+          "resource_public_id": {
+            "template": "{{params.resource_id}}"
+          },
+          "object": {
+            "template": "{{blocks.object.outputs.result}}"
+          },
+          "rank": {
+            "template": "{{params.rank}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        },
+        "maxItems": 1000
+      },
+      "nodes": [
+        {
+          "uuid": "candidates_done",
+          "value": "done",
+          "nextBlock": "selected"
+        }
+      ]
+    },
+    {
+      "uuid": "selected",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__files_read_select_binding",
+        "params": {
+          "candidates": {
+            "template": "{{blocks.candidates.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "allowed": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "allowed"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "objectId": {
+      "template": "{{blocks.selected.outputs.result.objectId}}"
+    },
+    "objectPublicId": {
+      "template": "{{blocks.selected.outputs.result.objectPublicId}}"
+    },
+    "objectVersion": {
+      "template": "{{blocks.selected.outputs.result.objectVersion}}"
+    },
+    "scanVersion": {
+      "template": "{{blocks.selected.outputs.result.scanVersion}}"
+    },
+    "objectOwnerMemberId": {
+      "template": "{{blocks.selected.outputs.result.objectOwnerMemberId}}"
+    },
+    "objectResourceVersion": {
+      "template": "{{blocks.selected.outputs.result.objectResourceVersion}}"
+    },
+    "bindingPublicId": {
+      "template": "{{blocks.selected.outputs.result.bindingPublicId}}"
+    },
+    "bindingVersion": {
+      "template": "{{blocks.selected.outputs.result.bindingVersion}}"
+    },
+    "referenceId": {
+      "template": "{{blocks.selected.outputs.result.referenceId}}"
+    },
+    "referenceVersion": {
+      "template": "{{blocks.selected.outputs.result.referenceVersion}}"
+    },
+    "sourceVersionId": {
+      "template": "{{blocks.selected.outputs.result.sourceVersionId}}"
+    },
+    "sourceVersionVersion": {
+      "template": "{{blocks.selected.outputs.result.sourceVersionVersion}}"
+    },
+    "jobId": {
+      "template": "{{blocks.selected.outputs.result.jobId}}"
+    },
+    "jobVersion": {
+      "template": "{{blocks.selected.outputs.result.jobVersion}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "objectId": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "objectPublicId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "objectVersion": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "scanVersion": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "objectOwnerMemberId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "objectResourceVersion": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "bindingPublicId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "bindingVersion": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "referenceId": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "referenceVersion": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "sourceVersionId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "sourceVersionVersion": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "jobId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "jobVersion": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "objectId",
+      "objectPublicId",
+      "objectVersion",
+      "scanVersion",
+      "objectOwnerMemberId",
+      "objectResourceVersion",
+      "bindingPublicId",
+      "bindingVersion",
+      "referenceId",
+      "referenceVersion",
+      "sourceVersionId",
+      "sourceVersionVersion",
+      "jobId",
+      "jobVersion"
+    ],
+    "additionalProperties": false
+  }
+}

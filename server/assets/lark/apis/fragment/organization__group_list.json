@@ -1,0 +1,428 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__group_list",
+  "fragment": true,
+  "params": [
+    {
+      "key": "cursor"
+    },
+    "limit",
+    {
+      "key": "q"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "cursor": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 1024
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10
+      },
+      "q": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "maxLength": 100
+      }
+    },
+    "required": [
+      "cursor",
+      "limit",
+      "q"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "guard"
+    },
+    {
+      "uuid": "guard",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__require_permission",
+        "params": {
+          "permission": "organization.group.manage"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "digest"
+    },
+    {
+      "uuid": "digest",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__request_digest",
+        "params": {
+          "operation": "userGroupList",
+          "key": "read-only",
+          "request": {
+            "q": {
+              "template": "{{params.q}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "cursor"
+    },
+    {
+      "uuid": "cursor",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__page_cursor",
+        "params": {
+          "cursor": {
+            "template": "{{params.cursor}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          },
+          "operation": "userGroupList",
+          "filter_hash": {
+            "template": "{{blocks.digest.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "page"
+    },
+    {
+      "uuid": "page",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.user_group",
+        "fields": [
+          "id",
+          "public_id",
+          "name",
+          "kind",
+          "description",
+          "status",
+          "computed_version",
+          "computed_at",
+          "rule_version",
+          "rule_ast",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.cursor.outputs.result.last_id}}"
+            },
+            "conditionType": "LT",
+            "optional": true
+          },
+          {
+            "group": false,
+            "fieldName": "name",
+            "fieldValue": {
+              "template": "{{params.q}}"
+            },
+            "conditionType": "LIKE",
+            "optional": true
+          }
+        ],
+        "page": 1,
+        "pageSize": {
+          "template": "{{params.limit}}"
+        },
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "DESC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "items"
+    },
+    {
+      "uuid": "items",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.page.outputs.datas}}"
+        },
+        "fragmentUuid": "organization__group_list_item",
+        "params": {
+          "row": {
+            "template": "{{iteration.item}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "items_done",
+          "value": "done",
+          "nextBlock": "cursor_next"
+        }
+      ]
+    },
+    {
+      "uuid": "cursor_next",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__page_next_cursor",
+        "params": {
+          "rows": {
+            "template": "{{blocks.page.outputs.datas}}"
+          },
+          "total": {
+            "template": "{{blocks.page.outputs.total}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          },
+          "operation": "userGroupList",
+          "filter_hash": {
+            "template": "{{blocks.digest.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "items": {
+      "template": "{{blocks.items.outputs.results}}",
+      "processors": [
+        {
+          "processor": "array_filter",
+          "param": {
+            "type": "object",
+            "properties": {
+              "visible": {
+                "const": true
+              }
+            },
+            "required": [
+              "visible"
+            ]
+          }
+        },
+        {
+          "processor": "array_map",
+          "param": "/item"
+        }
+      ]
+    },
+    "next_cursor": {
+      "template": "{{blocks.cursor_next.outputs.result.cursor}}"
+    },
+    "has_more": {
+      "template": "{{blocks.cursor_next.outputs.result.cursor}}",
+      "processors": [
+        "not_null"
+      ]
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "公开随机UUID，不暴露数据库自增主键"
+            },
+            "name": {
+              "type": "string",
+              "description": "用户组名称",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "static",
+                "dynamic"
+              ]
+            },
+            "description": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "description": "描述",
+                  "maxLength": 500
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "active",
+                "recomputing",
+                "disabled"
+              ]
+            },
+            "member_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "description": "Organization.member.public_id"
+              },
+              "maxItems": 500
+            },
+            "computed_version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "rule_ast": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "const": 1
+                    },
+                    "operator": {
+                      "enum": [
+                        "all",
+                        "any"
+                      ]
+                    },
+                    "conditions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "field": {
+                            "enum": [
+                              "employee_no",
+                              "work_city",
+                              "employment_status"
+                            ]
+                          },
+                          "operator": {
+                            "enum": [
+                              "eq",
+                              "in"
+                            ]
+                          },
+                          "values": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 200
+                            },
+                            "minItems": 1,
+                            "maxItems": 100,
+                            "uniqueItems": true
+                          }
+                        },
+                        "required": [
+                          "field",
+                          "operator",
+                          "values"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "minItems": 1,
+                      "maxItems": 32
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "operator",
+                    "conditions"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "rule_version": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "kind",
+            "description",
+            "status",
+            "member_ids",
+            "computed_version",
+            "version",
+            "rule_ast",
+            "rule_version"
+          ]
+        },
+        "maxItems": 200
+      },
+      "next_cursor": {
+        "anyOf": [
+          {
+            "type": "string",
+            "description": "绑定身份与过滤条件的签名游标",
+            "maxLength": 1024
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "has_more": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "items",
+      "next_cursor",
+      "has_more"
+    ]
+  }
+}

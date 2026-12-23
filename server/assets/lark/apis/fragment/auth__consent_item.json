@@ -1,0 +1,382 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__consent_item",
+  "fragment": true,
+  "params": [
+    "flow_internal_id",
+    "agreement_id",
+    "purpose",
+    "replay"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "flow_internal_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "agreement_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "purpose": {
+        "type": "string",
+        "enum": [
+          "register",
+          "join",
+          "reconfirm"
+        ]
+      },
+      "replay": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "flow_internal_id",
+      "agreement_id",
+      "purpose",
+      "replay"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "agreement"
+    },
+    {
+      "uuid": "agreement",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.agreement_version",
+        "fields": [
+          "id",
+          "public_id",
+          "code",
+          "locale"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.agreement_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.agreement.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "AGREEMENT_VERSION_CHANGED"
+      },
+      "outputs": [],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "evidence"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "clock"
+        }
+      ]
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "latest"
+    },
+    {
+      "uuid": "latest",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.agreement_version",
+        "fields": [
+          "id",
+          "public_id",
+          "required",
+          "reconfirm_required"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "code",
+            "fieldValue": {
+              "template": "{{blocks.agreement.outputs.data.code}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "code",
+            "fieldValue": [
+              "terms",
+              "privacy"
+            ],
+            "conditionType": "IN"
+          },
+          {
+            "group": false,
+            "fieldName": "locale",
+            "fieldValue": {
+              "template": "{{blocks.agreement.outputs.data.locale}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "published_at",
+            "fieldValue": {
+              "template": "{{blocks.clock.outputs.value}}"
+            },
+            "conditionType": "LE"
+          }
+        ],
+        "orderBy": [
+          {
+            "fieldName": "published_at",
+            "direction": "DESC"
+          },
+          {
+            "fieldName": "id",
+            "direction": "DESC"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "latest_exists"
+    },
+    {
+      "uuid": "latest_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.latest.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "AGREEMENT_VERSION_CHANGED"
+      },
+      "outputs": [],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "current",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.agreement_id}}",
+          "processors": [
+            {
+              "processor": "equals",
+              "param": {
+                "template": "{{blocks.latest.outputs.data.public_id}}"
+              }
+            }
+          ]
+        },
+        "code": "AGREEMENT_VERSION_CHANGED"
+      },
+      "outputs": [],
+      "nextBlock": "required"
+    },
+    {
+      "uuid": "required",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.latest.outputs.data.required}}"
+        },
+        "code": "AGREEMENT_VERSION_CHANGED"
+      },
+      "outputs": [],
+      "nextBlock": "purpose"
+    },
+    {
+      "uuid": "purpose",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.purpose}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "purpose_reconfirm",
+          "value": "reconfirm",
+          "nextBlock": "reconfirm"
+        },
+        {
+          "uuid": "purpose_default",
+          "type": "DEFAULT",
+          "nextBlock": "insert"
+        }
+      ]
+    },
+    {
+      "uuid": "reconfirm",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.latest.outputs.data.reconfirm_required}}"
+        },
+        "code": "AGREEMENT_VERSION_CHANGED"
+      },
+      "outputs": [],
+      "nextBlock": "insert"
+    },
+    {
+      "uuid": "insert",
+      "functionName": "upsert",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_consent",
+        "idField": "flow_id",
+        "conflictFields": [
+          "flow_id",
+          "agreement_version_id",
+          "purpose"
+        ],
+        "conflictAction": "doNothing",
+        "fields": {
+          "flow_id": {
+            "template": "{{params.flow_internal_id}}"
+          },
+          "agreement_version_id": {
+            "template": "{{blocks.agreement.outputs.data.id}}"
+          },
+          "purpose": {
+            "template": "{{params.purpose}}"
+          },
+          "channel": "web",
+          "accepted_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "uuid",
+        "skipped"
+      ],
+      "nextBlock": "evidence"
+    },
+    {
+      "uuid": "evidence",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_consent",
+        "fields": [
+          "public_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "flow_id",
+            "fieldValue": {
+              "template": "{{params.flow_internal_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "agreement_version_id",
+            "fieldValue": {
+              "template": "{{blocks.agreement.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "purpose",
+            "fieldValue": {
+              "template": "{{params.purpose}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "recorded"
+    },
+    {
+      "uuid": "recorded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.evidence.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "CONSENT_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "consent_id": {
+      "template": "{{blocks.evidence.outputs.data.public_id}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "consent_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "consent_id"
+    ],
+    "additionalProperties": false
+  }
+}

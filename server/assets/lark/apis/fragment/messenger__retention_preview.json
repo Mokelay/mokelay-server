@@ -1,0 +1,295 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__retention_preview",
+  "fragment": true,
+  "params": [
+    "command",
+    "idempotency_key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "command": {
+        "type": "object",
+        "properties": {
+          "proposed_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 3650
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "expected_version"
+        ],
+        "additionalProperties": false
+      },
+      "idempotency_key": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "command",
+      "idempotency_key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_tenant_exclusive",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "access"
+    },
+    {
+      "uuid": "access",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__require_global_permission",
+        "params": {
+          "permission": "messenger.retention.manage"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__retention_idempotency_begin",
+        "params": {
+          "operation": "retentionPreview",
+          "target_key": {
+            "template": "{{identity.tenantId}}"
+          },
+          "key": {
+            "template": "{{params.idempotency_key}}"
+          },
+          "request_hash": {
+            "template": "{{params.command}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "completed"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "command"
+        }
+      ]
+    },
+    {
+      "uuid": "command",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__retention_preview_commit",
+        "params": {
+          "command": {
+            "template": "{{params.command}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__retention_idempotency_finish",
+        "params": {
+          "operation": "retentionPreview",
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "request_hash": {
+            "template": "{{params.command}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "result": {
+            "template": "{{blocks.command.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "policy_version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      },
+      "proposed_days": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "minimum": 1,
+        "maximum": 3650
+      },
+      "affected_messages": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "affected_attachments": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "impact_hash": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "policy_version",
+      "proposed_days",
+      "affected_messages",
+      "affected_attachments",
+      "impact_hash",
+      "expires_at"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0,
+    "mode": "root"
+  },
+  "responses": {
+    "replay_yes": {
+      "id": {
+        "template": "{{blocks.receipt.outputs.result.result.id}}"
+      },
+      "policy_version": {
+        "template": "{{blocks.receipt.outputs.result.result.policy_version}}"
+      },
+      "proposed_days": {
+        "template": "{{blocks.receipt.outputs.result.result.proposed_days}}"
+      },
+      "affected_messages": {
+        "template": "{{blocks.receipt.outputs.result.result.affected_messages}}"
+      },
+      "affected_attachments": {
+        "template": "{{blocks.receipt.outputs.result.result.affected_attachments}}"
+      },
+      "impact_hash": {
+        "template": "{{blocks.receipt.outputs.result.result.impact_hash}}"
+      },
+      "expires_at": {
+        "template": "{{blocks.receipt.outputs.result.result.expires_at}}"
+      }
+    },
+    "finish": {
+      "id": {
+        "template": "{{blocks.command.outputs.result.id}}"
+      },
+      "policy_version": {
+        "template": "{{blocks.command.outputs.result.policy_version}}"
+      },
+      "proposed_days": {
+        "template": "{{blocks.command.outputs.result.proposed_days}}"
+      },
+      "affected_messages": {
+        "template": "{{blocks.command.outputs.result.affected_messages}}"
+      },
+      "affected_attachments": {
+        "template": "{{blocks.command.outputs.result.affected_attachments}}"
+      },
+      "impact_hash": {
+        "template": "{{blocks.command.outputs.result.impact_hash}}"
+      },
+      "expires_at": {
+        "template": "{{blocks.command.outputs.result.expires_at}}"
+      }
+    }
+  }
+}

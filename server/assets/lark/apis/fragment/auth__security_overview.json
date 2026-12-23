@@ -1,0 +1,609 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__security_overview",
+  "fragment": true,
+  "params": [],
+  "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "account"
+    },
+    {
+      "uuid": "account",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account",
+        "fields": [
+          "auth_version",
+          "mfa_enabled",
+          "recovery_batch_id",
+          "id",
+          "tenant_id",
+          "member_id",
+          "status"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{identity.accountId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "credential"
+    },
+    {
+      "uuid": "credential",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account_credential",
+        "fields": [
+          "id",
+          "version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_account_id",
+            "fieldValue": {
+              "template": "{{identity.accountId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "password",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": "enabled",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "version"
+    },
+    {
+      "uuid": "version",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__security_credential",
+        "params": {
+          "credential": {
+            "template": "{{blocks.credential.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "policy_session"
+    },
+    {
+      "uuid": "policy",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__recovery_session_policy",
+        "params": {
+          "session": {
+            "template": "{{blocks.policy_session.outputs.data}}"
+          },
+          "account": {
+            "template": "{{blocks.account.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "recovery_admin"
+    },
+    {
+      "uuid": "recovery_admin",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_recovery_admin",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_account_id",
+            "fieldValue": {
+              "template": "{{identity.accountId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "enabled",
+            "fieldValue": true,
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "required"
+    },
+    {
+      "uuid": "required",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__security_mfa_requirement",
+        "params": {
+          "mode": {
+            "template": "{{blocks.policy.outputs.result.rules.member_mfa}}"
+          },
+          "level": {
+            "template": "{{identity.authLevel}}"
+          },
+          "recovery_admin": {
+            "template": "{{blocks.recovery_admin.outputs.data}}",
+            "processors": [
+              "not_null"
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "bindings"
+    },
+    {
+      "uuid": "bindings",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account_identifier",
+        "fields": [
+          "identifier_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_account_id",
+            "fieldValue": {
+              "template": "{{identity.accountId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "bindings_bounded"
+    },
+    {
+      "uuid": "bindings_bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.bindings.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "masked"
+    },
+    {
+      "uuid": "masked",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.bindings.outputs.datas}}"
+        },
+        "fragmentUuid": "auth__security_identifier",
+        "params": {
+          "identifier_id": {
+            "template": "{{iteration.item.identifier_id}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "masked_done",
+          "value": "done",
+          "nextBlock": "phone"
+        }
+      ]
+    },
+    {
+      "uuid": "phone",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__security_channel",
+        "params": {
+          "rows": {
+            "template": "{{blocks.masked.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "phone"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "email"
+    },
+    {
+      "uuid": "email",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__security_channel",
+        "params": {
+          "rows": {
+            "template": "{{blocks.masked.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "email"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "preference"
+    },
+    {
+      "uuid": "preference",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.account_notification_preference",
+        "fields": [
+          "marketing_enabled",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_account_id",
+            "fieldValue": {
+              "template": "{{identity.accountId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "marketing"
+    },
+    {
+      "uuid": "marketing",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__security_preference",
+        "params": {
+          "preference": {
+            "template": "{{blocks.preference.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "recovery"
+    },
+    {
+      "uuid": "recovery",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__security_recovery_count",
+        "params": {
+          "batch_id": {
+            "template": "{{blocks.account.outputs.data.recovery_batch_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "policy_session",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.login_session",
+        "fields": [
+          "id",
+          "tenant_account_id",
+          "member_id",
+          "auth_method",
+          "auth_level",
+          "sso_transaction_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{identity.sessionId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_account_id",
+            "fieldValue": {
+              "template": "{{identity.accountId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "policy"
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "account_id": {
+      "template": "{{identity.accountPublicId}}"
+    },
+    "tenant_id": {
+      "template": "{{identity.tenantPublicId}}"
+    },
+    "password_set": {
+      "template": "{{blocks.credential.outputs.data}}",
+      "processors": [
+        "not_null"
+      ]
+    },
+    "mfa_enabled": {
+      "template": "{{blocks.account.outputs.data.mfa_enabled}}"
+    },
+    "mfa_required": {
+      "template": "{{blocks.required.outputs.result.required}}"
+    },
+    "phone_masked": {
+      "template": "{{blocks.phone.outputs.result.masked}}"
+    },
+    "email_masked": {
+      "template": "{{blocks.email.outputs.result.masked}}"
+    },
+    "credential_version": {
+      "template": "{{blocks.version.outputs.result.version}}"
+    },
+    "auth_version": {
+      "template": "{{blocks.account.outputs.data.auth_version}}",
+      "processors": [
+        {
+          "processor": "integer_add",
+          "param": 0
+        }
+      ]
+    },
+    "recovery_codes_remaining": {
+      "template": "{{blocks.recovery.outputs.result.count}}"
+    },
+    "marketing_enabled": {
+      "template": "{{blocks.marketing.outputs.result.enabled}}"
+    },
+    "notification_preference_version": {
+      "template": "{{blocks.marketing.outputs.result.version}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "account_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "公开随机 ID",
+        "example": "00000000-0000-4000-8000-000000000001"
+      },
+      "tenant_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "公开随机 ID",
+        "example": "00000000-0000-4000-8000-000000000001"
+      },
+      "password_set": {
+        "type": "boolean",
+        "description": "已设密码",
+        "example": true
+      },
+      "mfa_enabled": {
+        "type": "boolean",
+        "description": "个人开启 MFA",
+        "example": true
+      },
+      "mfa_required": {
+        "type": "boolean",
+        "description": "企业强制 MFA",
+        "example": true
+      },
+      "phone_masked": {
+        "anyOf": [
+          {
+            "type": "string",
+            "description": "脱敏登录手机",
+            "minLength": 1,
+            "maxLength": 100,
+            "example": "+86 138****0000"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "脱敏登录手机",
+        "example": null
+      },
+      "email_masked": {
+        "anyOf": [
+          {
+            "type": "string",
+            "description": "脱敏登录邮箱",
+            "minLength": 1,
+            "maxLength": 160,
+            "example": "q***@example.com"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "脱敏登录邮箱",
+        "example": null
+      },
+      "credential_version": {
+        "type": "integer",
+        "description": "凭证并发版本",
+        "minimum": 1,
+        "maximum": 2147483647,
+        "example": 1
+      },
+      "auth_version": {
+        "type": "integer",
+        "description": "账号安全版本",
+        "minimum": 1,
+        "maximum": 2147483647,
+        "example": 1
+      },
+      "recovery_codes_remaining": {
+        "type": "integer",
+        "description": "剩余恢复码数",
+        "minimum": 0,
+        "maximum": 10,
+        "example": 10
+      },
+      "marketing_enabled": {
+        "type": "boolean",
+        "description": "可选营销订阅",
+        "example": false
+      },
+      "notification_preference_version": {
+        "type": "integer",
+        "description": "提交前读取的 row_version，不匹配返回 409",
+        "minimum": 1,
+        "maximum": 2147483647,
+        "example": 1
+      }
+    },
+    "required": [
+      "account_id",
+      "tenant_id",
+      "password_set",
+      "mfa_enabled",
+      "mfa_required",
+      "phone_masked",
+      "email_masked",
+      "credential_version",
+      "auth_version",
+      "recovery_codes_remaining",
+      "marketing_enabled",
+      "notification_preference_version"
+    ],
+    "additionalProperties": false,
+    "description": ""
+  }
+}

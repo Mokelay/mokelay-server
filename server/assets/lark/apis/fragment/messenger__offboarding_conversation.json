@@ -1,0 +1,372 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__offboarding_conversation",
+  "fragment": true,
+  "params": [
+    "id",
+    "parties",
+    "locked_tenants"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "parties": {
+        "type": "object",
+        "properties": {
+          "offboarding_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "transfer_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "from_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "to_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "actor_member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "offboarding_id",
+          "transfer_id",
+          "from_member_id",
+          "to_member_id",
+          "actor_member_id"
+        ],
+        "additionalProperties": false
+      },
+      "locked_tenants": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "minItems": 1,
+        "maxItems": 2,
+        "uniqueItems": true
+      }
+    },
+    "required": [
+      "id",
+      "parties",
+      "locked_tenants"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "conversation"
+    },
+    {
+      "uuid": "conversation",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_conversation",
+        "fields": [
+          "id",
+          "public_id",
+          "owner_tenant_id",
+          "owner_member_id",
+          "kind",
+          "governance_kind",
+          "status",
+          "next_seq",
+          "next_event_seq",
+          "member_set_version",
+          "active_member_count",
+          "member_limit",
+          "settings",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.conversation.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "covered"
+    },
+    {
+      "uuid": "covered",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__lock_covered",
+        "params": {
+          "ids": {
+            "template": "{{params.locked_tenants}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "const": {
+                    "template": "{{blocks.conversation.outputs.data.owner_tenant_id}}"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "locked"
+    },
+    {
+      "uuid": "locked",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.covered.outputs.result.allowed}}"
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "participant"
+    },
+    {
+      "uuid": "participant",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_participant",
+        "fields": [
+          "id",
+          "public_id",
+          "conversation_id",
+          "identity_tenant_id",
+          "member_id",
+          "role",
+          "state",
+          "history_from_seq",
+          "joined_at",
+          "left_at",
+          "membership_version",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{params.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "identity_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{params.parties.from_member_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "member"
+    },
+    {
+      "uuid": "member",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.participant.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "joined"
+    },
+    {
+      "uuid": "joined",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.participant.outputs.data.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "joined"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "joined_yes",
+          "value": true,
+          "nextBlock": "change"
+        },
+        {
+          "uuid": "joined_no",
+          "value": false,
+          "nextBlock": "retained_owner"
+        }
+      ]
+    },
+    {
+      "uuid": "change",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__offboarding_change",
+        "params": {
+          "conversation": {
+            "template": "{{blocks.conversation.outputs.data}}"
+          },
+          "participant": {
+            "template": "{{blocks.participant.outputs.data}}"
+          },
+          "parties": {
+            "template": "{{params.parties}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__offboarding_audit",
+        "params": {
+          "conversation_id": {
+            "template": "{{params.id}}"
+          },
+          "parties": {
+            "template": "{{params.parties}}"
+          },
+          "changes": {
+            "template": "{{blocks.change.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "retained_owner",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.conversation.outputs.data.owner_member_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.parties.from_member_id}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "retained_owner_yes",
+          "value": true,
+          "nextBlock": "change"
+        },
+        {
+          "uuid": "retained_owner_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "audit": {
+      "processed": 1
+    },
+    "retained_owner_no": {
+      "processed": 0
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "processed": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1
+      }
+    },
+    "required": [
+      "processed"
+    ],
+    "additionalProperties": false
+  }
+}

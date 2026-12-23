@@ -1,0 +1,326 @@
+{
+  "schemaVersion": 2,
+  "module": "platformjobs",
+  "uuid": "platformjobs__media_file_candidate_lock",
+  "fragment": true,
+  "params": [
+    "tenant_id",
+    "object_id",
+    "deadline"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "tenant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "object_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "deadline": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "tenant_id",
+      "object_id",
+      "deadline"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "job"
+    },
+    {
+      "uuid": "job",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.platform_job",
+        "fields": [
+          "public_id",
+          "tenant_id",
+          "payload",
+          "state",
+          "available_at",
+          "source_event_id",
+          "dedupe_key"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "files.gc",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "dedupe_key",
+            "fieldValue": {
+              "template": "candidate:{{params.object_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "job_found"
+    },
+    {
+      "uuid": "job_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.job.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "source"
+    },
+    {
+      "uuid": "source",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.job.outputs.data.source_event_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "candidate:{{params.object_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "pending"
+    },
+    {
+      "uuid": "pending",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.job.outputs.data.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "pending"
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "payload_schema"
+    },
+    {
+      "uuid": "payload_schema",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.job.outputs.data.payload}}",
+          "processors": [
+            {
+              "processor": "schema_check",
+              "param": {
+                "type": "object",
+                "properties": {
+                  "object_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "scan_version": {
+                    "const": "1"
+                  },
+                  "candidate_key": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "object_id",
+                  "scan_version",
+                  "candidate_key"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "not_null"
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "object"
+    },
+    {
+      "uuid": "object",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.job.outputs.data.payload.object_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.object_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "key"
+    },
+    {
+      "uuid": "key",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.job.outputs.data.payload.candidate_key}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.object_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "deadline"
+    },
+    {
+      "uuid": "deadline",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.job.outputs.data.available_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "datetime",
+                "value": {
+                  "template": "{{params.deadline}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__database_time",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.job.outputs.data.available_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.result.at}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "job_id": {
+      "template": "{{blocks.job.outputs.data.public_id}}"
+    },
+    "at": {
+      "template": "{{blocks.clock.outputs.result.at}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "job_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "job_id",
+      "at"
+    ],
+    "additionalProperties": false
+  }
+}

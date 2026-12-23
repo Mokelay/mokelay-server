@@ -1,0 +1,404 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__candidate_list",
+  "fragment": true,
+  "params": [
+    "command"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "command": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "list_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "search": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "search",
+          "cursor",
+          "limit"
+        ],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "task_id"
+            ]
+          },
+          {
+            "required": [
+              "list_id"
+            ]
+          }
+        ]
+      }
+    },
+    "required": [
+      "command"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "authority"
+    },
+    {
+      "uuid": "authority",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__grant_authority",
+        "params": {
+          "command": {
+            "template": "{{params.command}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "terms"
+    },
+    {
+      "uuid": "terms",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__candidate_length",
+        "params": {
+          "terms": [
+            {
+              "template": "{{params.command.search}}"
+            }
+          ]
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "bounded_term"
+    },
+    {
+      "uuid": "bounded_term",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.terms.outputs.result.matches.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 1
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "bounded_term_yes",
+          "value": true,
+          "nextBlock": "local"
+        },
+        {
+          "uuid": "bounded_term_no",
+          "value": false,
+          "nextBlock": "empty"
+        }
+      ]
+    },
+    {
+      "uuid": "empty",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__candidate_page",
+        "params": {
+          "command": {
+            "template": "{{params.command}}"
+          },
+          "access": {
+            "template": "{{blocks.authority.outputs.result}}"
+          },
+          "items": []
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "local",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__member_list",
+        "params": {
+          "department_id": null,
+          "include_descendants": false,
+          "q": "",
+          "limit": 100,
+          "cursor": null
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "bounded"
+    },
+    {
+      "uuid": "bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.local.outputs.result.next_cursor}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": null
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "external"
+    },
+    {
+      "uuid": "external",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__external_list",
+        "params": {
+          "q": "",
+          "limit": 100,
+          "cursor": null
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "complete"
+    },
+    {
+      "uuid": "complete",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.external.outputs.result.next_cursor}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": null
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "combined"
+    },
+    {
+      "uuid": "combined",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__candidate_combine",
+        "params": {
+          "parts": [
+            {
+              "template": "{{blocks.local.outputs.result.items}}"
+            },
+            {
+              "template": "{{blocks.external.outputs.result.items}}"
+            }
+          ]
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "pick"
+    },
+    {
+      "uuid": "pick",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.combined.outputs.result.cards}}"
+        },
+        "maxItems": 200,
+        "fragmentUuid": "tasks__candidate_public",
+        "params": {
+          "card": {
+            "template": "{{iteration.item}}"
+          },
+          "search": {
+            "template": "{{params.command.search}}"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "pick_done",
+          "value": "done",
+          "nextBlock": "page"
+        }
+      ]
+    },
+    {
+      "uuid": "page",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__candidate_page",
+        "params": {
+          "command": {
+            "template": "{{params.command}}"
+          },
+          "access": {
+            "template": "{{blocks.authority.outputs.result}}"
+          },
+          "items": {
+            "template": "{{blocks.pick.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "properties": {
+                    "include": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "include"
+                  ]
+                }
+              },
+              {
+                "processor": "array_map",
+                "param": "/value"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "identity": {
+              "type": "object",
+              "properties": {
+                "tenant_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "member_id": {
+                  "type": "string",
+                  "maxLength": 100
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "tenant_id",
+                "member_id"
+              ]
+            },
+            "display_name": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "external": {
+              "type": "boolean"
+            },
+            "can_invite": {
+              "type": "boolean"
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "identity",
+            "display_name",
+            "external",
+            "can_invite",
+            "reason"
+          ]
+        },
+        "maxItems": 100
+      },
+      "next_cursor": {
+        "type": "string",
+        "maxLength": 2048
+      },
+      "total_visible": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "items",
+      "next_cursor",
+      "total_visible"
+    ]
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0,
+    "mode": "root"
+  },
+  "responses": {
+    "empty": {
+      "template": "{{blocks.empty.outputs.result}}"
+    },
+    "page": {
+      "template": "{{blocks.page.outputs.result}}"
+    }
+  }
+}

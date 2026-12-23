@@ -1,0 +1,526 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__overlay_candidate",
+  "fragment": true,
+  "params": [
+    "query",
+    "task_id",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date"
+          },
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "timezone": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "mine",
+              "all"
+            ]
+          },
+          "include_completed": {
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 2048
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "timezone",
+          "category",
+          "include_completed",
+          "limit",
+          "cursor"
+        ],
+        "additionalProperties": false
+      },
+      "task_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "query",
+      "task_id",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "access"
+    },
+    {
+      "uuid": "access",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__task_candidate",
+        "params": {
+          "body": {
+            "category": {
+              "template": "{{params.query.category}}"
+            },
+            "status": "all"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          },
+          "recover": false,
+          "task_id": {
+            "template": "{{params.task_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.access.outputs.result.value}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "live_yes",
+          "value": true,
+          "nextBlock": "all"
+        },
+        {
+          "uuid": "live_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "all",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.query.include_completed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "all_yes",
+          "value": true,
+          "nextBlock": "scheduled"
+        },
+        {
+          "uuid": "all_no",
+          "value": false,
+          "nextBlock": "open"
+        }
+      ]
+    },
+    {
+      "uuid": "open",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.access.outputs.result.value.value.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "open"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "open_yes",
+          "value": true,
+          "nextBlock": "scheduled"
+        },
+        {
+          "uuid": "open_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "scheduled",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.access.outputs.result.value.value.schedule.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "date"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "scheduled_yes",
+          "value": true,
+          "nextBlock": "due_date"
+        },
+        {
+          "uuid": "scheduled_no",
+          "value": false,
+          "nextBlock": "timed"
+        }
+      ]
+    },
+    {
+      "uuid": "due_date",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.access.outputs.result.value.value.schedule.due_date}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ge",
+                "value": {
+                  "template": "{{params.query.start}}"
+                },
+                "type": "strict"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "due_date_yes",
+          "value": true,
+          "nextBlock": "start_date"
+        },
+        {
+          "uuid": "due_date_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "start_date",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.access.outputs.result.value.value.schedule.start_date}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                {
+                  "template": "{{blocks.access.outputs.result.value.value.schedule.due_date}}"
+                },
+                "missing"
+              ]
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "value": {
+                  "template": "{{params.query.end}}"
+                },
+                "type": "strict"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "start_date_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "start_date_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "timed",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.access.outputs.result.value.value.schedule.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "time"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "timed_yes",
+          "value": true,
+          "nextBlock": "due"
+        },
+        {
+          "uuid": "timed_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "due",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.access.outputs.result.value.value.schedule.due_at}}",
+          "processors": [
+            {
+              "processor": "datetime_normalize",
+              "param": {
+                "format": "local_date",
+                "timeZone": {
+                  "template": "{{params.query.timezone}}"
+                }
+              }
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ge",
+                "value": {
+                  "template": "{{params.query.start}}"
+                },
+                "type": "strict"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "due_yes",
+          "value": true,
+          "nextBlock": "start"
+        },
+        {
+          "uuid": "due_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "start",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.access.outputs.result.value.value.schedule.start_at}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                {
+                  "template": "{{blocks.access.outputs.result.value.value.schedule.due_at}}"
+                },
+                "missing"
+              ]
+            },
+            {
+              "processor": "datetime_normalize",
+              "param": {
+                "format": "local_date",
+                "timeZone": {
+                  "template": "{{params.query.timezone}}"
+                }
+              }
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "value": {
+                  "template": "{{params.query.end}}"
+                },
+                "type": "strict"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "start_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "start_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "value": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "object"
+          }
+        ]
+      }
+    },
+    "required": [
+      "value"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "live_no": {
+      "value": null
+    },
+    "open_no": {
+      "value": null
+    },
+    "due_date_no": {
+      "value": null
+    },
+    "start_date_no": {
+      "value": null
+    },
+    "timed_no": {
+      "value": null
+    },
+    "due_no": {
+      "value": null
+    },
+    "start_no": {
+      "value": null
+    },
+    "start_date_yes": {
+      "value": {
+        "acl": {
+          "template": "{{blocks.access.outputs.result.value.acl}}"
+        },
+        "value": {
+          "id": {
+            "template": "{{blocks.access.outputs.result.value.value.id}}"
+          },
+          "title": {
+            "template": "{{blocks.access.outputs.result.value.value.title}}"
+          },
+          "state": {
+            "template": "{{blocks.access.outputs.result.value.value.state}}"
+          },
+          "schedule": {
+            "template": "{{blocks.access.outputs.result.value.value.schedule}}"
+          },
+          "version": {
+            "template": "{{blocks.access.outputs.result.value.value.version}}"
+          },
+          "route": {
+            "template": "/tasks/task/{{blocks.access.outputs.result.value.value.id}}"
+          },
+          "read_only": true
+        }
+      }
+    },
+    "start_yes": {
+      "value": {
+        "acl": {
+          "template": "{{blocks.access.outputs.result.value.acl}}"
+        },
+        "value": {
+          "id": {
+            "template": "{{blocks.access.outputs.result.value.value.id}}"
+          },
+          "title": {
+            "template": "{{blocks.access.outputs.result.value.value.title}}"
+          },
+          "state": {
+            "template": "{{blocks.access.outputs.result.value.value.state}}"
+          },
+          "schedule": {
+            "template": "{{blocks.access.outputs.result.value.value.schedule}}"
+          },
+          "version": {
+            "template": "{{blocks.access.outputs.result.value.value.version}}"
+          },
+          "route": {
+            "template": "/tasks/task/{{blocks.access.outputs.result.value.value.id}}"
+          },
+          "read_only": true
+        }
+      }
+    }
+  }
+}

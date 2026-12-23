@@ -1,0 +1,482 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__member_create",
+  "fragment": true,
+  "params": [
+    "input",
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "姓名，必填1–200码点",
+            "example": "示例文本",
+            "minLength": 1
+          },
+          "employee_no": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "工号",
+            "example": "示例文本"
+          },
+          "work_email": {
+            "type": "string",
+            "maxLength": 320,
+            "description": "工作邮箱",
+            "example": "demo@example.test"
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "可选联系手机号；不是登录绑定",
+            "example": "+8613800000000"
+          },
+          "job_title_code": {
+            "type": "string",
+            "maxLength": 64,
+            "description": "既有job_title.code；按当前租户解析，不接受内部ID",
+            "example": "示例文本"
+          },
+          "department_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "description": "授权部门",
+              "example": "10000000-0000-4000-8000-000000000001"
+            },
+            "maxItems": 50,
+            "description": "",
+            "uniqueItems": true
+          },
+          "primary_department_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "主部门，必须在department_ids中",
+            "example": "10000000-0000-4000-8000-000000000001"
+          }
+        },
+        "additionalProperties": false,
+        "description": "",
+        "required": [
+          "name",
+          "department_ids"
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "input",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_security_change",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "guard"
+    },
+    {
+      "uuid": "guard",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__require_member_permission",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "departments"
+    },
+    {
+      "uuid": "departments",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__contacts_appointments",
+        "params": {
+          "ids": {
+            "template": "{{params.input.department_ids}}"
+          },
+          "primary": {
+            "template": "{{params.input.primary_department_id}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  null,
+                  "missing"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "digest"
+    },
+    {
+      "uuid": "digest",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__request_digest",
+        "params": {
+          "request": {
+            "template": "{{params.input}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__idempotency_begin",
+        "params": {
+          "operation": "adminMemberCreate",
+          "target": "new",
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "hash": {
+            "template": "{{blocks.digest.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "replayed"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "apply"
+        }
+      ]
+    },
+    {
+      "uuid": "replayed",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__member_replay",
+        "params": {
+          "receipt": {
+            "template": "{{blocks.receipt.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "apply",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__contacts_member_create",
+        "params": {
+          "input": {
+            "template": "{{params.input}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "public"
+    },
+    {
+      "uuid": "public",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__contacts_member_public",
+        "params": {
+          "row": {
+            "template": "{{blocks.apply.outputs.result.row}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "owner_audit"
+    },
+    {
+      "uuid": "owner_audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_management",
+        "params": {
+          "action": "organization.member.created",
+          "kind": "member",
+          "id": {
+            "template": "{{blocks.apply.outputs.result.row.public_id}}"
+          },
+          "changes": {
+            "version": {
+              "template": "{{blocks.public.outputs.result.data.version}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_management",
+        "params": {
+          "event": "organization.member.changed",
+          "kind": "member",
+          "id": {
+            "template": "{{blocks.apply.outputs.result.row.public_id}}"
+          },
+          "payload": {
+            "member_id": {
+              "template": "{{blocks.apply.outputs.result.row.public_id}}"
+            },
+            "reason": "create",
+            "version": {
+              "template": "{{blocks.public.outputs.result.data.version}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_management",
+        "params": {
+          "action": "contacts.member.create",
+          "kind": "member",
+          "id": {
+            "template": "{{blocks.apply.outputs.result.row.public_id}}"
+          },
+          "changes": {
+            "version": {
+              "template": "{{blocks.public.outputs.result.data.version}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__idempotency_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "operation": "adminMemberCreate",
+          "target": "new",
+          "hash": {
+            "template": "{{blocks.digest.outputs.result.hash}}"
+          },
+          "result_ref": {
+            "template": "{{blocks.apply.outputs.result.row.public_id}}"
+          },
+          "data": {
+            "template": "{{blocks.public.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "replayed": {
+      "data": {
+        "template": "{{blocks.replayed.outputs.result.data}}"
+      }
+    },
+    "finish": {
+      "data": {
+        "template": "{{blocks.public.outputs.result.data}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "object",
+        "properties": {
+          "identity": {
+            "type": "object",
+            "properties": {
+              "tenant_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "来源租户公开ID",
+                "example": "10000000-0000-4000-8000-000000000001"
+              },
+              "member_id": {
+                "type": "string",
+                "maxLength": 100,
+                "description": "来源租户内不透明成员公开ID",
+                "example": "member-a1"
+              }
+            },
+            "additionalProperties": false,
+            "description": "",
+            "required": [
+              "tenant_id",
+              "member_id"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "姓名",
+            "example": "示例文本"
+          },
+          "employee_no": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "租户内工号",
+            "example": "示例文本"
+          },
+          "work_email": {
+            "type": "string",
+            "maxLength": 320,
+            "description": "工作邮箱",
+            "example": "demo@example.test"
+          },
+          "phone_display": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "按权限展示",
+            "example": "示例文本"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "active",
+              "frozen",
+              "disabled"
+            ],
+            "description": "账号状态",
+            "example": "pending"
+          },
+          "employment_status": {
+            "type": "string",
+            "enum": [
+              "prehire",
+              "active",
+              "leave",
+              "departed"
+            ],
+            "description": "人员状态",
+            "example": "prehire"
+          },
+          "department_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid",
+              "description": "部门ID",
+              "example": "10000000-0000-4000-8000-000000000001"
+            },
+            "maxItems": 100,
+            "description": ""
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "版本",
+            "example": 1
+          }
+        },
+        "additionalProperties": false,
+        "description": "",
+        "required": [
+          "identity",
+          "name",
+          "status",
+          "employment_status",
+          "department_ids",
+          "version"
+        ]
+      }
+    },
+    "required": [
+      "data"
+    ],
+    "additionalProperties": false
+  }
+}

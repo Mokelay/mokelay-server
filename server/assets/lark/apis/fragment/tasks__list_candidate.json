@@ -1,0 +1,520 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__list_candidate",
+  "fragment": true,
+  "params": [
+    "list_id",
+    "command"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "list_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "command": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "search": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "category": {
+            "enum": [
+              "all",
+              "created",
+              "joined",
+              "archived"
+            ]
+          }
+        },
+        "required": [
+          "limit",
+          "cursor",
+          "search",
+          "category"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "list_id",
+      "command"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "facts"
+    },
+    {
+      "uuid": "facts",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_task_list_facts",
+        "args": [
+          {
+            "template": "{{params.list_id}}"
+          }
+        ],
+        "mode": "read",
+        "fields": [
+          "list_id",
+          "public_id",
+          "tenant_id",
+          "tenant_public_id",
+          "owner_member_id",
+          "owner_public_id",
+          "owner_status",
+          "actor_owner",
+          "actor_editor",
+          "actor_viewer"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "present"
+    },
+    {
+      "uuid": "present",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.facts.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "present_yes",
+          "value": true,
+          "nextBlock": "creator"
+        },
+        {
+          "uuid": "present_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "creator",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.facts.outputs.data.actor_owner}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "1"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "creator_yes",
+          "value": true,
+          "nextBlock": "owned"
+        },
+        {
+          "uuid": "creator_no",
+          "value": false,
+          "nextBlock": "invited"
+        }
+      ]
+    },
+    {
+      "uuid": "owned",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.command.category}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "joined"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "owned_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "owned_no",
+          "value": false,
+          "nextBlock": "cross"
+        }
+      ]
+    },
+    {
+      "uuid": "invited",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.command.category}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "created"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "invited_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "invited_no",
+          "value": false,
+          "nextBlock": "cross"
+        }
+      ]
+    },
+    {
+      "uuid": "cross",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__list_cross",
+        "params": {
+          "list_id": {
+            "template": "{{params.list_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "eligible"
+    },
+    {
+      "uuid": "eligible",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.cross.outputs.result.allowed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "eligible_yes",
+          "value": true,
+          "nextBlock": "access"
+        },
+        {
+          "uuid": "eligible_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "access",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__list_access",
+        "params": {
+          "list_id": {
+            "template": "{{params.list_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "matched"
+    },
+    {
+      "uuid": "matched",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__list_query_row",
+        "params": {
+          "access": {
+            "template": "{{blocks.access.outputs.result}}"
+          },
+          "command": {
+            "template": "{{params.command}}"
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "tasks__list_subject",
+          "params": {
+            "list_id": {
+              "template": "{{params.list_id}}"
+            },
+            "subject": "owner"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "include": {
+        "type": "boolean"
+      },
+      "value": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "owner_tenant_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 1000
+              },
+              "owner": {
+                "type": "object",
+                "properties": {
+                  "tenant_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "member_id": {
+                    "type": "string",
+                    "maxLength": 100
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "tenant_id",
+                  "member_id"
+                ]
+              },
+              "archived": {
+                "type": "boolean"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "acl_version": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "capabilities": {
+                "type": "object",
+                "properties": {
+                  "can_read": {
+                    "type": "boolean"
+                  },
+                  "can_comment": {
+                    "type": "boolean"
+                  },
+                  "can_edit": {
+                    "type": "boolean"
+                  },
+                  "can_complete": {
+                    "type": "boolean"
+                  },
+                  "can_delete": {
+                    "type": "boolean"
+                  },
+                  "can_share": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "can_read",
+                  "can_comment",
+                  "can_edit",
+                  "can_complete",
+                  "can_delete",
+                  "can_share"
+                ]
+              },
+              "groups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "name": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "position": {
+                      "type": "number"
+                    },
+                    "version": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "name",
+                    "position",
+                    "version"
+                  ]
+                },
+                "maxItems": 100
+              },
+              "dependencies": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "list_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "predecessor_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "successor_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "lag_days": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 365
+                    },
+                    "version": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "list_id",
+                    "predecessor_id",
+                    "successor_id",
+                    "lag_days",
+                    "version"
+                  ]
+                },
+                "maxItems": 100
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "owner_tenant_id",
+              "name",
+              "description",
+              "owner",
+              "archived",
+              "version",
+              "acl_version",
+              "capabilities"
+            ]
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "include",
+      "value"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "present_no": {
+      "include": false,
+      "value": null
+    },
+    "owned_yes": {
+      "include": false,
+      "value": null
+    },
+    "invited_yes": {
+      "include": false,
+      "value": null
+    },
+    "eligible_no": {
+      "include": false,
+      "value": null
+    },
+    "matched": {
+      "include": {
+        "template": "{{blocks.matched.outputs.result.include}}"
+      },
+      "value": {
+        "template": "{{blocks.matched.outputs.result.value}}"
+      }
+    }
+  }
+}

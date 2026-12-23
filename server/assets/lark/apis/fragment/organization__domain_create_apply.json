@@ -1,0 +1,356 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__domain_create_apply",
+  "fragment": true,
+  "params": [
+    "input",
+    {
+      "key": "version"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "企业域名",
+            "maxLength": 255,
+            "minLength": 3
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "login",
+              "email",
+              "custom_host"
+            ]
+          }
+        },
+        "required": [
+          "domain",
+          "purpose"
+        ]
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "input",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "existing"
+    },
+    {
+      "uuid": "existing",
+      "functionName": "count",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_domain",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "domain",
+            "fieldValue": {
+              "template": "{{params.input.domain}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "purpose",
+            "fieldValue": {
+              "template": "{{params.input.purpose}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "total"
+      ],
+      "nextBlock": "unique"
+    },
+    {
+      "uuid": "unique",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.existing.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 0
+              }
+            }
+          ]
+        },
+        "code": "DOMAIN_ALREADY_EXISTS"
+      },
+      "outputs": [],
+      "nextBlock": "uuid"
+    },
+    {
+      "uuid": "uuid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "challenge"
+    },
+    {
+      "uuid": "challenge",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__domain_challenge",
+        "params": {
+          "row": {
+            "public_id": {
+              "template": "{{blocks.uuid.outputs.value}}"
+            },
+            "domain": {
+              "template": "{{params.input.domain}}"
+            },
+            "purpose": {
+              "template": "{{params.input.purpose}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "create"
+    },
+    {
+      "uuid": "create",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_domain",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "domain": {
+            "template": "{{params.input.domain}}"
+          },
+          "purpose": {
+            "template": "{{params.input.purpose}}"
+          },
+          "verification_token": {
+            "template": "{{blocks.challenge.outputs.result.token}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "verification_status": "pending"
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "row",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_domain",
+        "fields": [
+          "id",
+          "public_id",
+          "domain",
+          "purpose",
+          "verification_token",
+          "verification_status",
+          "verified_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{blocks.uuid.outputs.value}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "public"
+    },
+    {
+      "uuid": "public",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__domain_public",
+        "params": {
+          "row": {
+            "template": "{{blocks.row.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_management",
+        "params": {
+          "action": "organization.domain.created",
+          "kind": "tenant_domain",
+          "id": {
+            "template": "{{blocks.row.outputs.data.public_id}}"
+          },
+          "changes": {
+            "domain": {
+              "template": "{{blocks.row.outputs.data.domain}}"
+            },
+            "purpose": {
+              "template": "{{blocks.row.outputs.data.purpose}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_management",
+        "params": {
+          "event": "organization.domain.created",
+          "kind": "tenant_domain",
+          "id": {
+            "template": "{{blocks.row.outputs.data.public_id}}"
+          },
+          "payload": {
+            "domain_id": {
+              "template": "{{blocks.row.outputs.data.public_id}}"
+            },
+            "domain": {
+              "template": "{{blocks.row.outputs.data.domain}}"
+            },
+            "purpose": {
+              "template": "{{blocks.row.outputs.data.purpose}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "template": "{{blocks.public.outputs.result}}"
+  },
+  "resultSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "公开随机UUID，不暴露数据库自增主键"
+      },
+      "domain": {
+        "type": "string",
+        "description": "小写域名",
+        "maxLength": 255,
+        "minLength": 1
+      },
+      "purpose": {
+        "type": "string",
+        "enum": [
+          "login",
+          "email",
+          "custom_host"
+        ]
+      },
+      "verification_status": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "verified",
+          "failed"
+        ]
+      },
+      "txt_record_hint": {
+        "type": "string",
+        "description": "DNS TXT记录名与值说明",
+        "maxLength": 300
+      },
+      "verified_at": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "id",
+      "domain",
+      "purpose",
+      "verification_status",
+      "txt_record_hint",
+      "verified_at",
+      "version"
+    ]
+  }
+}

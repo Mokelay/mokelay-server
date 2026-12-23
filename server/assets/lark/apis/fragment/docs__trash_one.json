@@ -1,0 +1,276 @@
+{
+  "schemaVersion": 2,
+  "module": "docs",
+  "uuid": "docs__trash_one",
+  "fragment": true,
+  "params": [
+    "entry",
+    "at",
+    "batch"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "entry": {
+        "type": "object"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "batch": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "entry",
+      "at",
+      "batch"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "save"
+    },
+    {
+      "uuid": "save",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_resource",
+        "fields": {
+          "state": "trashed",
+          "trashed_at": {
+            "template": "{{params.at}}"
+          },
+          "trash_batch": {
+            "template": "{{params.batch}}"
+          },
+          "original_parent_id": {
+            "template": "{{params.entry.resource.parent_id}}"
+          },
+          "purge_after": {
+            "template": "{{params.at}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": {
+                  "offsetSeconds": 2592000,
+                  "precision": "microsecond"
+                }
+              }
+            ]
+          },
+          "updated_at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.entry.resource.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.entry.resource.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": "1"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "save_one"
+    },
+    {
+      "uuid": "save_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.save.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "tickets"
+    },
+    {
+      "uuid": "tickets",
+      "functionName": "delete",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_ticket",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "resource_id",
+            "fieldValue": {
+              "template": "{{params.entry.resource.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "index"
+    },
+    {
+      "uuid": "index",
+      "functionName": "delete",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_search",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "resource_id",
+            "fieldValue": {
+              "template": "{{params.entry.resource.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "managed"
+    },
+    {
+      "uuid": "managed",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__docs_managed_trash",
+        "params": {
+          "id": {
+            "template": "{{params.entry.resource.managed_resource_id}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_doc_tree",
+        "params": {
+          "action": "docTrash",
+          "id": {
+            "template": "{{params.entry.resource.public_id}}"
+          },
+          "changes": {
+            "id": {
+              "template": "{{params.entry.resource.public_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__record_event",
+        "params": {
+          "resource_id": {
+            "template": "{{params.entry.resource.id}}"
+          },
+          "type": "docTrash",
+          "version": {
+            "template": "{{params.entry.resource.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "addend": "1",
+                  "representation": "int64"
+                }
+              }
+            ]
+          },
+          "payload": {
+            "id": {
+              "template": "{{params.entry.resource.public_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "allowed": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "allowed"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "allowed": true
+  }
+}

@@ -1,0 +1,339 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__notification_preferences_update_apply",
+  "fragment": true,
+  "params": [
+    "input"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "starred_notifications": {
+            "type": "boolean",
+            "description": "星标通知",
+            "default": true,
+            "example": true
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "当前读取版本；新建个人状态可为0",
+            "example": 1
+          }
+        },
+        "additionalProperties": false,
+        "description": "",
+        "required": [
+          "starred_notifications",
+          "expected_version"
+        ]
+      }
+    },
+    "required": [
+      "input"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "cas"
+    },
+    {
+      "uuid": "cas",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__preferences_cas",
+        "params": {
+          "version": {
+            "template": "{{params.input.expected_version}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.cas.outputs.result.row}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "exists_yes",
+          "value": true,
+          "nextBlock": "update"
+        },
+        {
+          "uuid": "exists_no",
+          "value": false,
+          "nextBlock": "uuid"
+        }
+      ]
+    },
+    {
+      "uuid": "update",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_preferences",
+        "fields": {
+          "starred_notifications": {
+            "template": "{{params.input.starred_notifications}}"
+          },
+          "row_version": {
+            "template": "{{blocks.cas.outputs.result.row.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "updated_at": {
+            "template": "{{now}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.cas.outputs.result.row.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "changed"
+    },
+    {
+      "uuid": "changed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.update.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "uuid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "create"
+    },
+    {
+      "uuid": "create",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_preferences",
+        "idField": "public_id",
+        "fields": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "member_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "public_id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "starred_notifications": {
+            "template": "{{params.input.starred_notifications}}"
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "row",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__preferences_row",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "public"
+    },
+    {
+      "uuid": "public",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__preferences_public",
+        "params": {
+          "row": {
+            "template": "{{blocks.row.outputs.result.row}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "actor"
+    },
+    {
+      "uuid": "actor",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__actor_public",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_management",
+        "params": {
+          "action": "contacts.preferences.updated",
+          "kind": "member",
+          "id": {
+            "template": "{{blocks.row.outputs.result.row.public_id}}"
+          },
+          "changes": {
+            "version": {
+              "template": "{{blocks.public.outputs.result.version}}"
+            },
+            "fields": [
+              "starred_notifications"
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_management",
+        "params": {
+          "event": "contacts.preferences.changed",
+          "kind": "member",
+          "id": {
+            "template": "{{blocks.row.outputs.result.row.public_id}}"
+          },
+          "payload": {
+            "tenant_id": {
+              "template": "{{blocks.actor.outputs.result.tenant_id}}"
+            },
+            "owner_member_id": {
+              "template": "{{blocks.actor.outputs.result.member_id}}"
+            },
+            "resource_version": {
+              "template": "{{blocks.public.outputs.result.version}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "starred_notifications": {
+      "template": "{{blocks.public.outputs.result.starred_notifications}}"
+    },
+    "version": {
+      "template": "{{blocks.public.outputs.result.version}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "starred_notifications": {
+        "type": "boolean",
+        "description": "重要通知开关",
+        "default": true,
+        "example": true
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647,
+        "description": "版本",
+        "example": 1
+      }
+    },
+    "additionalProperties": false,
+    "description": "",
+    "required": [
+      "starred_notifications",
+      "version"
+    ]
+  }
+}

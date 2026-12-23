@@ -1,0 +1,989 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__card_worker_commit",
+  "fragment": true,
+  "params": [
+    "payload",
+    "prepared"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "delivery_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "event_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "enum": [
+              "calendar",
+              "event"
+            ]
+          },
+          "resource_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "actor_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "bot_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "generation": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "original_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "delivery_id",
+          "event_id",
+          "kind",
+          "resource_id",
+          "conversation_id",
+          "actor_id",
+          "bot_id",
+          "generation",
+          "original_key"
+        ],
+        "additionalProperties": false
+      },
+      "prepared": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "enum": [
+                  "retry",
+                  "accepted",
+                  "cancelled",
+                  "stale"
+                ]
+              },
+              "delivery_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "state",
+              "delivery_id"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload",
+      "prepared"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "job": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "const": "success"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "const": "retry"
+              },
+              "code": {
+                "const": "CARD_DELIVERY_UNAVAILABLE"
+              },
+              "delaySeconds": {
+                "const": 15
+              }
+            },
+            "required": [
+              "state",
+              "code",
+              "delaySeconds"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "required": [
+      "job"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "commit"
+    },
+    {
+      "uuid": "commit",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{job.phase}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "commit"
+              }
+            }
+          ]
+        },
+        "code": "CARD_JOB_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "same"
+    },
+    {
+      "uuid": "same",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.prepared.result.delivery_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.payload.delivery_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "CARD_JOB_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "claim"
+    },
+    {
+      "uuid": "claim",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__calendar_card_lease",
+        "params": {
+          "payload": {
+            "template": "{{params.payload}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "delivery"
+    },
+    {
+      "uuid": "delivery",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_card_delivery",
+        "fields": [
+          "id",
+          "event_id",
+          "calendar_id",
+          "conversation_id",
+          "row_version",
+          "attempts",
+          "state",
+          "original_key"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.delivery_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_key",
+            "fieldValue": {
+              "template": "{{params.payload.event_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "delivery_found"
+    },
+    {
+      "uuid": "delivery_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.delivery.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "CARD_JOB_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "original"
+    },
+    {
+      "uuid": "original",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.payload.original_key}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.delivery.outputs.data.original_key}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "CARD_JOB_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "pending"
+    },
+    {
+      "uuid": "pending",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.delivery.outputs.data.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "pending"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "pending_yes",
+          "value": true,
+          "nextBlock": "generation"
+        },
+        {
+          "uuid": "pending_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "generation",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.delivery.outputs.data.row_version}}",
+          "processors": [
+            {
+              "processor": "integer_add",
+              "param": 0
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.payload.generation}}",
+                  "processors": [
+                    {
+                      "processor": "integer_add",
+                      "param": 0
+                    },
+                    {
+                      "processor": "integer_add",
+                      "param": {
+                        "template": "{{blocks.delivery.outputs.data.attempts}}",
+                        "processors": [
+                          {
+                            "processor": "integer_add",
+                            "param": 0
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "generation_yes",
+          "value": true,
+          "nextBlock": "seen"
+        },
+        {
+          "uuid": "generation_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "seen",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__calendar_card_seen",
+        "params": {
+          "event_id": {
+            "template": "{{params.payload.event_id}}"
+          },
+          "conversation_pk": {
+            "template": "{{blocks.delivery.outputs.data.conversation_id}}"
+          },
+          "bot_id": {
+            "template": "{{params.payload.bot_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "accepted"
+    },
+    {
+      "uuid": "accepted",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.seen.outputs.result.id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "accepted_yes",
+          "value": true,
+          "nextBlock": "sent"
+        },
+        {
+          "uuid": "accepted_no",
+          "value": false,
+          "nextBlock": "cancel"
+        }
+      ]
+    },
+    {
+      "uuid": "sent",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_card_delivery",
+        "fields": {
+          "state": "sent",
+          "row_version": {
+            "template": "{{blocks.delivery.outputs.data.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "attempts": {
+            "template": "{{blocks.delivery.outputs.data.attempts}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 0
+              },
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          },
+          "updated_at": {
+            "template": "{{blocks.claim.outputs.result.at}}"
+          },
+          "message_id": {
+            "template": "{{blocks.seen.outputs.result.id}}"
+          },
+          "retry_after": null
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.delivery_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_key",
+            "fieldValue": {
+              "template": "{{params.payload.event_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "pending",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.delivery.outputs.data.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "sent_one"
+    },
+    {
+      "uuid": "sent_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.sent.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "cancel",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.prepared.result.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "cancelled"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "cancel_yes",
+          "value": true,
+          "nextBlock": "cancelled"
+        },
+        {
+          "uuid": "cancel_no",
+          "value": false,
+          "nextBlock": "limit"
+        }
+      ]
+    },
+    {
+      "uuid": "cancelled",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_card_delivery",
+        "fields": {
+          "state": "cancelled",
+          "row_version": {
+            "template": "{{blocks.delivery.outputs.data.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "attempts": {
+            "template": "{{blocks.delivery.outputs.data.attempts}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 0
+              },
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          },
+          "updated_at": {
+            "template": "{{blocks.claim.outputs.result.at}}"
+          },
+          "retry_after": null,
+          "failure_code": "FORBIDDEN"
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.delivery_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_key",
+            "fieldValue": {
+              "template": "{{params.payload.event_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "pending",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.delivery.outputs.data.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "cancelled_one"
+    },
+    {
+      "uuid": "cancelled_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.cancelled.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "limit",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{job.attempt}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ge",
+                "type": "strict",
+                "value": 5
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "limit_yes",
+          "value": true,
+          "nextBlock": "dead"
+        },
+        {
+          "uuid": "limit_no",
+          "value": false,
+          "nextBlock": "retry"
+        }
+      ]
+    },
+    {
+      "uuid": "dead",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_card_delivery",
+        "fields": {
+          "state": "failed",
+          "row_version": {
+            "template": "{{blocks.delivery.outputs.data.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "attempts": {
+            "template": "{{blocks.delivery.outputs.data.attempts}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 0
+              },
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          },
+          "updated_at": {
+            "template": "{{blocks.claim.outputs.result.at}}"
+          },
+          "retry_after": null,
+          "failure_code": "ADAPTER_UNAVAILABLE"
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.delivery_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_key",
+            "fieldValue": {
+              "template": "{{params.payload.event_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "pending",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.delivery.outputs.data.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "dead_one"
+    },
+    {
+      "uuid": "dead_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.dead.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "retry",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_card_delivery",
+        "fields": {
+          "state": "pending",
+          "row_version": {
+            "template": "{{blocks.delivery.outputs.data.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "attempts": {
+            "template": "{{blocks.delivery.outputs.data.attempts}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 0
+              },
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          },
+          "updated_at": {
+            "template": "{{blocks.claim.outputs.result.at}}"
+          },
+          "retry_after": {
+            "template": "{{blocks.claim.outputs.result.at}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": {
+                  "offsetSeconds": 15
+                }
+              }
+            ]
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.delivery_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_key",
+            "fieldValue": {
+              "template": "{{params.payload.event_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "pending",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.delivery.outputs.data.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "retry_one"
+    },
+    {
+      "uuid": "retry_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.retry.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "pending_no": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "generation_no": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "sent_one": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "cancelled_one": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "retry_one": {
+      "job": {
+        "state": "retry",
+        "code": "CARD_DELIVERY_UNAVAILABLE",
+        "delaySeconds": 15
+      }
+    },
+    "dead_one": {
+      "job": {
+        "state": "retry",
+        "code": "CARD_DELIVERY_UNAVAILABLE",
+        "delaySeconds": 15
+      }
+    }
+  }
+}

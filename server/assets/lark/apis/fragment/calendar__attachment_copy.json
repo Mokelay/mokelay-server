@@ -1,0 +1,380 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__attachment_copy",
+  "fragment": true,
+  "params": [
+    "source_event_id",
+    "target_event_id",
+    "source_attachment_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "source_event_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "target_event_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "source_attachment_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "source_event_id",
+      "target_event_id",
+      "source_attachment_id"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "version": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "id",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "source"
+    },
+    {
+      "uuid": "source",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__event_access",
+        "params": {
+          "event_id": {
+            "template": "{{params.source_event_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "file"
+    },
+    {
+      "uuid": "file",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__attachment_public",
+        "params": {
+          "event_id": {
+            "template": "{{params.source_event_id}}"
+          },
+          "event_pk": {
+            "template": "{{blocks.source.outputs.result.id}}"
+          },
+          "id": {
+            "template": "{{params.source_attachment_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "proof"
+    },
+    {
+      "uuid": "proof",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__files_read_authorize",
+        "params": {
+          "object_id": {
+            "template": "{{blocks.file.outputs.result.object_id}}"
+          },
+          "resource_kind": "calendar",
+          "resource_id": {
+            "template": "{{params.source_event_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "binding"
+    },
+    {
+      "uuid": "binding",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.proof.outputs.result.binding.bindingPublicId}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.source_attachment_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "EVENT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "access"
+    },
+    {
+      "uuid": "access",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__event_access",
+        "params": {
+          "event_id": {
+            "template": "{{params.target_event_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "editing"
+    },
+    {
+      "uuid": "editing",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.can_edit}}"
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "same"
+    },
+    {
+      "uuid": "same",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.source.outputs.result.tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.access.outputs.result.tenant_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "save"
+    },
+    {
+      "uuid": "save",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__attachment_copy_owned",
+        "params": {
+          "event_id": {
+            "template": "{{params.target_event_id}}"
+          },
+          "event_pk": {
+            "template": "{{blocks.access.outputs.result.id}}"
+          },
+          "source_id": {
+            "template": "{{params.source_event_id}}"
+          },
+          "binding_id": {
+            "template": "{{params.source_attachment_id}}"
+          },
+          "object_id": {
+            "template": "{{blocks.file.outputs.result.object_id}}"
+          },
+          "version": {
+            "template": "{{blocks.access.outputs.result.row_version}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "calendar__files_read_subject",
+          "params": {
+            "target_id": {
+              "template": "{{params.target_event_id}}"
+            },
+            "subject": "owner"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "changed"
+    },
+    {
+      "uuid": "changed",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.save.outputs.result.changed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "changed_yes",
+          "value": true,
+          "nextBlock": "activity"
+        },
+        {
+          "uuid": "changed_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "activity",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__record_subject_change",
+        "params": {
+          "event_id": {
+            "template": "{{blocks.access.outputs.result.id}}"
+          },
+          "calendar_id": {
+            "template": "{{blocks.access.outputs.result.calendar_id}}"
+          },
+          "action": "attachmentBind",
+          "id": {
+            "template": "{{blocks.save.outputs.result.id}}"
+          },
+          "version": {
+            "template": "{{blocks.access.outputs.result.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              },
+              {
+                "processor": "integer_add",
+                "param": 0
+              }
+            ]
+          },
+          "changes": {
+            "event_id": {
+              "template": "{{params.target_event_id}}"
+            }
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "calendar__event_subject",
+          "params": {
+            "event_id": {
+              "template": "{{params.target_event_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "changed_no": {
+      "id": {
+        "template": "{{blocks.save.outputs.result.id}}"
+      },
+      "version": {
+        "template": "{{blocks.access.outputs.result.row_version}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      }
+    },
+    "activity": {
+      "id": {
+        "template": "{{blocks.save.outputs.result.id}}"
+      },
+      "version": {
+        "template": "{{blocks.access.outputs.result.row_version}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": {
+              "representation": "int64",
+              "addend": "1"
+            }
+          },
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      }
+    }
+  }
+}

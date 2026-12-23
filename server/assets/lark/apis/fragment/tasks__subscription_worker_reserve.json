@@ -1,0 +1,338 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__subscription_worker_reserve",
+  "fragment": true,
+  "params": [
+    "payload"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "list_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "delivery_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "actor_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "bot_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "generation": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "cycle": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "due_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "event_id": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "subscription_id",
+          "list_id",
+          "conversation_id",
+          "delivery_id",
+          "actor_id",
+          "bot_id",
+          "generation",
+          "cycle",
+          "due_at",
+          "event_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "reserved": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "reserved"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "phase"
+    },
+    {
+      "uuid": "phase",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{job.phase}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "reserve"
+              }
+            }
+          ]
+        },
+        "code": "SUBSCRIPTION_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "lease"
+    },
+    {
+      "uuid": "lease",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__subscription_lease",
+        "params": {
+          "payload": {
+            "template": "{{params.payload}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "rule"
+    },
+    {
+      "uuid": "rule",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_subscription",
+        "fields": [
+          "id",
+          "public_id",
+          "list_id",
+          "conversation_id",
+          "subscriber_member_id",
+          "frequency",
+          "weekday",
+          "local_time",
+          "timezone",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.subscription_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.payload.generation}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "active",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "subscriber_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "subscriber_member_id",
+            "fieldValue": {
+              "template": "{{params.payload.actor_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "current",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.rule.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "current_yes",
+          "value": true,
+          "nextBlock": "list"
+        },
+        {
+          "uuid": "current_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "list",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_list",
+        "fields": [
+          "id",
+          "owner_member_id",
+          "deleted_at",
+          "archived_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.list_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.rule.outputs.data.list_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "list_found"
+    },
+    {
+      "uuid": "list_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.list.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "SUBSCRIPTION_STALE"
+      },
+      "outputs": [],
+      "nextBlock": "hold"
+    },
+    {
+      "uuid": "hold",
+      "functionName": "upsert",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_card_delivery",
+        "idField": "public_id",
+        "fields": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "list_id": {
+            "template": "{{blocks.rule.outputs.data.list_id}}"
+          },
+          "conversation_id": {
+            "template": "{{blocks.rule.outputs.data.conversation_id}}"
+          },
+          "event_key": {
+            "template": "{{params.payload.event_id}}"
+          },
+          "public_id": {
+            "template": "{{params.payload.delivery_id}}"
+          },
+          "state": "pending"
+        },
+        "conflictFields": [
+          "conversation_id",
+          "event_key"
+        ],
+        "conflictAction": "doNothing"
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "current_no": {
+      "reserved": false
+    },
+    "hold": {
+      "reserved": true
+    }
+  }
+}

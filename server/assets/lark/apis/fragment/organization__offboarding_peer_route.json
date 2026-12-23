@@ -1,0 +1,355 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__offboarding_peer_route",
+  "fragment": true,
+  "params": [
+    "payload"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "offboarding_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "generation": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "module": {
+            "enum": [
+              "docs",
+              "tasks",
+              "calendar"
+            ]
+          }
+        },
+        "required": [
+          "offboarding_id",
+          "generation",
+          "module"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "worker"
+    },
+    {
+      "uuid": "worker",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{job.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "organization.offboarding_peer"
+              }
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "identity_phase"
+    },
+    {
+      "uuid": "identity_phase",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{job.phase}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "identity"
+              }
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "plan"
+    },
+    {
+      "uuid": "plan",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__offboarding_peer_plan",
+        "params": {
+          "payload": {
+            "template": "{{params.payload}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "valid"
+    },
+    {
+      "uuid": "valid",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.plan.outputs.result.valid}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "valid_yes",
+          "value": true,
+          "nextBlock": "tenants"
+        },
+        {
+          "uuid": "valid_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "tenants",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_offboarding_peer_lock_tenants",
+        "args": [
+          {
+            "template": "{{params.payload.offboarding_id}}"
+          },
+          {
+            "template": "{{job.publicId}}"
+          }
+        ],
+        "fields": [
+          "tenant_id"
+        ],
+        "limit": 513
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "bounded"
+    },
+    {
+      "uuid": "bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.tenants.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 512
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "nonempty"
+    },
+    {
+      "uuid": "nonempty",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.tenants.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ge",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "locks"
+    },
+    {
+      "uuid": "locks",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.tenants.outputs.datas}}"
+        },
+        "fragmentUuid": "organization__lock_security_change",
+        "params": {
+          "tenant_id": {
+            "template": "{{iteration.item.tenant_id}}"
+          }
+        },
+        "maxItems": 512
+      },
+      "nodes": [
+        {
+          "uuid": "locks_done",
+          "value": "done",
+          "nextBlock": "proof"
+        }
+      ]
+    },
+    {
+      "uuid": "proof",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__offboarding_peer_proof",
+        "params": {
+          "payload": {
+            "template": "{{params.payload}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "same_tenant"
+    },
+    {
+      "uuid": "same_tenant",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.proof.outputs.result.tenantId}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.plan.outputs.result.tenantId}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "confirmed"
+    },
+    {
+      "uuid": "confirmed",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_offboarding_peer_lock_tenants",
+        "args": [
+          {
+            "template": "{{params.payload.offboarding_id}}"
+          },
+          {
+            "template": "{{job.publicId}}"
+          }
+        ],
+        "fields": [
+          "tenant_id"
+        ],
+        "limit": 513
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "same_locks"
+    },
+    {
+      "uuid": "same_locks",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.tenants.outputs.datas}}",
+          "processors": [
+            "canonical_json",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.confirmed.outputs.datas}}",
+                  "processors": [
+                    "canonical_json"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "valid_no": {
+      "tenantId": null,
+      "scope": {}
+    },
+    "same_locks": {
+      "tenantId": {
+        "template": "{{blocks.proof.outputs.result.tenantId}}"
+      },
+      "scope": {
+        "template": "{{blocks.proof.outputs.result.scope}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "tenantId": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "scope": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "tenantId",
+      "scope"
+    ],
+    "additionalProperties": false
+  }
+}

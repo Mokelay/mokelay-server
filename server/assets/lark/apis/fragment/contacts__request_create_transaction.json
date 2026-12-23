@@ -1,0 +1,498 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__request_create_transaction",
+  "fragment": true,
+  "params": [
+    {
+      "key": "input"
+    },
+    {
+      "key": "key"
+    },
+    {
+      "key": "hash"
+    },
+    {
+      "key": "target_key"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "object",
+            "properties": {
+              "tenant_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "来源租户公开ID",
+                "example": "10000000-0000-4000-8000-000000000001"
+              },
+              "member_id": {
+                "type": "string",
+                "maxLength": 100,
+                "description": "来源租户内不透明成员公开ID",
+                "example": "member-a1"
+              }
+            },
+            "additionalProperties": false,
+            "description": "",
+            "required": [
+              "tenant_id",
+              "member_id"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "验证消息",
+            "example": "",
+            "default": ""
+          },
+          "discovery_proof": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "精确发现返回的5分钟证明；与share_token二选一",
+            "example": "demo-proof"
+          },
+          "share_token": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "有效分享秘密；与discovery_proof二选一",
+            "example": "示例文本"
+          }
+        },
+        "additionalProperties": false,
+        "description": "",
+        "required": [
+          "target"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "discovery_proof"
+            ],
+            "not": {
+              "required": [
+                "share_token"
+              ]
+            }
+          },
+          {
+            "required": [
+              "share_token"
+            ],
+            "not": {
+              "required": [
+                "discovery_proof"
+              ]
+            }
+          }
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 128
+      },
+      "hash": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "target_key": {
+        "type": "string",
+        "maxLength": 160
+      }
+    },
+    "required": [
+      "input",
+      "key",
+      "hash",
+      "target_key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "candidate"
+    },
+    {
+      "uuid": "candidate",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__request_authority",
+        "params": {
+          "input": {
+            "template": "{{params.input}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "keys"
+    },
+    {
+      "uuid": "keys",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__request_pair_keys",
+        "params": {
+          "facts": {
+            "template": "{{blocks.candidate.outputs.result.facts}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "tenants"
+    },
+    {
+      "uuid": "tenants",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__request_tenants",
+        "params": {
+          "keys": [
+            {
+              "template": "{{identity.tenantId}}"
+            },
+            {
+              "template": "{{blocks.candidate.outputs.result.facts.tenant_id}}"
+            }
+          ]
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "locks"
+    },
+    {
+      "uuid": "locks",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.tenants.outputs.result.tenants}}"
+        },
+        "fragmentUuid": "contacts__request_authority_lock",
+        "params": {
+          "authority": {
+            "template": "{{blocks.candidate.outputs.result}}"
+          },
+          "tenant_id": {
+            "template": "{{iteration.item}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "locks_done",
+          "value": "done",
+          "nextBlock": "session"
+        }
+      ]
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "current",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__request_authority",
+        "params": {
+          "input": {
+            "template": "{{params.input}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "same"
+    },
+    {
+      "uuid": "same",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.current.outputs.result.facts}}",
+          "processors": [
+            "canonical_json",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": {
+                  "template": "{{blocks.candidate.outputs.result.facts}}",
+                  "processors": [
+                    "canonical_json"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "CONTACT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__idempotency_begin",
+        "params": {
+          "operation": "requestCreate",
+          "target": {
+            "template": "{{params.target_key}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "hash": {
+            "template": "{{params.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "policy"
+        }
+      ]
+    },
+    {
+      "uuid": "policy",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__request_authority_policy",
+        "params": {
+          "authority": {
+            "template": "{{blocks.current.outputs.result}}"
+          },
+          "target": {
+            "template": "{{params.input.target}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "apply"
+    },
+    {
+      "uuid": "apply",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__request_create_apply",
+        "params": {
+          "authority": {
+            "template": "{{blocks.current.outputs.result}}"
+          },
+          "message": {
+            "template": "{{params.input.message}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  "",
+                  "missing"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__idempotency_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "operation": "requestCreate",
+          "target": {
+            "template": "{{params.target_key}}"
+          },
+          "hash": {
+            "template": "{{params.hash}}"
+          },
+          "result_ref": {
+            "template": "{{blocks.apply.outputs.result.id}}"
+          },
+          "data": {
+            "template": "{{blocks.apply.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "replay_yes": {
+      "template": "{{blocks.receipt.outputs.result.data}}"
+    },
+    "finish": {
+      "template": "{{blocks.apply.outputs.result}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "申请公开ID",
+        "example": "10000000-0000-4000-8000-000000000001"
+      },
+      "sender": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "来源租户公开ID",
+            "example": "10000000-0000-4000-8000-000000000001"
+          },
+          "member_id": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "来源租户内不透明成员公开ID",
+            "example": "member-a1"
+          }
+        },
+        "additionalProperties": false,
+        "description": "",
+        "required": [
+          "tenant_id",
+          "member_id"
+        ]
+      },
+      "target": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "来源租户公开ID",
+            "example": "10000000-0000-4000-8000-000000000001"
+          },
+          "member_id": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "来源租户内不透明成员公开ID",
+            "example": "member-a1"
+          }
+        },
+        "additionalProperties": false,
+        "description": "",
+        "required": [
+          "tenant_id",
+          "member_id"
+        ]
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "accepted",
+          "rejected",
+          "withdrawn",
+          "invalidated"
+        ],
+        "description": "申请状态",
+        "example": "pending"
+      },
+      "message": {
+        "type": "string",
+        "maxLength": 200,
+        "description": "验证信息",
+        "example": ""
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647,
+        "description": "状态版本",
+        "example": 1
+      },
+      "created_at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "发起时间",
+        "example": "2026-11-20T08:00:00Z"
+      },
+      "decided_at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "终态时间，pending省略",
+        "example": "2026-11-20T08:00:00Z"
+      }
+    },
+    "additionalProperties": false,
+    "description": "",
+    "required": [
+      "id",
+      "sender",
+      "target",
+      "state",
+      "version",
+      "created_at"
+    ]
+  }
+}

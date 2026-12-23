@@ -1,0 +1,351 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__offboarding_peer_docs",
+  "fragment": true,
+  "params": [
+    "row",
+    "cursor"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "row": {
+        "type": "object"
+      },
+      "cursor": {
+        "type": "object",
+        "maxProperties": 8
+      }
+    },
+    "required": [
+      "row",
+      "cursor"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "waiting"
+    },
+    {
+      "uuid": "waiting",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.cursor.phase}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "external_wait"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "waiting_yes",
+          "value": true,
+          "nextBlock": "status"
+        },
+        {
+          "uuid": "waiting_no",
+          "value": false,
+          "nextBlock": "clock"
+        }
+      ]
+    },
+    {
+      "uuid": "status",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__offboarding_peer_status",
+        "params": {
+          "id": {
+            "template": "{{params.cursor.job_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.status.outputs.result.row}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "OFFBOARDING_PEER_FAILED"
+      },
+      "outputs": [],
+      "nextBlock": "state"
+    },
+    {
+      "uuid": "state",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.status.outputs.result.row.state}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "state_succeeded",
+          "value": "succeeded",
+          "nextBlock": "clock"
+        },
+        {
+          "uuid": "state_dead",
+          "value": "dead",
+          "nextBlock": "failed"
+        },
+        {
+          "uuid": "state_cancelled",
+          "value": "cancelled",
+          "nextBlock": "failed"
+        },
+        {
+          "uuid": "state_pending",
+          "value": "pending",
+          "nextBlock": null
+        },
+        {
+          "uuid": "state_running",
+          "value": "running",
+          "nextBlock": null
+        },
+        {
+          "uuid": "state_retry",
+          "value": "retry",
+          "nextBlock": null
+        },
+        {
+          "uuid": "state_default",
+          "type": "DEFAULT",
+          "nextBlock": "failed"
+        }
+      ]
+    },
+    {
+      "uuid": "failed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "OFFBOARDING_PEER_FAILED"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "member"
+    },
+    {
+      "uuid": "member",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.member",
+        "fields": [
+          "public_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.row.member_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "find"
+    },
+    {
+      "uuid": "find",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__offboarding_find_peer",
+        "params": {
+          "member_id": {
+            "template": "{{params.row.member_id}}"
+          },
+          "member_public_id": {
+            "template": "{{blocks.member.outputs.data.public_id}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "found"
+    },
+    {
+      "uuid": "found",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.find.outputs.result.row}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "found_yes",
+          "value": true,
+          "nextBlock": "parent"
+        },
+        {
+          "uuid": "found_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "parent",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__offboarding_peer_parent",
+        "params": {
+          "id": {
+            "template": "{{params.row.job_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "enqueue"
+    },
+    {
+      "uuid": "enqueue",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__offboarding_enqueue_peer",
+        "params": {
+          "payload": {
+            "offboarding_id": {
+              "template": "{{params.row.public_id}}"
+            },
+            "generation": {
+              "template": "{{blocks.parent.outputs.result.row.public_id}}"
+            },
+            "module": "docs"
+          },
+          "row": {
+            "template": "{{blocks.find.outputs.result.row}}"
+          },
+          "kind": {
+            "template": "{{blocks.find.outputs.result.kind}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "state_pending": {
+      "done": false,
+      "cursor": {
+        "template": "{{params.cursor}}"
+      },
+      "processed": 0,
+      "waiting": true
+    },
+    "state_running": {
+      "done": false,
+      "cursor": {
+        "template": "{{params.cursor}}"
+      },
+      "processed": 0,
+      "waiting": true
+    },
+    "state_retry": {
+      "done": false,
+      "cursor": {
+        "template": "{{params.cursor}}"
+      },
+      "processed": 0,
+      "waiting": true
+    },
+    "found_no": {
+      "done": true,
+      "cursor": {},
+      "processed": 0,
+      "waiting": false
+    },
+    "enqueue": {
+      "done": false,
+      "cursor": {
+        "template": "{{blocks.enqueue.outputs.result.cursor}}"
+      },
+      "processed": 0,
+      "waiting": false
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "done": {
+        "type": "boolean"
+      },
+      "cursor": {
+        "type": "object",
+        "maxProperties": 8
+      },
+      "processed": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100
+      },
+      "waiting": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "done",
+      "cursor",
+      "processed",
+      "waiting"
+    ],
+    "additionalProperties": false
+  }
+}

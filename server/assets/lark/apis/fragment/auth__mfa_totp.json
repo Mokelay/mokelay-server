@@ -1,0 +1,304 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__mfa_totp",
+  "fragment": true,
+  "params": [
+    "account_id",
+    "verification_secret",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "account_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "verification_secret": {
+        "type": "string",
+        "maxLength": 512
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "account_id",
+      "verification_secret",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "credential"
+    },
+    {
+      "uuid": "credential",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account_credential",
+        "fields": [
+          "id",
+          "secret_ref",
+          "last_used_step"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_account_id",
+            "fieldValue": {
+              "template": "{{params.account_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "totp",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": "enabled",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "configured"
+    },
+    {
+      "uuid": "configured",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.credential.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "MFA_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "syntax"
+    },
+    {
+      "uuid": "syntax",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.verification_secret}}",
+          "processors": [
+            {
+              "processor": "regex",
+              "param": [
+                "^[0-9]{6}$",
+                "test"
+              ]
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "syntax_yes",
+          "value": true,
+          "nextBlock": "verify"
+        },
+        {
+          "uuid": "syntax_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "verify",
+      "functionName": "verifyTotp",
+      "inputs": {
+        "credentialRef": {
+          "template": "{{blocks.credential.outputs.data.secret_ref}}"
+        },
+        "code": {
+          "template": "{{params.verification_secret}}"
+        },
+        "at": {
+          "template": "{{params.at}}"
+        },
+        "digits": 6,
+        "periodSeconds": 30,
+        "window": 1,
+        "algorithm": "sha1"
+      },
+      "outputs": [
+        "valid",
+        "step"
+      ],
+      "nextBlock": "matches"
+    },
+    {
+      "uuid": "matches",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.verify.outputs.valid}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "matches_yes",
+          "value": true,
+          "nextBlock": "consume"
+        },
+        {
+          "uuid": "matches_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "consume",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account_credential",
+        "fields": {
+          "last_used_step": {
+            "template": "{{blocks.verify.outputs.step}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.credential.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": true,
+            "groupType": "OR",
+            "groups": [
+              {
+                "group": false,
+                "fieldName": "last_used_step",
+                "fieldValue": null,
+                "conditionType": "ISNULL"
+              },
+              {
+                "group": false,
+                "fieldName": "last_used_step",
+                "fieldValue": {
+                  "template": "{{blocks.verify.outputs.step}}"
+                },
+                "conditionType": "LT"
+              }
+            ]
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "consumed"
+    },
+    {
+      "uuid": "consumed",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.consume.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "consumed_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "consumed_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "syntax_no": {
+      "outcome": "invalid_verification",
+      "method": "totp"
+    },
+    "matches_no": {
+      "outcome": "invalid_verification",
+      "method": "totp"
+    },
+    "consumed_yes": {
+      "outcome": "verified",
+      "method": "totp"
+    },
+    "consumed_no": {
+      "outcome": "factor_replayed",
+      "method": "totp"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "outcome": {
+        "enum": [
+          "verified",
+          "invalid_verification",
+          "factor_replayed"
+        ]
+      },
+      "method": {
+        "enum": [
+          "totp",
+          "recovery_code",
+          "channel"
+        ]
+      }
+    },
+    "required": [
+      "outcome",
+      "method"
+    ],
+    "additionalProperties": false
+  }
+}

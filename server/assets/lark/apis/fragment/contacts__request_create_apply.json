@@ -1,0 +1,452 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__request_create_apply",
+  "fragment": true,
+  "params": [
+    {
+      "key": "authority"
+    },
+    {
+      "key": "message"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "authority": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "enum": [
+              "discovery",
+              "share"
+            ]
+          },
+          "facts": {
+            "type": "object",
+            "properties": {
+              "tenant_id": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]*$"
+              },
+              "member_id": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]*$"
+              },
+              "tenant_public_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "member_public_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            },
+            "required": [
+              "tenant_id",
+              "member_id",
+              "tenant_public_id",
+              "member_public_id"
+            ],
+            "additionalProperties": false
+          },
+          "lookup": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "phone",
+                      "email"
+                    ]
+                  },
+                  "lookup": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "auth_hash": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "lookup",
+                  "auth_hash"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "share_hash": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "mode",
+          "facts",
+          "lookup",
+          "share_hash",
+          "expires_at"
+        ],
+        "additionalProperties": false
+      },
+      "message": {
+        "type": "string",
+        "maxLength": 200
+      }
+    },
+    "required": [
+      "authority",
+      "message"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "pair"
+    },
+    {
+      "uuid": "pair",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__request_create_pair",
+        "params": {
+          "facts": {
+            "template": "{{params.authority.facts}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "not_connected"
+    },
+    {
+      "uuid": "not_connected",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.pair.outputs.result.row.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": "connected"
+              }
+            }
+          ]
+        },
+        "code": "ALREADY_CONNECTED"
+      },
+      "outputs": [],
+      "nextBlock": "pending"
+    },
+    {
+      "uuid": "pending",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_request",
+        "fields": [
+          "id",
+          "public_id",
+          "pair_id",
+          "sender_tenant_id",
+          "sender_member_id",
+          "state",
+          "message",
+          "row_version",
+          "created_at",
+          "decided_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "pair_id",
+            "fieldValue": {
+              "template": "{{blocks.pair.outputs.result.row.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "pending",
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.pending.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "exists_yes",
+          "value": true,
+          "nextBlock": "sender"
+        },
+        {
+          "uuid": "exists_no",
+          "value": false,
+          "nextBlock": "create"
+        }
+      ]
+    },
+    {
+      "uuid": "sender",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.pending.outputs.data.sender_member_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{identity.memberId}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "INCOMING_REQUEST_EXISTS",
+        "details": {
+          "request_id": {
+            "template": "{{blocks.pending.outputs.data.public_id}}"
+          }
+        }
+      },
+      "outputs": [],
+      "nextBlock": "existing"
+    },
+    {
+      "uuid": "existing",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__request_create_public",
+        "params": {
+          "row": {
+            "template": "{{blocks.pending.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "create",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__request_create_new",
+        "params": {
+          "pair": {
+            "template": "{{blocks.pair.outputs.result.row}}"
+          },
+          "message": {
+            "template": "{{params.message}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "existing": {
+      "id": {
+        "template": "{{blocks.existing.outputs.result.id}}"
+      },
+      "sender": {
+        "template": "{{blocks.existing.outputs.result.sender}}"
+      },
+      "target": {
+        "template": "{{blocks.existing.outputs.result.target}}"
+      },
+      "state": {
+        "template": "{{blocks.existing.outputs.result.state}}"
+      },
+      "message": {
+        "template": "{{blocks.existing.outputs.result.message}}"
+      },
+      "version": {
+        "template": "{{blocks.existing.outputs.result.version}}"
+      },
+      "created_at": {
+        "template": "{{blocks.existing.outputs.result.created_at}}"
+      }
+    },
+    "create": {
+      "id": {
+        "template": "{{blocks.create.outputs.result.id}}"
+      },
+      "sender": {
+        "template": "{{blocks.create.outputs.result.sender}}"
+      },
+      "target": {
+        "template": "{{blocks.create.outputs.result.target}}"
+      },
+      "state": {
+        "template": "{{blocks.create.outputs.result.state}}"
+      },
+      "message": {
+        "template": "{{blocks.create.outputs.result.message}}"
+      },
+      "version": {
+        "template": "{{blocks.create.outputs.result.version}}"
+      },
+      "created_at": {
+        "template": "{{blocks.create.outputs.result.created_at}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "申请公开ID",
+        "example": "10000000-0000-4000-8000-000000000001"
+      },
+      "sender": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "来源租户公开ID",
+            "example": "10000000-0000-4000-8000-000000000001"
+          },
+          "member_id": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "来源租户内不透明成员公开ID",
+            "example": "member-a1"
+          }
+        },
+        "additionalProperties": false,
+        "description": "",
+        "required": [
+          "tenant_id",
+          "member_id"
+        ]
+      },
+      "target": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "来源租户公开ID",
+            "example": "10000000-0000-4000-8000-000000000001"
+          },
+          "member_id": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "来源租户内不透明成员公开ID",
+            "example": "member-a1"
+          }
+        },
+        "additionalProperties": false,
+        "description": "",
+        "required": [
+          "tenant_id",
+          "member_id"
+        ]
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "accepted",
+          "rejected",
+          "withdrawn",
+          "invalidated"
+        ],
+        "description": "申请状态",
+        "example": "pending"
+      },
+      "message": {
+        "type": "string",
+        "maxLength": 200,
+        "description": "验证信息",
+        "example": ""
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647,
+        "description": "状态版本",
+        "example": 1
+      },
+      "created_at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "发起时间",
+        "example": "2026-11-20T08:00:00Z"
+      },
+      "decided_at": {
+        "type": "string",
+        "format": "date-time",
+        "description": "终态时间，pending省略",
+        "example": "2026-11-20T08:00:00Z"
+      }
+    },
+    "additionalProperties": false,
+    "description": "",
+    "required": [
+      "id",
+      "sender",
+      "target",
+      "state",
+      "version",
+      "created_at"
+    ]
+  }
+}

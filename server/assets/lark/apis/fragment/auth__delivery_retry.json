@@ -1,0 +1,437 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__delivery_retry",
+  "fragment": true,
+  "params": [
+    "delivery_id",
+    "expected_version",
+    "reason",
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "delivery_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "expected_version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "reason": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "delivery_id",
+      "expected_version",
+      "reason",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__delivery_service_lock",
+        "params": {
+          "delivery_id": {
+            "template": "{{params.delivery_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "allowed"
+    },
+    {
+      "uuid": "allowed",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__delivery_provider_allowed",
+        "params": {
+          "provider": {
+            "template": "{{blocks.lock.outputs.result.delivery.provider}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "hash"
+    },
+    {
+      "uuid": "hash",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__delivery_retry_hash",
+        "params": {
+          "delivery_id": {
+            "template": "{{params.delivery_id}}"
+          },
+          "expected_version": {
+            "template": "{{params.expected_version}}"
+          },
+          "reason": {
+            "template": "{{params.reason}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "idem"
+    },
+    {
+      "uuid": "idem",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_begin",
+        "params": {
+          "scope": {
+            "template": "auth.delivery.retry:{{service.id}}:{{params.delivery_id}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "requestHash": {
+            "template": "{{blocks.hash.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.idem.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "version"
+        }
+      ]
+    },
+    {
+      "uuid": "version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.lock.outputs.result.delivery.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "integer",
+                "value": {
+                  "template": "{{params.expected_version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "unexpired"
+    },
+    {
+      "uuid": "unexpired",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.lock.outputs.result.delivery.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{now}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "DELIVERY_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "failed"
+    },
+    {
+      "uuid": "failed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.lock.outputs.result.delivery.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "failed"
+              }
+            }
+          ]
+        },
+        "code": "INVALID_DELIVERY_STATE"
+      },
+      "outputs": [],
+      "nextBlock": "budget"
+    },
+    {
+      "uuid": "budget",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.lock.outputs.result.delivery.attempts}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "strict",
+                "value": 5
+              }
+            }
+          ]
+        },
+        "code": "DELIVERY_RETRIES_EXHAUSTED"
+      },
+      "outputs": [],
+      "nextBlock": "payload"
+    },
+    {
+      "uuid": "payload",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.lock.outputs.result.has_payload}}"
+        },
+        "code": "DELIVERY_PAYLOAD_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "eligible"
+    },
+    {
+      "uuid": "eligible",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__delivery_load",
+        "params": {
+          "payload": {
+            "delivery_id": {
+              "template": "{{params.delivery_id}}"
+            },
+            "dispatch_version": {
+              "template": "{{blocks.lock.outputs.result.delivery.dispatch_version}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "valid"
+    },
+    {
+      "uuid": "valid",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.eligible.outputs.result.eligible}}"
+        },
+        "code": "DELIVERY_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "schedule"
+    },
+    {
+      "uuid": "schedule",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__delivery_dispatch",
+        "params": {
+          "delivery": {
+            "template": "{{blocks.lock.outputs.result.delivery}}"
+          },
+          "dead": false
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__delivery_event",
+        "params": {
+          "delivery": {
+            "template": "{{blocks.lock.outputs.result.delivery}}"
+          },
+          "event_type": "delivery.retry",
+          "reason_digest": {
+            "template": "{{params.reason}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__idempotency_finish",
+        "params": {
+          "scope": {
+            "template": "auth.delivery.retry:{{service.id}}:{{params.delivery_id}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "result": "completed",
+          "resource": {
+            "template": "{{params.delivery_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "result": "completed",
+    "resource_id": {
+      "template": "{{params.delivery_id}}"
+    },
+    "next_action": null
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "result": {
+        "type": "string",
+        "description": "幂等结果",
+        "enum": [
+          "completed",
+          "already_completed",
+          "accepted"
+        ],
+        "example": "completed"
+      },
+      "resource_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid",
+            "description": "公开随机 ID",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "公开随机 ID",
+        "example": null
+      },
+      "next_action": {
+        "anyOf": [
+          {
+            "type": "string",
+            "description": "后续动作",
+            "enum": [
+              "ENTER_OTP",
+              "SELECT_ACCOUNT",
+              "CREATE_OR_JOIN",
+              "SET_PASSWORD",
+              "ENROLL_MFA",
+              "VERIFY_MFA",
+              "WAIT_APPROVAL",
+              "ACK_RECOVERY_CODES",
+              "COMPLETE",
+              "BLOCKED"
+            ],
+            "example": "ENTER_OTP"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "后续动作",
+        "example": null
+      }
+    },
+    "required": [
+      "result",
+      "resource_id",
+      "next_action"
+    ],
+    "additionalProperties": false,
+    "description": ""
+  }
+}

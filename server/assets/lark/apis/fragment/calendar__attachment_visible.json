@@ -1,0 +1,258 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__attachment_visible",
+  "fragment": true,
+  "params": [
+    "event_id",
+    "event_pk",
+    "id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "event_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "event_pk": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "event_id",
+      "event_pk",
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Attachment"
+        },
+        "maxItems": 1
+      }
+    },
+    "required": [
+      "items"
+    ],
+    "additionalProperties": false,
+    "$defs": {
+      "Attachment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "object_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 26214400
+          },
+          "scan_state": {
+            "type": "string",
+            "enum": [
+              "clean"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "object_id",
+          "name",
+          "bytes",
+          "scan_state",
+          "version"
+        ]
+      }
+    }
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "binding"
+    },
+    {
+      "uuid": "binding",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_attachment",
+        "fields": [
+          "public_id",
+          "display_name",
+          "stored_object_id",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_id",
+            "fieldValue": {
+              "template": "{{params.event_pk}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "removed_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "binding_found"
+    },
+    {
+      "uuid": "binding_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.binding.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "EVENT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "file"
+    },
+    {
+      "uuid": "file",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__calendar_visible",
+        "params": {
+          "event_id": {
+            "template": "{{params.event_id}}"
+          },
+          "binding_id": {
+            "template": "{{params.id}}"
+          },
+          "object_pk": {
+            "template": "{{blocks.binding.outputs.data.stored_object_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "available"
+    },
+    {
+      "uuid": "available",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.file.outputs.result.items.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "available_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "available_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "available_no": {
+      "items": []
+    },
+    "available_yes": {
+      "items": [
+        {
+          "id": {
+            "template": "{{params.id}}"
+          },
+          "object_id": {
+            "template": "{{blocks.file.outputs.result.items[0].object_id}}"
+          },
+          "name": {
+            "template": "{{blocks.binding.outputs.data.display_name}}"
+          },
+          "bytes": {
+            "template": "{{blocks.file.outputs.result.items[0].size}}"
+          },
+          "version": {
+            "template": "{{blocks.binding.outputs.data.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 0
+              }
+            ]
+          },
+          "scan_state": "clean"
+        }
+      ]
+    }
+  }
+}

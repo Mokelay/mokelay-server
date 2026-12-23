@@ -1,0 +1,599 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__urgent_idempotency_begin",
+  "fragment": true,
+  "params": [
+    "operation",
+    "target_key",
+    "key",
+    "request_hash"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "operation": {
+        "enum": [
+          "urgentCreate",
+          "urgentAck"
+        ]
+      },
+      "target_key": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "key": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 128
+      },
+      "request_hash": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      }
+    },
+    "required": [
+      "operation",
+      "target_key",
+      "key",
+      "request_hash"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "oneOf": [
+      {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "state": {
+            "const": "processing"
+          },
+          "result": {
+            "type": "null"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "result"
+        ],
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "state": {
+            "const": "completed"
+          },
+          "result": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "urgent"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "message_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "recipient_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "last_sent_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "acknowledged_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "message_id",
+                    "recipient_id",
+                    "last_sent_at"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 20
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "items"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "result"
+        ],
+        "additionalProperties": false
+      }
+    ]
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "created"
+    },
+    {
+      "uuid": "created",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "uuid"
+    },
+    {
+      "uuid": "uuid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "claim"
+    },
+    {
+      "uuid": "claim",
+      "functionName": "upsert",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_idempotency",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "identity_tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "member_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "operation_id": {
+            "template": "{{params.operation}}"
+          },
+          "target_key": {
+            "template": "{{params.target_key}}"
+          },
+          "idempotency_key": {
+            "template": "{{params.key}}"
+          },
+          "request_hash": {
+            "template": "{{params.request_hash}}"
+          },
+          "state": "processing",
+          "result_json": null,
+          "expires_at": {
+            "template": "{{blocks.created.outputs.data.at}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": {
+                  "offsetSeconds": 86400,
+                  "precision": "microsecond"
+                }
+              }
+            ]
+          }
+        },
+        "conflictFields": [
+          "identity_tenant_id",
+          "member_id",
+          "operation_id",
+          "target_key",
+          "idempotency_key"
+        ],
+        "conflictAction": "doNothing"
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "row",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_idempotency",
+        "fields": [
+          "id",
+          "public_id",
+          "row_version",
+          "request_hash",
+          "state",
+          "result_json",
+          "expires_at"
+        ],
+        "lock": "update",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "identity_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "operation_id",
+            "fieldValue": {
+              "template": "{{params.operation}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "target_key",
+            "fieldValue": {
+              "template": "{{params.target_key}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "idempotency_key",
+            "fieldValue": {
+              "template": "{{params.key}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "row_present"
+    },
+    {
+      "uuid": "row_present",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.row.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "IDEMPOTENCY_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "expired"
+    },
+    {
+      "uuid": "expired",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.row.outputs.data.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.data.at}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "expired_yes",
+          "value": true,
+          "nextBlock": "reset"
+        },
+        {
+          "uuid": "expired_no",
+          "value": false,
+          "nextBlock": "created_here"
+        }
+      ]
+    },
+    {
+      "uuid": "reset",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_idempotency",
+        "fields": {
+          "request_hash": {
+            "template": "{{params.request_hash}}"
+          },
+          "state": "processing",
+          "result_json": null,
+          "expires_at": {
+            "template": "{{blocks.clock.outputs.data.at}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": {
+                  "offsetSeconds": 86400,
+                  "precision": "microsecond"
+                }
+              }
+            ]
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "row_version": {
+            "template": "{{blocks.row.outputs.data.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.row.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "identity_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.row.outputs.data.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "reset_one"
+    },
+    {
+      "uuid": "reset_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.reset.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "created_here",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.row.outputs.data.public_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.uuid.outputs.value}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "created_here_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "created_here_no",
+          "value": false,
+          "nextBlock": "same_hash"
+        }
+      ]
+    },
+    {
+      "uuid": "same_hash",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.row.outputs.data.request_hash}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.request_hash}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "IDEMPOTENCY_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "done"
+    },
+    {
+      "uuid": "done",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.row.outputs.data.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "completed"
+              }
+            }
+          ]
+        },
+        "code": "OPERATION_IN_PROGRESS"
+      },
+      "outputs": [],
+      "nextBlock": "validate"
+    },
+    {
+      "uuid": "validate",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__urgent_receipt_check",
+        "params": {
+          "operation": {
+            "template": "{{params.operation}}"
+          },
+          "target_key": {
+            "template": "{{params.target_key}}"
+          },
+          "result": {
+            "template": "{{blocks.row.outputs.data.result_json}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "reset_one": {
+      "id": {
+        "template": "{{blocks.row.outputs.data.id}}"
+      },
+      "state": "processing",
+      "result": null
+    },
+    "created_here_yes": {
+      "id": {
+        "template": "{{blocks.row.outputs.data.id}}"
+      },
+      "state": "processing",
+      "result": null
+    },
+    "validate": {
+      "id": {
+        "template": "{{blocks.row.outputs.data.id}}"
+      },
+      "state": "completed",
+      "result": {
+        "template": "{{blocks.row.outputs.data.result_json}}"
+      }
+    }
+  }
+}

@@ -1,0 +1,229 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__message_bind",
+  "fragment": true,
+  "params": [
+    "upload",
+    "conversation_id",
+    "conversation_pk",
+    "message_id",
+    "message_pk",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "upload": {
+        "type": "object"
+      },
+      "conversation_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "conversation_pk": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "message_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "message_pk": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "upload",
+      "conversation_id",
+      "conversation_pk",
+      "message_id",
+      "message_pk",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "reference"
+    },
+    {
+      "uuid": "reference",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__messenger_reference",
+        "params": {
+          "upload_id": {
+            "template": "{{params.upload.public_id}}"
+          },
+          "object_id": {
+            "template": "{{params.upload.stored_object_id}}"
+          },
+          "tenant_id": {
+            "template": "{{params.upload.tenant_id}}"
+          },
+          "message_id": {
+            "template": "{{params.message_id}}"
+          },
+          "binding_id": {
+            "template": "{{params.upload.binding_id}}"
+          },
+          "conversation_id": {
+            "template": "{{params.conversation_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "attach"
+    },
+    {
+      "uuid": "attach",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_attachment",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{params.upload.binding_id}}"
+          },
+          "owner_tenant_id": {
+            "template": "{{params.upload.tenant_id}}"
+          },
+          "conversation_id": {
+            "template": "{{params.conversation_pk}}"
+          },
+          "message_id": {
+            "template": "{{params.message_pk}}"
+          },
+          "upload_id": {
+            "template": "{{params.upload.id}}"
+          },
+          "stored_object_id": {
+            "template": "{{params.upload.stored_object_id}}"
+          },
+          "ordinal": {
+            "template": "{{params.upload.ordinal}}"
+          },
+          "state": "available"
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "consume"
+    },
+    {
+      "uuid": "consume",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_upload",
+        "fields": {
+          "state": "attached",
+          "row_version": {
+            "template": "{{params.upload.version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "updated_at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.upload.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.upload.version}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "ready",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{params.conversation_pk}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "consume_one"
+    },
+    {
+      "uuid": "consume_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.consume.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "attached": {
+        "const": true
+      }
+    },
+    "required": [
+      "attached"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "attached": true
+  }
+}

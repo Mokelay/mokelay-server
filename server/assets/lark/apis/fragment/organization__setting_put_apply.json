@@ -1,0 +1,408 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__setting_put_apply",
+  "fragment": true,
+  "params": [
+    "input",
+    {
+      "key": "version"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "value": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "setting_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          }
+        },
+        "required": [
+          "schema_version",
+          "value",
+          "setting_key"
+        ]
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "input",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "key"
+    },
+    {
+      "uuid": "key",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.input.setting_key}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "branding"
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION_FAILED"
+      },
+      "outputs": [],
+      "nextBlock": "schema_version"
+    },
+    {
+      "uuid": "schema_version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.input.schema_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION_FAILED"
+      },
+      "outputs": [],
+      "nextBlock": "ensure"
+    },
+    {
+      "uuid": "ensure",
+      "functionName": "upsert",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_setting",
+        "idField": "setting_key",
+        "conflictFields": [
+          "tenant_id",
+          "setting_key"
+        ],
+        "conflictAction": "doNothing",
+        "fields": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "setting_key": {
+            "template": "{{params.input.setting_key}}"
+          },
+          "schema_version": 1,
+          "value": {
+            "template": "{{params.input.value}}",
+            "processors": [
+              {
+                "processor": "schema_check",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "display_name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "required": [
+                    "display_name"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "uuid",
+        "skipped"
+      ],
+      "nextBlock": "setting"
+    },
+    {
+      "uuid": "setting",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_setting",
+        "fields": [
+          "id",
+          "setting_key",
+          "schema_version",
+          "value",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "setting_key",
+            "fieldValue": {
+              "template": "{{params.input.setting_key}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.ensure.outputs.skipped}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "exists_yes",
+          "value": true,
+          "nextBlock": "update"
+        },
+        {
+          "uuid": "exists_no",
+          "value": false,
+          "nextBlock": "result"
+        }
+      ]
+    },
+    {
+      "uuid": "update",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_setting",
+        "fields": {
+          "value": {
+            "template": "{{params.input.value}}",
+            "processors": [
+              {
+                "processor": "schema_check",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "display_name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    }
+                  },
+                  "required": [
+                    "display_name"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            ]
+          },
+          "schema_version": 1,
+          "row_version": {
+            "template": "{{blocks.setting.outputs.data.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          },
+          "updated_at": {
+            "template": "{{now}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.setting.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "result"
+    },
+    {
+      "uuid": "result",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_setting",
+        "fields": [
+          "setting_key",
+          "schema_version",
+          "value",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "setting_key",
+            "fieldValue": {
+              "template": "{{params.input.setting_key}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_management",
+        "params": {
+          "action": "organization.setting.update",
+          "kind": "tenant_setting",
+          "id": {
+            "template": "{{params.input.setting_key}}"
+          },
+          "changes": {
+            "version": {
+              "template": "{{blocks.result.outputs.data.row_version}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": 0
+                }
+              ]
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_management",
+        "params": {
+          "event": "organization.setting.changed",
+          "kind": "tenant_setting",
+          "id": {
+            "template": "{{params.input.setting_key}}"
+          },
+          "payload": {
+            "setting_key": {
+              "template": "{{params.input.setting_key}}"
+            },
+            "version": {
+              "template": "{{blocks.result.outputs.data.row_version}}",
+              "processors": [
+                {
+                  "processor": "integer_add",
+                  "param": 0
+                }
+              ]
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "setting_key": {
+      "template": "{{blocks.result.outputs.data.setting_key}}"
+    },
+    "schema_version": {
+      "template": "{{blocks.result.outputs.data.schema_version}}"
+    },
+    "value": {
+      "template": "{{blocks.result.outputs.data.value}}"
+    },
+    "version": {
+      "template": "{{blocks.result.outputs.data.row_version}}",
+      "processors": [
+        {
+          "processor": "integer_add",
+          "param": 0
+        }
+      ]
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "setting_key": {
+        "type": "string",
+        "description": "设置键",
+        "maxLength": 120,
+        "minLength": 1
+      },
+      "schema_version": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "value": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "结构化企业配置"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "setting_key",
+      "schema_version",
+      "value",
+      "version"
+    ]
+  }
+}

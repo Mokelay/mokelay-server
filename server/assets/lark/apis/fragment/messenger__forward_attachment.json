@@ -1,0 +1,272 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__forward_attachment",
+  "fragment": true,
+  "params": [
+    "item",
+    "source",
+    "target_tenant",
+    "message_id",
+    "message_pk"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "item": {
+        "type": "object"
+      },
+      "source": {
+        "type": "object"
+      },
+      "target_tenant": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "message_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "message_pk": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      }
+    },
+    "required": [
+      "item",
+      "source",
+      "target_tenant",
+      "message_id",
+      "message_pk"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.source.owner_tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.target_tenant}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FORWARD_SOURCE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "owner"
+    },
+    {
+      "uuid": "owner",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.item.owner_tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.target_tenant}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FORWARD_SOURCE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "bound"
+    },
+    {
+      "uuid": "bound",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.item.stored_object_id}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FORWARD_SOURCE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "public"
+    },
+    {
+      "uuid": "public",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__message_attachment_public",
+        "params": {
+          "item": {
+            "template": "{{params.item}}"
+          },
+          "conversation_id": {
+            "template": "{{params.source.id}}"
+          },
+          "message_id": {
+            "template": "{{params.message_pk}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "upload"
+    },
+    {
+      "uuid": "upload",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_upload",
+        "fields": [
+          "file_name",
+          "mime_type",
+          "size_bytes",
+          "sha256",
+          "storage_key",
+          "expires_at",
+          "media_kind",
+          "duration_ms"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.item.upload_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "owner_tenant_id",
+            "fieldValue": {
+              "template": "{{params.target_tenant}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{params.source.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "attached",
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "upload_found"
+    },
+    {
+      "uuid": "upload_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.upload.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FORWARD_SOURCE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "size"
+    },
+    {
+      "uuid": "size",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.upload.outputs.data.size_bytes}}",
+          "processors": [
+            {
+              "processor": "integer_add",
+              "param": 0
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.public.outputs.result.size_bytes}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FORWARD_SOURCE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "binding"
+    },
+    {
+      "uuid": "binding",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object"
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "public_id": {
+      "template": "{{params.item.public_id}}"
+    },
+    "binding_id": {
+      "template": "{{blocks.binding.outputs.value}}"
+    },
+    "source_message": {
+      "template": "{{params.message_id}}"
+    },
+    "stored_object_id": {
+      "template": "{{params.item.stored_object_id}}"
+    },
+    "media_kind": {
+      "template": "{{blocks.upload.outputs.data.media_kind}}"
+    },
+    "meta": {
+      "template": "{{blocks.upload.outputs.data}}"
+    }
+  }
+}

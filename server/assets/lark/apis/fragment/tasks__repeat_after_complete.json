@@ -1,0 +1,533 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__repeat_after_complete",
+  "fragment": true,
+  "params": [
+    "task",
+    "actor",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "task": {
+        "type": "object"
+      },
+      "actor": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "tenant_id",
+          "member_id",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "task",
+      "actor",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "occurrence"
+    },
+    {
+      "uuid": "occurrence",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_occurrence",
+        "fields": [
+          "id",
+          "series_id",
+          "ordinal",
+          "detached_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "task_id",
+            "fieldValue": {
+              "template": "{{params.task.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "has_series"
+    },
+    {
+      "uuid": "has_series",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.occurrence.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "has_series_yes",
+          "value": true,
+          "nextBlock": "attached"
+        },
+        {
+          "uuid": "has_series_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "attached",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.occurrence.outputs.data.detached_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": null
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "attached_yes",
+          "value": true,
+          "nextBlock": "series"
+        },
+        {
+          "uuid": "attached_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "series",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_series",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "anchor_task_id",
+          "frequency",
+          "interval_value",
+          "timezone",
+          "anchor_date",
+          "end_date",
+          "max_occurrences",
+          "next_ordinal",
+          "stopped_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.occurrence.outputs.data.series_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.series.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "running"
+    },
+    {
+      "uuid": "running",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.series.outputs.data.stopped_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": null
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "running_yes",
+          "value": true,
+          "nextBlock": "current"
+        },
+        {
+          "uuid": "running_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "current",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.series.outputs.data.next_ordinal}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "integer",
+                "value": {
+                  "template": "{{blocks.occurrence.outputs.data.ordinal}}",
+                  "processors": [
+                    {
+                      "processor": "integer_add",
+                      "param": {
+                        "representation": "int64",
+                        "addend": "1"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "current_yes",
+          "value": true,
+          "nextBlock": "count_limited"
+        },
+        {
+          "uuid": "current_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "count_limited",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.series.outputs.data.max_occurrences}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "count_limited_yes",
+          "value": true,
+          "nextBlock": "within_count"
+        },
+        {
+          "uuid": "count_limited_no",
+          "value": false,
+          "nextBlock": "anchor"
+        }
+      ]
+    },
+    {
+      "uuid": "within_count",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.series.outputs.data.next_ordinal}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "integer",
+                "value": {
+                  "template": "{{blocks.series.outputs.data.max_occurrences}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "within_count_yes",
+          "value": true,
+          "nextBlock": "anchor"
+        },
+        {
+          "uuid": "within_count_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "anchor",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_item",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "creator_tenant_id",
+          "creator_member_id",
+          "title",
+          "description_ast",
+          "state",
+          "completion_mode",
+          "parent_id",
+          "schedule_kind",
+          "timezone",
+          "start_date",
+          "due_date",
+          "start_at",
+          "due_at",
+          "schedule_version",
+          "milestone",
+          "completed_at",
+          "deleted_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.series.outputs.data.anchor_task_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "anchor_exists"
+    },
+    {
+      "uuid": "anchor_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.anchor.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "window"
+    },
+    {
+      "uuid": "window",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__repeat_window",
+        "params": {
+          "task": {
+            "template": "{{params.task}}"
+          },
+          "series": {
+            "template": "{{blocks.series.outputs.data}}"
+          },
+          "anchor_task": {
+            "template": "{{blocks.anchor.outputs.data}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "choose"
+    },
+    {
+      "uuid": "choose",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__repeat_choose",
+        "params": {
+          "page": {
+            "template": "{{blocks.window.outputs.result.page}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "next"
+    },
+    {
+      "uuid": "next",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.choose.outputs.result.next}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "next_yes",
+          "value": true,
+          "nextBlock": "create"
+        },
+        {
+          "uuid": "next_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "create",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__repeat_create",
+        "params": {
+          "task": {
+            "template": "{{params.task}}"
+          },
+          "series": {
+            "template": "{{blocks.series.outputs.data}}"
+          },
+          "next": {
+            "template": "{{blocks.choose.outputs.result.next}}"
+          },
+          "actor": {
+            "template": "{{params.actor}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "has_series_no": {
+      "next_task_id": null
+    },
+    "attached_no": {
+      "next_task_id": null
+    },
+    "running_no": {
+      "next_task_id": null
+    },
+    "current_no": {
+      "next_task_id": null
+    },
+    "within_count_no": {
+      "next_task_id": null
+    },
+    "next_no": {
+      "next_task_id": null
+    },
+    "create": {
+      "next_task_id": {
+        "template": "{{blocks.create.outputs.result.next_task_id}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "next_task_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "next_task_id"
+    ],
+    "additionalProperties": false
+  }
+}

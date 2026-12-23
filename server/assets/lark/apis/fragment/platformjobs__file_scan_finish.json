@@ -1,0 +1,254 @@
+{
+  "schemaVersion": 2,
+  "module": "platformjobs",
+  "uuid": "platformjobs__file_scan_finish",
+  "fragment": true,
+  "params": [
+    "result",
+    "tenant_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "result": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lease_token": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "object_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "scan_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "result": {
+            "enum": [
+              "clean",
+              "rejected"
+            ]
+          }
+        },
+        "required": [
+          "job_id",
+          "lease_token",
+          "object_id",
+          "sha256",
+          "scan_version",
+          "result"
+        ],
+        "additionalProperties": false
+      },
+      "tenant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      }
+    },
+    "required": [
+      "result",
+      "tenant_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "fence"
+    },
+    {
+      "uuid": "fence",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__file_scan_fence",
+        "params": {
+          "result": {
+            "template": "{{params.result}}"
+          },
+          "tenant_id": {
+            "template": "{{params.tenant_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.platform_consumer_receipt",
+        "idField": "public_id",
+        "fields": {
+          "consumer": "files.scan",
+          "source_event_id": {
+            "template": "{{params.result.job_id}}:{{params.result.lease_token}}"
+          },
+          "result_hash": {
+            "template": "{{params.result}}",
+            "processors": [
+              "canonical_json",
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "resource_version": {
+            "template": "{{params.result.scan_version}}",
+            "processors": [
+              "canonical_json"
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.platform_job",
+        "fields": {
+          "state": "succeeded",
+          "finished_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "lease_owner": null,
+          "lease_token": null,
+          "lease_until": null,
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "row_version": {
+            "template": "{{blocks.fence.outputs.result.job.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "last_error_code": null
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.fence.outputs.result.job.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "running",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "lease_token",
+            "fieldValue": {
+              "template": "{{params.result.lease_token}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "lease_until",
+            "fieldValue": {
+              "template": "{{blocks.clock.outputs.data.at}}"
+            },
+            "conditionType": "GT"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "finish_affected"
+    },
+    {
+      "uuid": "finish_affected",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.finish.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "finished": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "finished": {
+        "const": true
+      }
+    },
+    "required": [
+      "finished"
+    ],
+    "additionalProperties": false
+  }
+}

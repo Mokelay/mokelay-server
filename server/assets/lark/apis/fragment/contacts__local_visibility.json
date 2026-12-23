@@ -1,0 +1,327 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__local_visibility",
+  "fragment": true,
+  "params": [
+    "member_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "member_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "member_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "self"
+    },
+    {
+      "uuid": "self",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.member_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{identity.memberId}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "self_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "self_no",
+          "value": false,
+          "nextBlock": "policy_row"
+        }
+      ]
+    },
+    {
+      "uuid": "policy_row",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__policy_row",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "policy"
+    },
+    {
+      "uuid": "policy",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__policy_public",
+        "params": {
+          "row": {
+            "template": "{{blocks.policy_row.outputs.result.row}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "viewer"
+    },
+    {
+      "uuid": "viewer",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__policy_member_facts",
+        "params": {
+          "member_id": {
+            "template": "{{identity.memberId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "target"
+    },
+    {
+      "uuid": "target",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__policy_member_facts",
+        "params": {
+          "member_id": {
+            "template": "{{params.member_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "base"
+    },
+    {
+      "uuid": "base",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__base_visibility_match",
+        "params": {
+          "base": {
+            "template": "{{blocks.policy.outputs.result.base_visibility}}"
+          },
+          "target_ancestry": {
+            "template": "{{blocks.target.outputs.result.ancestry}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "rules"
+    },
+    {
+      "uuid": "rules",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_visibility_rule",
+        "fields": [
+          "viewer_scope_id",
+          "target_scope_id",
+          "effect"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "visibility",
+            "conditionType": "EQ"
+          }
+        ],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "rules_bounded"
+    },
+    {
+      "uuid": "rules_bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.rules.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "matches"
+    },
+    {
+      "uuid": "matches",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.rules.outputs.datas}}"
+        },
+        "fragmentUuid": "contacts__visibility_rule_match",
+        "params": {
+          "rule": {
+            "template": "{{iteration.item}}"
+          },
+          "member_id": {
+            "template": "{{params.member_id}}"
+          },
+          "viewer_ancestry": {
+            "template": "{{blocks.viewer.outputs.result.ancestry}}"
+          },
+          "target_ancestry": {
+            "template": "{{blocks.target.outputs.result.ancestry}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "matches_done",
+          "value": "done",
+          "nextBlock": "decision"
+        }
+      ]
+    },
+    {
+      "uuid": "decision",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__visibility_decision",
+        "params": {
+          "base": {
+            "template": "{{blocks.base.outputs.result.matched}}"
+          },
+          "denies": {
+            "template": "{{blocks.matches.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "matched": {
+                      "const": true
+                    },
+                    "effect": {
+                      "const": "deny"
+                    }
+                  },
+                  "required": [
+                    "matched",
+                    "effect"
+                  ]
+                }
+              }
+            ]
+          },
+          "allows": {
+            "template": "{{blocks.matches.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "matched": {
+                      "const": true
+                    },
+                    "effect": {
+                      "const": "allow"
+                    }
+                  },
+                  "required": [
+                    "matched",
+                    "effect"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "self_yes": {
+      "visible": true
+    },
+    "decision": {
+      "visible": {
+        "template": "{{blocks.decision.outputs.result.visible}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "visible": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "visible"
+    ],
+    "additionalProperties": false
+  }
+}

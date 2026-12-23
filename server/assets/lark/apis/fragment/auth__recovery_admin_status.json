@@ -1,0 +1,568 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__recovery_admin_status",
+  "fragment": true,
+  "params": [
+    "account",
+    "last_verified_at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "account": {
+        "type": "object"
+      },
+      "last_verified_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "account",
+      "last_verified_at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "active"
+    },
+    {
+      "uuid": "active",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.account.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "active"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "active_yes",
+          "value": true,
+          "nextBlock": "organization"
+        },
+        {
+          "uuid": "active_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "organization",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__account_facts",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "member_id": {
+            "template": "{{params.account.member_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "member"
+    },
+    {
+      "uuid": "member",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.organization.outputs.result.member.account_status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "active"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "member_yes",
+          "value": true,
+          "nextBlock": "not_deleted"
+        },
+        {
+          "uuid": "member_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "not_deleted",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.organization.outputs.result.member.deleted_at}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "not_deleted_yes",
+          "value": true,
+          "nextBlock": "employment"
+        },
+        {
+          "uuid": "not_deleted_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "employment",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.organization.outputs.result.member.employment_status}}",
+          "processors": [
+            {
+              "processor": "regex",
+              "param": [
+                "^(active|leave|prehire)$",
+                "test"
+              ]
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "employment_yes",
+          "value": true,
+          "nextBlock": "admin"
+        },
+        {
+          "uuid": "employment_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "admin",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__admin_eligibility",
+        "params": {
+          "member_id": {
+            "template": "{{params.account.member_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "role"
+    },
+    {
+      "uuid": "role",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.admin.outputs.result.active}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "role_yes",
+          "value": true,
+          "nextBlock": "mfa"
+        },
+        {
+          "uuid": "role_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "mfa",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.account.mfa_enabled}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "mfa_yes",
+          "value": true,
+          "nextBlock": "password"
+        },
+        {
+          "uuid": "mfa_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "password",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account_credential",
+        "fields": [
+          "enabled_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_account_id",
+            "fieldValue": {
+              "template": "{{params.account.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "password",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": "enabled",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "totp"
+    },
+    {
+      "uuid": "totp",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account_credential",
+        "fields": [
+          "enabled_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_account_id",
+            "fieldValue": {
+              "template": "{{params.account.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "totp",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": "enabled",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "has_password"
+    },
+    {
+      "uuid": "has_password",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.password.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "has_password_yes",
+          "value": true,
+          "nextBlock": "has_totp"
+        },
+        {
+          "uuid": "has_password_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "has_totp",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.totp.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "has_totp_yes",
+          "value": true,
+          "nextBlock": "password_tested"
+        },
+        {
+          "uuid": "has_totp_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "password_tested",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.password.outputs.data.enabled_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "datetime",
+                "value": {
+                  "template": "{{params.last_verified_at}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "password_tested_yes",
+          "value": true,
+          "nextBlock": "totp_tested"
+        },
+        {
+          "uuid": "password_tested_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "totp_tested",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.totp.outputs.data.enabled_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "datetime",
+                "value": {
+                  "template": "{{params.last_verified_at}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "totp_tested_yes",
+          "value": true,
+          "nextBlock": "clock"
+        },
+        {
+          "uuid": "totp_tested_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "not_future"
+    },
+    {
+      "uuid": "not_future",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.last_verified_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.value}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "not_future_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "not_future_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "active_no": {
+      "usable": false,
+      "reason_code": "ACCOUNT_RESTRICTED"
+    },
+    "member_no": {
+      "usable": false,
+      "reason_code": "MEMBER_RESTRICTED"
+    },
+    "not_deleted_no": {
+      "usable": false,
+      "reason_code": "MEMBER_RESTRICTED"
+    },
+    "employment_no": {
+      "usable": false,
+      "reason_code": "MEMBER_RESTRICTED"
+    },
+    "role_no": {
+      "usable": false,
+      "reason_code": "ADMIN_ACCESS_DENIED"
+    },
+    "mfa_no": {
+      "usable": false,
+      "reason_code": "MFA_REQUIRED"
+    },
+    "has_password_no": {
+      "usable": false,
+      "reason_code": "MFA_REQUIRED"
+    },
+    "has_totp_no": {
+      "usable": false,
+      "reason_code": "MFA_REQUIRED"
+    },
+    "password_tested_no": {
+      "usable": false,
+      "reason_code": "RECOVERY_ADMIN_NOT_VERIFIED"
+    },
+    "totp_tested_no": {
+      "usable": false,
+      "reason_code": "RECOVERY_ADMIN_NOT_VERIFIED"
+    },
+    "not_future_no": {
+      "usable": false,
+      "reason_code": "RECOVERY_ADMIN_NOT_VERIFIED"
+    },
+    "not_future_yes": {
+      "usable": true,
+      "reason_code": null
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "usable": {
+        "type": "boolean"
+      },
+      "reason_code": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          null,
+          "ACCOUNT_RESTRICTED",
+          "MEMBER_RESTRICTED",
+          "ADMIN_ACCESS_DENIED",
+          "MFA_REQUIRED",
+          "RECOVERY_ADMIN_NOT_VERIFIED"
+        ]
+      }
+    },
+    "required": [
+      "usable",
+      "reason_code"
+    ],
+    "additionalProperties": false
+  }
+}

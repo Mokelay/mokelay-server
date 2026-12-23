@@ -1,0 +1,267 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__sso_start_tenant",
+  "fragment": true,
+  "params": [
+    "flow_id",
+    {
+      "key": "provider_id"
+    },
+    {
+      "key": "test_account_id"
+    },
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "flow_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "provider_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "test_account_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "flow_id",
+      "provider_id",
+      "test_account_id",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "facts"
+    },
+    {
+      "uuid": "facts",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__sso_start_facts",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "provider_id": {
+            "template": "{{params.provider_id}}"
+          },
+          "test_account_id": {
+            "template": "{{params.test_account_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "profile"
+    },
+    {
+      "uuid": "profile",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__sso_profile",
+        "params": {
+          "provider": {
+            "template": "{{blocks.facts.outputs.result.provider}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "check"
+    },
+    {
+      "uuid": "check",
+      "functionName": "federationCheck",
+      "inputs": {
+        "profile": {
+          "template": "{{blocks.profile.outputs.result.profile}}"
+        }
+      },
+      "outputs": [
+        "valid",
+        "redirectUri"
+      ],
+      "nextBlock": "reserve"
+    },
+    {
+      "uuid": "reserve",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__sso_reserve",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "provider_id": {
+            "template": "{{params.provider_id}}"
+          },
+          "test_account_id": {
+            "template": "{{params.test_account_id}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "provider_version": {
+            "template": "{{blocks.facts.outputs.result.provider.configuration_version}}"
+          },
+          "redirect_uri": {
+            "template": "{{blocks.check.outputs.redirectUri}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "vault"
+    },
+    {
+      "uuid": "vault",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__sso_vault_create",
+        "params": {
+          "transaction": {
+            "template": "{{blocks.reserve.outputs.result.transaction}}"
+          },
+          "secret": {
+            "template": "{{blocks.reserve.outputs.result.secret}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "authorize"
+    },
+    {
+      "uuid": "authorize",
+      "functionName": "federationAuthorize",
+      "inputs": {
+        "profile": {
+          "template": "{{blocks.profile.outputs.result.profile}}"
+        },
+        "secretReference": {
+          "template": "{{blocks.reserve.outputs.result.transaction.pkce_verifier_ref}}"
+        },
+        "request": {
+          "id": {
+            "template": "{{blocks.reserve.outputs.result.transaction.saml_request_id}}"
+          },
+          "createdAt": {
+            "template": "{{blocks.reserve.outputs.result.transaction.created_at}}",
+            "processors": [
+              "datetime_normalize"
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "redirectUrl"
+      ],
+      "nextBlock": "ready"
+    },
+    {
+      "uuid": "ready",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__sso_ready",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "provider_id": {
+            "template": "{{params.provider_id}}"
+          },
+          "test_account_id": {
+            "template": "{{params.test_account_id}}"
+          },
+          "transaction_id": {
+            "template": "{{blocks.reserve.outputs.result.transaction.public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "response": {
+    "transaction_id": {
+      "template": "{{blocks.reserve.outputs.result.transaction.public_id}}"
+    },
+    "protocol": {
+      "template": "{{blocks.facts.outputs.result.provider.protocol}}"
+    },
+    "redirect_url": {
+      "template": "{{blocks.authorize.outputs.redirectUrl}}"
+    },
+    "expires_at": {
+      "template": "{{blocks.reserve.outputs.result.transaction.expires_at}}",
+      "processors": [
+        "datetime_normalize"
+      ]
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "transaction_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "protocol": {
+        "enum": [
+          "oidc",
+          "saml"
+        ]
+      },
+      "redirect_url": {
+        "type": "string",
+        "format": "uri",
+        "maxLength": 32768
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "transaction_id",
+      "protocol",
+      "redirect_url",
+      "expires_at"
+    ],
+    "additionalProperties": false
+  }
+}

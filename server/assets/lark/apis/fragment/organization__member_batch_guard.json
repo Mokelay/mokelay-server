@@ -1,0 +1,291 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__member_batch_guard",
+  "fragment": true,
+  "params": [
+    "input"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "member_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "description": "Organization.member.public_id"
+            },
+            "maxItems": 100,
+            "minItems": 1
+          },
+          "primary_department_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "公开随机UUID，不暴露数据库自增主键"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "job_level_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "职级编码",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "member_ids"
+        ]
+      }
+    },
+    "required": [
+      "input"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "ids"
+    },
+    {
+      "uuid": "ids",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__member_batch_ids",
+        "params": {
+          "ids": {
+            "template": "{{params.input.member_ids}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "global"
+    },
+    {
+      "uuid": "department",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__member_batch_department",
+        "params": {
+          "public_id": {
+            "template": "{{params.input.primary_department_id}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  null,
+                  "missing"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "level"
+    },
+    {
+      "uuid": "level",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__member_level_patch",
+        "params": {
+          "input": {
+            "template": "{{params.input}}"
+          },
+          "existing_id": null
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "has_department"
+    },
+    {
+      "uuid": "has_department",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.department.outputs.result.id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "has_department_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "has_department_no",
+          "value": false,
+          "nextBlock": "has_level"
+        }
+      ]
+    },
+    {
+      "uuid": "has_level",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.input.job_level_code}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                false,
+                "missing"
+              ]
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION_FAILED"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "global",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__member_batch_global",
+        "params": {
+          "permission": "organization.member.manage"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "members"
+    },
+    {
+      "uuid": "members",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__member_batch_resolve",
+        "params": {
+          "ids": {
+            "template": "{{params.input.member_ids}}"
+          },
+          "global": {
+            "template": "{{blocks.global.outputs.result.allowed}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "department"
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "members": {
+      "template": "{{blocks.members.outputs.result.members}}"
+    },
+    "department_id": {
+      "template": "{{blocks.department.outputs.result.id}}"
+    },
+    "level_id": {
+      "template": "{{blocks.level.outputs.result.id}}"
+    },
+    "level_provided": {
+      "template": "{{params.input.job_level_code}}",
+      "processors": [
+        {
+          "processor": "default_value",
+          "param": [
+            false,
+            "missing"
+          ]
+        },
+        {
+          "processor": "compare",
+          "param": {
+            "operator": "ne",
+            "value": false
+          }
+        }
+      ]
+    },
+    "global": {
+      "template": "{{blocks.global.outputs.result.allowed}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "members": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 100,
+        "items": {
+          "type": "object"
+        }
+      },
+      "department_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "level_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "level_provided": {
+        "type": "boolean"
+      },
+      "global": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "members",
+      "department_id",
+      "level_id",
+      "level_provided",
+      "global"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,259 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__retention_batch_explicit",
+  "fragment": true,
+  "params": [
+    "tenant_id",
+    {
+      "key": "days"
+    },
+    "at",
+    "after_id",
+    "batch_size"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "tenant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "days": {
+        "type": [
+          "null",
+          "string"
+        ],
+        "pattern": "^[1-9][0-9]{0,3}$"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "after_id": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,18})$"
+      },
+      "batch_size": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000
+      }
+    },
+    "required": [
+      "tenant_id",
+      "days",
+      "at",
+      "after_id",
+      "batch_size"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "page"
+    },
+    {
+      "uuid": "page",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_message",
+        "fields": [
+          "id",
+          "conversation_id",
+          "row_version"
+        ],
+        "relations": [
+          {
+            "type": "inner",
+            "table": "feishu_admin.msg_conversation",
+            "alias": "conversation",
+            "localField": "conversation_id",
+            "foreignField": "id",
+            "fields": [
+              {
+                "field": "owner_tenant_id",
+                "as": "owner_tenant_id"
+              }
+            ]
+          }
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "conversation.owner_tenant_id",
+            "fieldValue": {
+              "template": "{{params.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": "active",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.after_id}}"
+            },
+            "conditionType": "GT"
+          },
+          {
+            "group": false,
+            "fieldName": "expires_at",
+            "fieldValue": {
+              "template": "{{params.at}}"
+            },
+            "conditionType": "LE"
+          }
+        ],
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ],
+        "page": 1,
+        "pageSize": {
+          "template": "{{params.batch_size}}"
+        }
+      },
+      "outputs": [
+        "datas",
+        "hasNextPage"
+      ],
+      "nextBlock": "empty"
+    },
+    {
+      "uuid": "empty",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.page.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 0
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "empty_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "empty_no",
+          "value": false,
+          "nextBlock": "expire"
+        }
+      ]
+    },
+    {
+      "uuid": "expire",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.page.outputs.datas}}"
+        },
+        "maxItems": 1000,
+        "fragmentUuid": "messenger__retention_expire",
+        "params": {
+          "tenant_id": {
+            "template": "{{params.tenant_id}}"
+          },
+          "row": {
+            "template": "{{iteration.item}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "expire_done",
+          "value": "done",
+          "nextBlock": "last"
+        }
+      ]
+    },
+    {
+      "uuid": "last",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__retention_last",
+        "params": {
+          "rows": {
+            "template": "{{blocks.page.outputs.datas}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "expired": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "next_after_id": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,18})$"
+      },
+      "has_more": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "expired",
+      "next_after_id",
+      "has_more"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "empty_yes": {
+      "expired": 0,
+      "next_after_id": {
+        "template": "{{params.after_id}}"
+      },
+      "has_more": false
+    },
+    "last": {
+      "expired": {
+        "template": "{{blocks.page.outputs.datas.length}}"
+      },
+      "next_after_id": {
+        "template": "{{blocks.last.outputs.result.last[0].id}}"
+      },
+      "has_more": {
+        "template": "{{blocks.page.outputs.hasNextPage}}"
+      }
+    }
+  }
+}

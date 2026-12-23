@@ -1,0 +1,217 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__ensure_identifier",
+  "fragment": true,
+  "params": [
+    "identifier"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "identifier": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "phone",
+              "email"
+            ]
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 320
+          },
+          "masked": {
+            "type": "string",
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "kind",
+          "issuer",
+          "value",
+          "masked"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "identifier"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "hash"
+    },
+    {
+      "uuid": "hash",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "hmac",
+        "credentialRef": "lark.auth.lookup",
+        "data": {
+          "template": "auth.identifier.v1:{{params.identifier.kind}}:{{params.identifier.issuer}}:{{params.identifier.value}}"
+        }
+      },
+      "outputs": [
+        "value",
+        "valid"
+      ],
+      "nextBlock": "encrypted_identifier"
+    },
+    {
+      "uuid": "encrypted_identifier",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "encrypt",
+        "credentialRef": "lark.auth.identifier",
+        "data": {
+          "template": "{{params.identifier.value}}"
+        },
+        "aad": {
+          "template": "auth.identifier.v1:{{blocks.hash.outputs.value}}"
+        }
+      },
+      "outputs": [
+        "value",
+        "valid"
+      ],
+      "nextBlock": "insert_identifier"
+    },
+    {
+      "uuid": "insert_identifier",
+      "functionName": "upsert",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.login_identifier",
+        "idField": "normalized_hmac",
+        "conflictFields": [
+          "kind",
+          "issuer",
+          "normalized_hmac"
+        ],
+        "conflictAction": "doNothing",
+        "fields": {
+          "kind": {
+            "template": "{{params.identifier.kind}}"
+          },
+          "issuer": {
+            "template": "{{params.identifier.issuer}}"
+          },
+          "normalized_hmac": {
+            "template": "{{blocks.hash.outputs.value}}"
+          },
+          "ciphertext": {
+            "template": "{{blocks.encrypted_identifier.outputs.value}}",
+            "processors": [
+              {
+                "processor": "binary_codec",
+                "param": {
+                  "from": "utf8",
+                  "to": "bytes"
+                }
+              }
+            ]
+          },
+          "key_ref": "lark.auth.identifier"
+        }
+      },
+      "outputs": [
+        "uuid",
+        "skipped"
+      ],
+      "nextBlock": "identifier"
+    },
+    {
+      "uuid": "identifier",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.login_identifier",
+        "fields": [
+          "id",
+          "status"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": {
+              "template": "{{params.identifier.kind}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "issuer",
+            "fieldValue": {
+              "template": "{{params.identifier.issuer}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "normalized_hmac",
+            "fieldValue": {
+              "template": "{{blocks.hash.outputs.value}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "identifier_active"
+    },
+    {
+      "uuid": "identifier_active",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.identifier.outputs.data.status}}",
+          "processors": [
+            {
+              "processor": "equals",
+              "param": "active"
+            }
+          ]
+        },
+        "code": "INVALID_VERIFICATION"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "id": {
+      "template": "{{blocks.identifier.outputs.data.id}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  }
+}

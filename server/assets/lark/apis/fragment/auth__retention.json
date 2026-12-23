@@ -1,0 +1,397 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__retention",
+  "fragment": true,
+  "params": [
+    "payload"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "role"
+    },
+    {
+      "uuid": "role",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{job.workerRole}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "auth_retention"
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "kind"
+    },
+    {
+      "uuid": "kind",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{job.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "auth.retention"
+              }
+            }
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "events"
+    },
+    {
+      "uuid": "events",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__retention_events",
+        "params": {
+          "cutoff": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "deliveries"
+    },
+    {
+      "uuid": "deliveries",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__retention_deliveries",
+        "params": {
+          "cutoff": {
+            "template": "{{blocks.clock.outputs.value}}"
+          },
+          "age": {
+            "template": "{{blocks.clock.outputs.value}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": -86400
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "requests"
+    },
+    {
+      "uuid": "requests",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__retention_requests",
+        "params": {
+          "cutoff": {
+            "template": "{{blocks.clock.outputs.value}}"
+          },
+          "age": {
+            "template": "{{blocks.clock.outputs.value}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": -86400
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "more_events"
+    },
+    {
+      "uuid": "more_events",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.events.outputs.result.selected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "more_events_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "more_events_no",
+          "value": false,
+          "nextBlock": "more_deliveries"
+        }
+      ]
+    },
+    {
+      "uuid": "more_deliveries",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.deliveries.outputs.result.selected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "more_deliveries_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "more_deliveries_no",
+          "value": false,
+          "nextBlock": "more_requests"
+        }
+      ]
+    },
+    {
+      "uuid": "more_requests",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.requests.outputs.result.selected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "more_requests_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "more_requests_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "more_events_yes": {
+      "job": {
+        "state": "retry",
+        "code": "RETENTION_BATCH_REMAINING",
+        "delaySeconds": 0
+      },
+      "selected": {
+        "events": {
+          "template": "{{blocks.events.outputs.result.selected}}"
+        },
+        "deliveries": {
+          "template": "{{blocks.deliveries.outputs.result.selected}}"
+        },
+        "requests": {
+          "template": "{{blocks.requests.outputs.result.selected}}"
+        }
+      }
+    },
+    "more_deliveries_yes": {
+      "job": {
+        "state": "retry",
+        "code": "RETENTION_BATCH_REMAINING",
+        "delaySeconds": 0
+      },
+      "selected": {
+        "events": {
+          "template": "{{blocks.events.outputs.result.selected}}"
+        },
+        "deliveries": {
+          "template": "{{blocks.deliveries.outputs.result.selected}}"
+        },
+        "requests": {
+          "template": "{{blocks.requests.outputs.result.selected}}"
+        }
+      }
+    },
+    "more_requests_yes": {
+      "job": {
+        "state": "retry",
+        "code": "RETENTION_BATCH_REMAINING",
+        "delaySeconds": 0
+      },
+      "selected": {
+        "events": {
+          "template": "{{blocks.events.outputs.result.selected}}"
+        },
+        "deliveries": {
+          "template": "{{blocks.deliveries.outputs.result.selected}}"
+        },
+        "requests": {
+          "template": "{{blocks.requests.outputs.result.selected}}"
+        }
+      }
+    },
+    "more_requests_no": {
+      "job": {
+        "state": "success"
+      },
+      "selected": {
+        "events": {
+          "template": "{{blocks.events.outputs.result.selected}}"
+        },
+        "deliveries": {
+          "template": "{{blocks.deliveries.outputs.result.selected}}"
+        },
+        "requests": {
+          "template": "{{blocks.requests.outputs.result.selected}}"
+        }
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "job": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "const": "success"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "const": "retry"
+              },
+              "code": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Z0-9_]{0,99}$"
+              },
+              "delaySeconds": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 3600
+              }
+            },
+            "required": [
+              "state",
+              "code",
+              "delaySeconds"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "selected": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "deliveries": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "requests": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "events",
+          "deliveries",
+          "requests"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "job",
+      "selected"
+    ],
+    "additionalProperties": false
+  }
+}

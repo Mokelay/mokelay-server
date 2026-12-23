@@ -1,0 +1,308 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__retention_preview_commit",
+  "fragment": true,
+  "params": [
+    "command"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "command": {
+        "type": "object",
+        "properties": {
+          "proposed_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 3650
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "expected_version"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "command"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "policy"
+    },
+    {
+      "uuid": "policy",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__retention_policy",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "version"
+    },
+    {
+      "uuid": "version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.command.expected_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{blocks.policy.outputs.result.version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "args": [],
+        "mode": "read",
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "impact"
+    },
+    {
+      "uuid": "impact",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__retention_impact",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "actor_member_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "policy_version": {
+            "template": "{{params.command.expected_version}}"
+          },
+          "proposed_days": {
+            "template": "{{params.command.proposed_days}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": null
+              }
+            ]
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "preview_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "uuid"
+    },
+    {
+      "uuid": "uuid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "save"
+    },
+    {
+      "uuid": "save",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_retention_preview",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "actor_member_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "created_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "policy_version": {
+            "template": "{{params.command.expected_version}}"
+          },
+          "proposed_days": {
+            "template": "{{params.command.proposed_days}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": null
+              }
+            ]
+          },
+          "expires_at": {
+            "template": "{{blocks.clock.outputs.data.at}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": {
+                  "offsetSeconds": 600,
+                  "precision": "microsecond"
+                }
+              }
+            ]
+          },
+          "affected_messages": {
+            "template": "{{blocks.impact.outputs.result.affected_messages}}"
+          },
+          "affected_attachments": {
+            "template": "{{blocks.impact.outputs.result.affected_attachments}}"
+          },
+          "impact_hash": {
+            "template": "{{blocks.impact.outputs.result.impact_hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "policy_version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      },
+      "proposed_days": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "minimum": 1,
+        "maximum": 3650
+      },
+      "affected_messages": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "affected_attachments": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "impact_hash": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "policy_version",
+      "proposed_days",
+      "affected_messages",
+      "affected_attachments",
+      "impact_hash",
+      "expires_at"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "id": {
+      "template": "{{blocks.uuid.outputs.value}}"
+    },
+    "policy_version": {
+      "template": "{{params.command.expected_version}}"
+    },
+    "proposed_days": {
+      "template": "{{params.command.proposed_days}}",
+      "processors": [
+        {
+          "processor": "default_value",
+          "param": null
+        }
+      ]
+    },
+    "expires_at": {
+      "template": "{{blocks.clock.outputs.data.at}}",
+      "processors": [
+        {
+          "processor": "datetime_normalize",
+          "param": {
+            "offsetSeconds": 600,
+            "precision": "microsecond"
+          }
+        }
+      ]
+    },
+    "affected_messages": {
+      "template": "{{blocks.impact.outputs.result.affected_messages}}"
+    },
+    "affected_attachments": {
+      "template": "{{blocks.impact.outputs.result.affected_attachments}}"
+    },
+    "impact_hash": {
+      "template": "{{blocks.impact.outputs.result.impact_hash}}"
+    }
+  }
+}

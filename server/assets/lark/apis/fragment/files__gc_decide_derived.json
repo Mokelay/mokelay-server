@@ -1,0 +1,910 @@
+{
+  "schemaVersion": 2,
+  "module": "files",
+  "uuid": "files__gc_decide_derived",
+  "fragment": true,
+  "params": [
+    "payload",
+    "loaded"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scan_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "candidate_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "upload_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "object_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "upload_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "object_id",
+          "scan_version",
+          "candidate_key"
+        ],
+        "additionalProperties": false
+      },
+      "loaded": {
+        "type": "object",
+        "properties": {
+          "derived": {
+            "type": "boolean"
+          },
+          "object": {
+            "type": "object"
+          },
+          "upload": {
+            "type": "object"
+          },
+          "parent": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "link": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "resource": {
+            "type": "object"
+          },
+          "resource_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            }
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "derived",
+          "object",
+          "upload",
+          "parent",
+          "link",
+          "resource",
+          "resource_ids",
+          "at"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload",
+      "loaded"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "candidate"
+    },
+    {
+      "uuid": "candidate",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.payload.candidate_key}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "candidate_yes",
+          "value": true,
+          "nextBlock": "candidate_shape"
+        },
+        {
+          "uuid": "candidate_no",
+          "value": false,
+          "nextBlock": "generation"
+        }
+      ]
+    },
+    {
+      "uuid": "candidate_shape",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.payload}}",
+          "processors": [
+            {
+              "processor": "schema_check",
+              "param": {
+                "type": "object",
+                "properties": {
+                  "object_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "scan_version": {
+                    "const": "1"
+                  },
+                  "candidate_key": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "object_id",
+                  "scan_version",
+                  "candidate_key"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "not_null"
+          ]
+        },
+        "code": "FILE_GC_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "candidate_key"
+    },
+    {
+      "uuid": "candidate_key",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.payload.candidate_key}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.loaded.object.public_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FILE_GC_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "generation"
+    },
+    {
+      "uuid": "generation",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.loaded.object.scan_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "integer",
+                "value": {
+                  "template": "{{params.payload.scan_version}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "generation_yes",
+          "value": true,
+          "nextBlock": "references"
+        },
+        {
+          "uuid": "generation_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "references",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.file_reference",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "stored_object_id",
+            "fieldValue": {
+              "template": "{{params.loaded.object.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "removed_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "bound"
+    },
+    {
+      "uuid": "bound",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.references.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "bound_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "bound_no",
+          "value": false,
+          "nextBlock": "holds"
+        }
+      ]
+    },
+    {
+      "uuid": "holds",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.retention_hold",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "resource_id",
+            "fieldValue": {
+              "template": "{{params.loaded.resource_ids}}"
+            },
+            "conditionType": "IN"
+          },
+          {
+            "group": false,
+            "fieldName": "released_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          },
+          {
+            "group": true,
+            "groupType": "OR",
+            "groups": [
+              {
+                "group": false,
+                "fieldName": "expires_at",
+                "fieldValue": null,
+                "conditionType": "ISNULL"
+              },
+              {
+                "group": false,
+                "fieldName": "expires_at",
+                "fieldValue": {
+                  "template": "{{params.loaded.at}}"
+                },
+                "conditionType": "GT"
+              }
+            ]
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "retained"
+    },
+    {
+      "uuid": "retained",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.holds.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "retained_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "retained_no",
+          "value": false,
+          "nextBlock": "linked"
+        }
+      ]
+    },
+    {
+      "uuid": "linked",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.loaded.link}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "linked_yes",
+          "value": true,
+          "nextBlock": "parent_refs"
+        },
+        {
+          "uuid": "linked_no",
+          "value": false,
+          "nextBlock": "deadline_exists"
+        }
+      ]
+    },
+    {
+      "uuid": "parent_refs",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.file_reference",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "stored_object_id",
+            "fieldValue": {
+              "template": "{{params.loaded.parent.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "removed_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "parent_bound"
+    },
+    {
+      "uuid": "parent_bound",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.parent_refs.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "parent_bound_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "parent_bound_no",
+          "value": false,
+          "nextBlock": "parent_state"
+        }
+      ]
+    },
+    {
+      "uuid": "parent_state",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.loaded.parent.object_state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "deleting"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "parent_state_yes",
+          "value": true,
+          "nextBlock": "purged"
+        },
+        {
+          "uuid": "parent_state_no",
+          "value": false,
+          "nextBlock": "parent_purged"
+        }
+      ]
+    },
+    {
+      "uuid": "parent_purged",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.loaded.parent.object_state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "purged"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "parent_purged_yes",
+          "value": true,
+          "nextBlock": "purged"
+        },
+        {
+          "uuid": "parent_purged_no",
+          "value": false,
+          "nextBlock": "parent_rejected"
+        }
+      ]
+    },
+    {
+      "uuid": "parent_rejected",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.loaded.parent.object_state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "rejected"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "parent_rejected_yes",
+          "value": true,
+          "nextBlock": "purged"
+        },
+        {
+          "uuid": "parent_rejected_no",
+          "value": false,
+          "nextBlock": "parent_cancelled"
+        }
+      ]
+    },
+    {
+      "uuid": "parent_cancelled",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.loaded.upload.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "cancelled"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "parent_cancelled_yes",
+          "value": true,
+          "nextBlock": "purged"
+        },
+        {
+          "uuid": "parent_cancelled_no",
+          "value": false,
+          "nextBlock": "upload_rejected"
+        }
+      ]
+    },
+    {
+      "uuid": "upload_rejected",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.loaded.upload.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "rejected"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "upload_rejected_yes",
+          "value": true,
+          "nextBlock": "purged"
+        },
+        {
+          "uuid": "upload_rejected_no",
+          "value": false,
+          "nextBlock": "parent_expired"
+        }
+      ]
+    },
+    {
+      "uuid": "parent_expired",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.loaded.upload.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "datetime",
+                "value": {
+                  "template": "{{params.loaded.at}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "parent_expired_yes",
+          "value": true,
+          "nextBlock": "purged"
+        },
+        {
+          "uuid": "parent_expired_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "deadline_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.loaded.object.expires_at}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FILE_GC_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "deadline"
+    },
+    {
+      "uuid": "deadline",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.loaded.object.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "datetime",
+                "value": {
+                  "template": "{{params.loaded.at}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "deadline_yes",
+          "value": true,
+          "nextBlock": "purged"
+        },
+        {
+          "uuid": "deadline_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "purged",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.loaded.object.object_state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "purged"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "purged_yes",
+          "value": true,
+          "nextBlock": "purged_candidate"
+        },
+        {
+          "uuid": "purged_no",
+          "value": false,
+          "nextBlock": "remove_candidate"
+        }
+      ]
+    },
+    {
+      "uuid": "purged_candidate",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.payload.candidate_key}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "purged_candidate_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "purged_candidate_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "remove_candidate",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.payload.candidate_key}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "remove_candidate_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "remove_candidate_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "generation_no": {
+      "action": "skip",
+      "reason": "superseded",
+      "key": {
+        "template": "{{params.loaded.object.object_key}}"
+      },
+      "version": {
+        "template": "{{params.loaded.object.version_key}}"
+      }
+    },
+    "bound_yes": {
+      "action": "skip",
+      "reason": "referenced",
+      "key": {
+        "template": "{{params.loaded.object.object_key}}"
+      },
+      "version": {
+        "template": "{{params.loaded.object.version_key}}"
+      }
+    },
+    "retained_yes": {
+      "action": "retry",
+      "reason": "retained",
+      "key": {
+        "template": "{{params.loaded.object.object_key}}"
+      },
+      "version": {
+        "template": "{{params.loaded.object.version_key}}"
+      }
+    },
+    "parent_bound_yes": {
+      "action": "skip",
+      "reason": "parent_referenced",
+      "key": {
+        "template": "{{params.loaded.object.object_key}}"
+      },
+      "version": {
+        "template": "{{params.loaded.object.version_key}}"
+      }
+    },
+    "parent_expired_no": {
+      "action": "skip",
+      "reason": "parent_active",
+      "key": {
+        "template": "{{params.loaded.object.object_key}}"
+      },
+      "version": {
+        "template": "{{params.loaded.object.version_key}}"
+      }
+    },
+    "deadline_no": {
+      "action": "skip",
+      "reason": "not_due",
+      "key": {
+        "template": "{{params.loaded.object.object_key}}"
+      },
+      "version": {
+        "template": "{{params.loaded.object.version_key}}"
+      }
+    },
+    "purged_candidate_yes": {
+      "action": "remove",
+      "reason": "media_late_candidate",
+      "key": {
+        "template": "{{params.loaded.object.object_key}}"
+      },
+      "version": null
+    },
+    "purged_candidate_no": {
+      "action": "skip",
+      "reason": "purged",
+      "key": {
+        "template": "{{params.loaded.object.object_key}}"
+      },
+      "version": {
+        "template": "{{params.loaded.object.version_key}}"
+      }
+    },
+    "remove_candidate_yes": {
+      "action": "remove",
+      "reason": "media_candidate",
+      "key": {
+        "template": "{{params.loaded.object.object_key}}"
+      },
+      "version": null
+    },
+    "remove_candidate_no": {
+      "action": "remove",
+      "reason": "media_child",
+      "key": {
+        "template": "{{params.loaded.object.object_key}}"
+      },
+      "version": {
+        "template": "{{params.loaded.object.version_key}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "enum": [
+          "remove",
+          "skip",
+          "retry"
+        ]
+      },
+      "reason": {
+        "type": "string"
+      },
+      "key": {
+        "type": "string"
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "action",
+      "reason",
+      "key",
+      "version"
+    ],
+    "additionalProperties": false
+  }
+}

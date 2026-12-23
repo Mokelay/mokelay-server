@@ -1,0 +1,535 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__busy_window",
+  "fragment": true,
+  "params": [
+    "identity",
+    "start_at",
+    "end_at",
+    "timezone",
+    {
+      "key": "exclude_event_id"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "identity": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "member_id": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "tenant_id",
+          "member_id"
+        ]
+      },
+      "start_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "end_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "timezone": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "exclude_event_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "identity",
+      "start_at",
+      "end_at",
+      "timezone",
+      "exclude_event_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "calendar"
+    },
+    {
+      "uuid": "calendar",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_calendar",
+        "fields": [
+          "id",
+          "timezone"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "owner_member_id",
+            "fieldValue": {
+              "template": "{{subject.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "primary",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "archived_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "active"
+    },
+    {
+      "uuid": "active",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.calendar.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "active_yes",
+          "value": true,
+          "nextBlock": "preference"
+        },
+        {
+          "uuid": "active_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "preference",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_preference",
+        "fields": [
+          "timezone",
+          "working_hours"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "viewer_tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "viewer_member_id",
+            "fieldValue": {
+              "template": "{{subject.memberId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "items"
+    },
+    {
+      "uuid": "items",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_calendar_busy_facts",
+        "args": [
+          {
+            "template": "{{params.start_at}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": -86400
+              },
+              {
+                "processor": "datetime_normalize",
+                "param": {
+                  "timeZone": "UTC",
+                  "format": "local_date"
+                }
+              }
+            ]
+          },
+          {
+            "template": "{{params.end_at}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": 172800
+              },
+              {
+                "processor": "datetime_normalize",
+                "param": {
+                  "timeZone": "UTC",
+                  "format": "local_date"
+                }
+              }
+            ]
+          },
+          {
+            "template": "{{params.exclude_event_id}}"
+          }
+        ],
+        "mode": "read",
+        "fields": [
+          "start_at",
+          "end_at",
+          "start_date",
+          "end_date",
+          "time_kind",
+          "timezone",
+          "availability",
+          "policy_allowed",
+          "participation_response",
+          "rsvp_override",
+          "rule_override"
+        ],
+        "limit": 1000
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "bounded"
+    },
+    {
+      "uuid": "bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.items.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "integer",
+                "value": 1000
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "spans"
+    },
+    {
+      "uuid": "spans",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.items.outputs.datas}}"
+        },
+        "maxItems": 1000,
+        "fragmentUuid": "calendar__busy_interval",
+        "params": {
+          "busy": {
+            "template": "{{iteration.item}}"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "spans_done",
+          "value": "done",
+          "nextBlock": "custom"
+        }
+      ]
+    },
+    {
+      "uuid": "custom",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.preference.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "custom_yes",
+          "value": true,
+          "nextBlock": "work"
+        },
+        {
+          "uuid": "custom_no",
+          "value": false,
+          "nextBlock": "defaults"
+        }
+      ]
+    },
+    {
+      "uuid": "work",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__time_windows",
+        "params": {
+          "input": {
+            "operation": "window",
+            "timezone": {
+              "template": "{{blocks.preference.outputs.data.timezone}}"
+            },
+            "start_at": {
+              "template": "{{params.start_at}}"
+            },
+            "end_at": {
+              "template": "{{params.end_at}}"
+            },
+            "weekly": {
+              "template": "{{blocks.preference.outputs.data.working_hours}}"
+            },
+            "busy": {
+              "template": "{{blocks.spans.outputs.results}}",
+              "processors": [
+                {
+                  "processor": "array_filter",
+                  "param": {
+                    "required": [
+                      "include"
+                    ],
+                    "properties": {
+                      "include": {
+                        "const": true
+                      }
+                    }
+                  }
+                },
+                {
+                  "processor": "array_map",
+                  "param": "/value"
+                }
+              ]
+            },
+            "window_timezone": {
+              "template": "{{params.timezone}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "defaults",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__time_windows",
+        "params": {
+          "input": {
+            "operation": "window",
+            "timezone": {
+              "template": "{{blocks.calendar.outputs.data.timezone}}"
+            },
+            "start_at": {
+              "template": "{{params.start_at}}"
+            },
+            "end_at": {
+              "template": "{{params.end_at}}"
+            },
+            "weekly": [
+              {
+                "weekday": 1,
+                "start": "09:00",
+                "end": "18:00"
+              },
+              {
+                "weekday": 2,
+                "start": "09:00",
+                "end": "18:00"
+              },
+              {
+                "weekday": 3,
+                "start": "09:00",
+                "end": "18:00"
+              },
+              {
+                "weekday": 4,
+                "start": "09:00",
+                "end": "18:00"
+              },
+              {
+                "weekday": 5,
+                "start": "09:00",
+                "end": "18:00"
+              }
+            ],
+            "busy": {
+              "template": "{{blocks.spans.outputs.results}}",
+              "processors": [
+                {
+                  "processor": "array_filter",
+                  "param": {
+                    "required": [
+                      "include"
+                    ],
+                    "properties": {
+                      "include": {
+                        "const": true
+                      }
+                    }
+                  }
+                },
+                {
+                  "processor": "array_map",
+                  "param": "/value"
+                }
+              ]
+            },
+            "window_timezone": {
+              "template": "{{params.timezone}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "blocks": {
+        "type": "array"
+      },
+      "working_hours": {
+        "type": "array"
+      },
+      "busy_blocks": {
+        "type": "array"
+      },
+      "identity": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "member_id": {
+            "type": "string",
+            "maxLength": 100
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "tenant_id",
+          "member_id"
+        ]
+      },
+      "unknown": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "blocks",
+      "working_hours",
+      "busy_blocks",
+      "identity",
+      "unknown"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "active_no": {
+      "blocks": [],
+      "working_hours": [],
+      "busy_blocks": [],
+      "identity": {
+        "template": "{{params.identity}}"
+      },
+      "unknown": true
+    },
+    "work": {
+      "identity": {
+        "template": "{{params.identity}}"
+      },
+      "unknown": false,
+      "blocks": {
+        "template": "{{blocks.work.outputs.result.data.blocks}}"
+      },
+      "busy_blocks": {
+        "template": "{{blocks.work.outputs.result.data.blocks}}"
+      },
+      "working_hours": {
+        "template": "{{blocks.work.outputs.result.data.working_hours}}"
+      }
+    },
+    "defaults": {
+      "identity": {
+        "template": "{{params.identity}}"
+      },
+      "unknown": false,
+      "blocks": {
+        "template": "{{blocks.defaults.outputs.result.data.blocks}}"
+      },
+      "busy_blocks": {
+        "template": "{{blocks.defaults.outputs.result.data.blocks}}"
+      },
+      "working_hours": {
+        "template": "{{blocks.defaults.outputs.result.data.working_hours}}"
+      }
+    }
+  }
+}

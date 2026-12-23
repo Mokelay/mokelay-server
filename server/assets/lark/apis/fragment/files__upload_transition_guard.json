@@ -1,0 +1,471 @@
+{
+  "schemaVersion": 2,
+  "module": "files",
+  "uuid": "files__upload_transition_guard",
+  "fragment": true,
+  "params": [
+    "action",
+    "state",
+    "object_state",
+    "expires_at",
+    "now"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "enum": [
+          "write",
+          "complete",
+          "cancel"
+        ]
+      },
+      "state": {
+        "enum": [
+          "issued",
+          "uploaded",
+          "scanning",
+          "processing",
+          "ready",
+          "rejected",
+          "cancelled"
+        ]
+      },
+      "object_state": {
+        "enum": [
+          "uploading",
+          "processing",
+          "ready",
+          "rejected",
+          "deleting",
+          "purged"
+        ]
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "now": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "action",
+      "state",
+      "object_state",
+      "expires_at",
+      "now"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "not_purged"
+    },
+    {
+      "uuid": "not_purged",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.object_state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": "purged"
+              }
+            }
+          ]
+        },
+        "code": "FILE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "action"
+    },
+    {
+      "uuid": "action",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.action}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "action_write",
+          "value": "write",
+          "nextBlock": "writable"
+        },
+        {
+          "uuid": "action_complete",
+          "value": "complete",
+          "nextBlock": "completion"
+        },
+        {
+          "uuid": "action_cancel",
+          "value": "cancel",
+          "nextBlock": null
+        },
+        {
+          "uuid": "action_default",
+          "type": "DEFAULT",
+          "nextBlock": "invalid"
+        }
+      ]
+    },
+    {
+      "uuid": "writable",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "issued"
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "uploading"
+    },
+    {
+      "uuid": "uploading",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.object_state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "uploading"
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "write_fresh"
+    },
+    {
+      "uuid": "write_fresh",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{params.now}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "UPLOAD_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "completion",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.state}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "completion_issued",
+          "value": "issued",
+          "nextBlock": "not_uploaded"
+        },
+        {
+          "uuid": "completion_uploaded",
+          "value": "uploaded",
+          "nextBlock": "complete_fresh"
+        },
+        {
+          "uuid": "completion_scanning",
+          "value": "scanning",
+          "nextBlock": "complete_fresh"
+        },
+        {
+          "uuid": "completion_processing",
+          "value": "processing",
+          "nextBlock": "complete_fresh"
+        },
+        {
+          "uuid": "completion_ready",
+          "value": "ready",
+          "nextBlock": "complete_fresh"
+        },
+        {
+          "uuid": "completion_rejected",
+          "value": "rejected",
+          "nextBlock": "rejected"
+        },
+        {
+          "uuid": "completion_cancelled",
+          "value": "cancelled",
+          "nextBlock": "unavailable"
+        },
+        {
+          "uuid": "completion_default",
+          "type": "DEFAULT",
+          "nextBlock": "invalid"
+        }
+      ]
+    },
+    {
+      "uuid": "complete_fresh",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{params.now}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "UPLOAD_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "not_deleting"
+    },
+    {
+      "uuid": "not_deleting",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.object_state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": "deleting"
+              }
+            }
+          ]
+        },
+        "code": "FILE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "not_rejected"
+    },
+    {
+      "uuid": "not_rejected",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.object_state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": "rejected"
+              }
+            }
+          ]
+        },
+        "code": "FILE_REJECTED"
+      },
+      "outputs": [],
+      "nextBlock": "consistent"
+    },
+    {
+      "uuid": "consistent",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.state}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "consistent_uploaded",
+          "value": "uploaded",
+          "nextBlock": "expect_uploading"
+        },
+        {
+          "uuid": "consistent_scanning",
+          "value": "scanning",
+          "nextBlock": "expect_processing"
+        },
+        {
+          "uuid": "consistent_processing",
+          "value": "processing",
+          "nextBlock": "expect_processing"
+        },
+        {
+          "uuid": "consistent_ready",
+          "value": "ready",
+          "nextBlock": "expect_ready"
+        },
+        {
+          "uuid": "consistent_default",
+          "type": "DEFAULT",
+          "nextBlock": "invalid"
+        }
+      ]
+    },
+    {
+      "uuid": "expect_uploading",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.object_state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "uploading"
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "expect_processing",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.object_state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "processing"
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "expect_ready",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.object_state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "ready"
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "not_uploaded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "FILE_NOT_READY"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "rejected",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "FILE_REJECTED"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "unavailable",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "FILE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "invalid",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "response": {
+    "allowed": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "allowed": {
+        "const": true
+      }
+    },
+    "required": [
+      "allowed"
+    ],
+    "additionalProperties": false
+  }
+}

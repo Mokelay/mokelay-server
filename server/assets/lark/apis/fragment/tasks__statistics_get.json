@@ -1,0 +1,531 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__statistics_get",
+  "fragment": true,
+  "params": [
+    "query"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "all",
+              "open",
+              "completed",
+              "overdue"
+            ]
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ]
+      }
+    },
+    "required": [
+      "query"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "args": [],
+        "mode": "read",
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "dates"
+    },
+    {
+      "uuid": "dates",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.query.from}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                null,
+                "missing"
+              ]
+            },
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "dates_yes",
+          "value": true,
+          "nextBlock": "until"
+        },
+        {
+          "uuid": "dates_no",
+          "value": false,
+          "nextBlock": "candidates"
+        }
+      ]
+    },
+    {
+      "uuid": "until",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.query.to}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                null,
+                "missing"
+              ]
+            },
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "until_yes",
+          "value": true,
+          "nextBlock": "ordered"
+        },
+        {
+          "uuid": "until_no",
+          "value": false,
+          "nextBlock": "candidates"
+        }
+      ]
+    },
+    {
+      "uuid": "ordered",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.query.from}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "value": {
+                  "template": "{{params.query.to}}"
+                },
+                "type": "strict"
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "candidates"
+    },
+    {
+      "uuid": "candidates",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_visible_tasks_after",
+        "fields": [
+          "task_id",
+          "public_id",
+          "tenant_id"
+        ],
+        "args": [
+          "0"
+        ],
+        "limit": 1000,
+        "mode": "read"
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "candidates_full"
+    },
+    {
+      "uuid": "candidates_full",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.candidates.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1000
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "candidates_full_yes",
+          "value": true,
+          "nextBlock": "candidates_overflow"
+        },
+        {
+          "uuid": "candidates_full_no",
+          "value": false,
+          "nextBlock": "select"
+        }
+      ]
+    },
+    {
+      "uuid": "candidates_overflow",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_visible_tasks_after",
+        "fields": [
+          "task_id",
+          "public_id",
+          "tenant_id"
+        ],
+        "args": [
+          {
+            "template": "{{blocks.candidates.outputs.datas[999].task_id}}"
+          }
+        ],
+        "limit": 1000,
+        "mode": "read"
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "candidates_budget"
+    },
+    {
+      "uuid": "candidates_budget",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.candidates_overflow.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 0
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "select"
+    },
+    {
+      "uuid": "select",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.candidates.outputs.datas}}"
+        },
+        "maxItems": 1000,
+        "fragmentUuid": "tasks__statistics_candidate",
+        "params": {
+          "query": {
+            "template": "{{params.query}}"
+          },
+          "task_id": {
+            "template": "{{iteration.item.public_id}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "select_done",
+          "value": "done",
+          "nextBlock": "project"
+        }
+      ]
+    },
+    {
+      "uuid": "project",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__statistics_project",
+        "params": {
+          "query": {
+            "template": "{{params.query}}"
+          },
+          "rows": {
+            "template": "{{blocks.select.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_map",
+                "param": "/value"
+              },
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "total": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      },
+      "completed": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      },
+      "overdue": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      },
+      "completion_rate": {
+        "anyOf": [
+          {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "assignees": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "identity": {
+              "type": "object",
+              "properties": {
+                "tenant_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "member_id": {
+                  "type": "string",
+                  "maxLength": 100
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "tenant_id",
+                "member_id"
+              ]
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "identity",
+            "count"
+          ]
+        },
+        "maxItems": 100
+      },
+      "trend": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "day": {
+              "type": "string",
+              "format": "date"
+            },
+            "completed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "day",
+            "completed"
+          ]
+        },
+        "maxItems": 100
+      },
+      "drilldown_filter": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "completed",
+              "all",
+              "overdue"
+            ]
+          },
+          "assignee": {
+            "type": "object",
+            "properties": {
+              "tenant_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "member_id": {
+                "type": "string",
+                "maxLength": 100
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "tenant_id",
+              "member_id"
+            ]
+          },
+          "list_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "priority": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "custom",
+              "due_asc",
+              "created_desc"
+            ]
+          },
+          "group_by": {
+            "type": "string",
+            "enum": [
+              "custom",
+              "assignee",
+              "due",
+              "single_field"
+            ]
+          },
+          "field_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 100
+          },
+          "layout": {
+            "type": "string",
+            "enum": [
+              "list",
+              "board",
+              "gantt",
+              "dashboard"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "sort",
+          "group_by",
+          "field_ids",
+          "layout"
+        ]
+      },
+      "snapshot_version": {
+        "type": "string",
+        "maxLength": 128
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "total",
+      "completed",
+      "overdue",
+      "completion_rate",
+      "assignees",
+      "trend",
+      "drilldown_filter",
+      "snapshot_version"
+    ]
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0,
+    "mode": "root"
+  },
+  "response": {
+    "template": "{{blocks.project.outputs.result}}"
+  }
+}

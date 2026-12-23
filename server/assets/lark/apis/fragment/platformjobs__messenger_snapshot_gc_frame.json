@@ -1,0 +1,494 @@
+{
+  "schemaVersion": 2,
+  "module": "platformjobs",
+  "uuid": "platformjobs__messenger_snapshot_gc_frame",
+  "fragment": true,
+  "params": [
+    "payload"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "run_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "cursor": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
+              },
+              "page": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,18}$"
+              }
+            },
+            "required": [
+              "run_id",
+              "cursor",
+              "page"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "required": [
+      "payload"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "kind"
+    },
+    {
+      "uuid": "kind",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{job.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "messenger.list_snapshot_gc"
+              }
+            }
+          ]
+        },
+        "code": "LIST_SNAPSHOT_GC_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "phase"
+    },
+    {
+      "uuid": "phase",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{job.phase}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "commit"
+              }
+            }
+          ]
+        },
+        "code": "LIST_SNAPSHOT_GC_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "role"
+    },
+    {
+      "uuid": "role",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{job.workerRole}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "default"
+              }
+            }
+          ]
+        },
+        "code": "LIST_SNAPSHOT_GC_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "current",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.platform_job",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "payload",
+          "source_event_id",
+          "dedupe_key",
+          "lease_until",
+          "available_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{job.publicId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "messenger.list_snapshot_gc",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "running",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "lease_owner",
+            "fieldValue": {
+              "template": "{{job.owner}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "lease_token",
+            "fieldValue": {
+              "template": "{{job.token}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "current_exists"
+    },
+    {
+      "uuid": "current_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.current.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "LIST_SNAPSHOT_GC_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.current.outputs.data.lease_until}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.data.at}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "LIST_SNAPSHOT_GC_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "due"
+    },
+    {
+      "uuid": "params_payload_same",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.payload}}",
+          "processors": [
+            "canonical_json",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.current.outputs.data.payload}}",
+                  "processors": [
+                    "canonical_json"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "LIST_SNAPSHOT_GC_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "child"
+    },
+    {
+      "uuid": "child",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.payload.run_id}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                null,
+                "missing"
+              ]
+            },
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "child_yes",
+          "value": true,
+          "nextBlock": "root_origin"
+        },
+        {
+          "uuid": "child_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "due",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.current.outputs.data.available_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.data.at}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "LIST_SNAPSHOT_GC_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "params_payload_same"
+    },
+    {
+      "uuid": "root_origin",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.platform_job",
+        "fields": [
+          "public_id",
+          "payload",
+          "state"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.run_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "messenger.list_snapshot_gc",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "root_exists"
+    },
+    {
+      "uuid": "root_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.root_origin.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "LIST_SNAPSHOT_GC_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "root_completed"
+    },
+    {
+      "uuid": "root_completed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.root_origin.outputs.data.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "succeeded"
+              }
+            }
+          ]
+        },
+        "code": "LIST_SNAPSHOT_GC_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "root_payload"
+    },
+    {
+      "uuid": "root_payload",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.root_origin.outputs.data.payload}}",
+          "processors": [
+            "canonical_json",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "{}"
+              }
+            }
+          ]
+        },
+        "code": "LIST_SNAPSHOT_GC_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "child_no": {
+      "run_id": {
+        "template": "{{job.publicId}}"
+      },
+      "cursor": "0",
+      "page": "0",
+      "at": {
+        "template": "{{blocks.clock.outputs.data.at}}",
+        "processors": [
+          "datetime_normalize"
+        ]
+      }
+    },
+    "root_payload": {
+      "run_id": {
+        "template": "{{params.payload.run_id}}"
+      },
+      "cursor": {
+        "template": "{{params.payload.cursor}}"
+      },
+      "page": {
+        "template": "{{params.payload.page}}"
+      },
+      "at": {
+        "template": "{{blocks.clock.outputs.data.at}}",
+        "processors": [
+          "datetime_normalize"
+        ]
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "run_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "cursor": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,18})$"
+      },
+      "page": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,18})$"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "run_id",
+      "cursor",
+      "page",
+      "at"
+    ],
+    "additionalProperties": false
+  }
+}

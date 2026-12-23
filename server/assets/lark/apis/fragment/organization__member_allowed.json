@@ -1,0 +1,279 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__member_allowed",
+  "fragment": true,
+  "params": [
+    "actor_id",
+    "member_id",
+    "permission"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "actor_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "member_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "permission": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      }
+    },
+    "required": [
+      "actor_id",
+      "member_id",
+      "permission"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "permission"
+    },
+    {
+      "uuid": "permission",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.permission",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "code",
+            "fieldValue": {
+              "template": "{{params.permission}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "known"
+    },
+    {
+      "uuid": "known",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.permission.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "CONTACT_EDIT_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "facts"
+    },
+    {
+      "uuid": "facts",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__managed_member_facts",
+        "params": {
+          "member_id": {
+            "template": "{{params.member_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "assignments"
+    },
+    {
+      "uuid": "assignments",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.admin_assignment",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{params.actor_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          },
+          {
+            "group": false,
+            "fieldName": "requested_grant.permission_id",
+            "fieldValue": {
+              "template": "{{blocks.permission.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ],
+        "relations": [
+          {
+            "type": "inner",
+            "table": "feishu_admin.admin_role_grant",
+            "alias": "requested_grant",
+            "localField": "role_id",
+            "foreignField": "role_id",
+            "fields": []
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "assignments_bounded"
+    },
+    {
+      "uuid": "assignments_bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.assignments.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "roles"
+    },
+    {
+      "uuid": "roles",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.assignments.outputs.datas}}"
+        },
+        "fragmentUuid": "organization__managed_role_member_permission",
+        "params": {
+          "assignment_id": {
+            "template": "{{iteration.item.id}}"
+          },
+          "actor_id": {
+            "template": "{{params.actor_id}}"
+          },
+          "member_id": {
+            "template": "{{params.member_id}}"
+          },
+          "permission_id": {
+            "template": "{{blocks.permission.outputs.data.id}}"
+          },
+          "ancestry": {
+            "template": "{{blocks.facts.outputs.result.ancestry}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "roles_done",
+          "value": "done",
+          "nextBlock": "allowed"
+        }
+      ]
+    },
+    {
+      "uuid": "allowed",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__permission_any",
+        "params": {
+          "matches": {
+            "template": "{{blocks.roles.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "matched": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "matched"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "allowed": {
+      "template": "{{blocks.allowed.outputs.result.allowed}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "allowed": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "allowed"
+    ],
+    "additionalProperties": false
+  }
+}

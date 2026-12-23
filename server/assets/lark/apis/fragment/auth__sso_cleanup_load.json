@@ -1,0 +1,191 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__sso_cleanup_load",
+  "fragment": true,
+  "params": [
+    "transaction_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "transaction_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "transaction_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "transaction"
+    },
+    {
+      "uuid": "transaction",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.sso_auth_transaction",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "status",
+          "pkce_verifier_ref",
+          "expires_at",
+          "cleanup_completed_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.transaction_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.transaction.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "exists_yes",
+          "value": true,
+          "nextBlock": "done"
+        },
+        {
+          "uuid": "exists_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "done",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.transaction.outputs.data.cleanup_completed_at}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "done_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "done_no",
+          "value": false,
+          "nextBlock": "expiry"
+        }
+      ]
+    },
+    {
+      "uuid": "expiry",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.transaction.outputs.data.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "datetime",
+                "value": {
+                  "template": "{{now}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "expiry_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "expiry_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "exists_no": {
+      "state": "skip",
+      "transaction": null
+    },
+    "done_yes": {
+      "state": "skip",
+      "transaction": null
+    },
+    "expiry_no": {
+      "state": "wait",
+      "transaction": null
+    },
+    "expiry_yes": {
+      "state": "delete",
+      "transaction": {
+        "template": "{{blocks.transaction.outputs.data}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "state": {
+        "enum": [
+          "skip",
+          "wait",
+          "delete"
+        ]
+      },
+      "transaction": {
+        "type": [
+          "object",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "state",
+      "transaction"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,804 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__policy_scope_covers",
+  "fragment": true,
+  "params": [
+    "scope_id",
+    "binding"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "scope_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "binding": {
+        "type": "object",
+        "properties": {
+          "subject_kind": {
+            "type": "string",
+            "description": "作用层级",
+            "enum": [
+              "tenant",
+              "department",
+              "group",
+              "member"
+            ],
+            "example": "tenant"
+          },
+          "subject_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "既有组织公开 ID",
+              "minLength": 1,
+              "maxLength": 100,
+              "example": "member-qa"
+            },
+            "description": "空数组仅允许 tenant；其他层级至少一项",
+            "maxItems": 100
+          },
+          "include_descendants": {
+            "type": "boolean",
+            "description": "仅部门可包含后代",
+            "example": true
+          }
+        },
+        "required": [
+          "subject_kind",
+          "subject_ids",
+          "include_descendants"
+        ],
+        "additionalProperties": false,
+        "description": ""
+      }
+    },
+    "required": [
+      "scope_id",
+      "binding"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "scope"
+    },
+    {
+      "uuid": "scope",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.scope_set",
+        "fields": [
+          "base_mode",
+          "domain"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.scope_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.scope.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "exists_yes",
+          "value": true,
+          "nextBlock": "people"
+        },
+        {
+          "uuid": "exists_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "people",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.scope.outputs.data.domain}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "people"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "people_yes",
+          "value": true,
+          "nextBlock": "enabled"
+        },
+        {
+          "uuid": "people_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "enabled",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.scope.outputs.data.base_mode}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": "none"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "enabled_yes",
+          "value": true,
+          "nextBlock": "excluded_members"
+        },
+        {
+          "uuid": "enabled_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "excluded_members",
+      "functionName": "count",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.scope_member",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "scope_id",
+            "fieldValue": {
+              "template": "{{params.scope_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "effect",
+            "fieldValue": "exclude",
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "total"
+      ],
+      "nextBlock": "excluded_groups"
+    },
+    {
+      "uuid": "excluded_groups",
+      "functionName": "count",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.scope_group",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "scope_id",
+            "fieldValue": {
+              "template": "{{params.scope_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "effect",
+            "fieldValue": "exclude",
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "total"
+      ],
+      "nextBlock": "excluded_departments"
+    },
+    {
+      "uuid": "excluded_departments",
+      "functionName": "count",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.scope_department",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "scope_id",
+            "fieldValue": {
+              "template": "{{params.scope_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "effect",
+            "fieldValue": "exclude",
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "total"
+      ],
+      "nextBlock": "all"
+    },
+    {
+      "uuid": "all",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.scope.outputs.data.base_mode}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "all"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "all_yes",
+          "value": true,
+          "nextBlock": "all_members"
+        },
+        {
+          "uuid": "all_no",
+          "value": false,
+          "nextBlock": "kind"
+        }
+      ]
+    },
+    {
+      "uuid": "all_members",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.excluded_members.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 0
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "all_members_yes",
+          "value": true,
+          "nextBlock": "all_groups"
+        },
+        {
+          "uuid": "all_members_no",
+          "value": false,
+          "nextBlock": "kind"
+        }
+      ]
+    },
+    {
+      "uuid": "all_groups",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.excluded_groups.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 0
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "all_groups_yes",
+          "value": true,
+          "nextBlock": "all_departments"
+        },
+        {
+          "uuid": "all_groups_no",
+          "value": false,
+          "nextBlock": "kind"
+        }
+      ]
+    },
+    {
+      "uuid": "all_departments",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.excluded_departments.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 0
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "all_departments_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "all_departments_no",
+          "value": false,
+          "nextBlock": "kind"
+        }
+      ]
+    },
+    {
+      "uuid": "kind",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.binding.subject_kind}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "kind_member",
+          "value": "member",
+          "nextBlock": "members"
+        },
+        {
+          "uuid": "kind_group",
+          "value": "group",
+          "nextBlock": "no_member_exclusions"
+        },
+        {
+          "uuid": "kind_department",
+          "value": "department",
+          "nextBlock": "no_member_exclusions"
+        },
+        {
+          "uuid": "kind_default",
+          "type": "DEFAULT",
+          "nextBlock": "denied"
+        }
+      ]
+    },
+    {
+      "uuid": "no_member_exclusions",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.excluded_members.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 0
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "no_member_exclusions_yes",
+          "value": true,
+          "nextBlock": "no_group_exclusions"
+        },
+        {
+          "uuid": "no_member_exclusions_no",
+          "value": false,
+          "nextBlock": "denied"
+        }
+      ]
+    },
+    {
+      "uuid": "no_group_exclusions",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.excluded_groups.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 0
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "no_group_exclusions_yes",
+          "value": true,
+          "nextBlock": "no_department_exclusions"
+        },
+        {
+          "uuid": "no_group_exclusions_no",
+          "value": false,
+          "nextBlock": "denied"
+        }
+      ]
+    },
+    {
+      "uuid": "no_department_exclusions",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.excluded_departments.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 0
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "no_department_exclusions_yes",
+          "value": true,
+          "nextBlock": "group_or_department"
+        },
+        {
+          "uuid": "no_department_exclusions_no",
+          "value": false,
+          "nextBlock": "denied"
+        }
+      ]
+    },
+    {
+      "uuid": "group_or_department",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.binding.subject_kind}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "group_or_department_group",
+          "value": "group",
+          "nextBlock": "groups"
+        },
+        {
+          "uuid": "group_or_department_department",
+          "value": "department",
+          "nextBlock": "departments"
+        },
+        {
+          "uuid": "group_or_department_default",
+          "type": "DEFAULT",
+          "nextBlock": "denied"
+        }
+      ]
+    },
+    {
+      "uuid": "denied",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__policy_any",
+        "params": {
+          "matches": []
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "members",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{params.binding.subject_ids}}"
+        },
+        "fragmentUuid": "organization__policy_cover_member",
+        "params": {
+          "scope_id": {
+            "template": "{{params.scope_id}}"
+          },
+          "public_id": {
+            "template": "{{iteration.item}}"
+          },
+          "include_descendants": {
+            "template": "{{params.binding.include_descendants}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "members_done",
+          "value": "done",
+          "nextBlock": "members_all"
+        }
+      ]
+    },
+    {
+      "uuid": "members_all",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__policy_all",
+        "params": {
+          "rows": {
+            "template": "{{blocks.members.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "matched": {
+                      "const": false
+                    }
+                  },
+                  "required": [
+                    "matched"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "groups",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{params.binding.subject_ids}}"
+        },
+        "fragmentUuid": "organization__policy_cover_group",
+        "params": {
+          "scope_id": {
+            "template": "{{params.scope_id}}"
+          },
+          "public_id": {
+            "template": "{{iteration.item}}"
+          },
+          "include_descendants": {
+            "template": "{{params.binding.include_descendants}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "groups_done",
+          "value": "done",
+          "nextBlock": "groups_all"
+        }
+      ]
+    },
+    {
+      "uuid": "groups_all",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__policy_all",
+        "params": {
+          "rows": {
+            "template": "{{blocks.groups.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "matched": {
+                      "const": false
+                    }
+                  },
+                  "required": [
+                    "matched"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "departments",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{params.binding.subject_ids}}"
+        },
+        "fragmentUuid": "organization__policy_cover_department",
+        "params": {
+          "scope_id": {
+            "template": "{{params.scope_id}}"
+          },
+          "public_id": {
+            "template": "{{iteration.item}}"
+          },
+          "include_descendants": {
+            "template": "{{params.binding.include_descendants}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "departments_done",
+          "value": "done",
+          "nextBlock": "departments_all"
+        }
+      ]
+    },
+    {
+      "uuid": "departments_all",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__policy_all",
+        "params": {
+          "rows": {
+            "template": "{{blocks.departments.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "matched": {
+                      "const": false
+                    }
+                  },
+                  "required": [
+                    "matched"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "exists_no": {
+      "matched": false
+    },
+    "people_no": {
+      "matched": false
+    },
+    "enabled_no": {
+      "matched": false
+    },
+    "denied": {
+      "matched": false
+    },
+    "all_departments_yes": {
+      "matched": true
+    },
+    "members_all": {
+      "matched": {
+        "template": "{{blocks.members_all.outputs.result.matched}}"
+      }
+    },
+    "groups_all": {
+      "matched": {
+        "template": "{{blocks.groups_all.outputs.result.matched}}"
+      }
+    },
+    "departments_all": {
+      "matched": {
+        "template": "{{blocks.departments_all.outputs.result.matched}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "matched": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "matched"
+    ],
+    "additionalProperties": false
+  }
+}

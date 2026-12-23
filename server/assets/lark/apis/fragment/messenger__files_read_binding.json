@@ -1,0 +1,346 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__files_read_binding",
+  "fragment": true,
+  "params": [
+    "object_id",
+    "resource_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "object_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "resource_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "object_id",
+      "resource_id"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "message"
+    },
+    {
+      "uuid": "message",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_message",
+        "fields": [
+          "id",
+          "conversation_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "conditionType": "EQ",
+            "fieldValue": {
+              "template": "{{params.resource_id}}"
+            }
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "message_exists"
+    },
+    {
+      "uuid": "message_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.message.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FILE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "object"
+    },
+    {
+      "uuid": "object",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__bound_object_read_lock",
+        "params": {
+          "object_id": {
+            "template": "{{params.object_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "bindings"
+    },
+    {
+      "uuid": "bindings",
+      "functionName": "list",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_attachment",
+        "fields": [
+          "public_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "owner_tenant_id",
+            "conditionType": "EQ",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            }
+          },
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "conditionType": "EQ",
+            "fieldValue": {
+              "template": "{{blocks.message.outputs.data.conversation_id}}"
+            }
+          },
+          {
+            "group": false,
+            "fieldName": "message_id",
+            "conditionType": "EQ",
+            "fieldValue": {
+              "template": "{{blocks.message.outputs.data.id}}"
+            }
+          },
+          {
+            "group": false,
+            "fieldName": "stored_object_id",
+            "conditionType": "EQ",
+            "fieldValue": {
+              "template": "{{blocks.object.outputs.result.id}}"
+            }
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "conditionType": "EQ",
+            "fieldValue": "available"
+          }
+        ],
+        "orderBy": [
+          {
+            "fieldName": "ordinal",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 11
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "bounded"
+    },
+    {
+      "uuid": "bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.bindings.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 10
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "candidates"
+    },
+    {
+      "uuid": "candidates",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.bindings.outputs.datas}}"
+        },
+        "fragmentUuid": "messenger__files_read_candidate",
+        "params": {
+          "binding_id": {
+            "template": "{{iteration.item.public_id}}"
+          },
+          "object_id": {
+            "template": "{{blocks.object.outputs.result.id}}"
+          },
+          "message_id": {
+            "template": "{{blocks.message.outputs.data.id}}"
+          },
+          "conversation_id": {
+            "template": "{{blocks.message.outputs.data.conversation_id}}"
+          },
+          "resource_id": {
+            "template": "{{params.resource_id}}"
+          }
+        },
+        "maxItems": 10
+      },
+      "nodes": [
+        {
+          "uuid": "candidates_done",
+          "value": "done",
+          "nextBlock": "binding"
+        }
+      ]
+    },
+    {
+      "uuid": "binding",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__files_first_binding",
+        "params": {
+          "matches": {
+            "template": "{{blocks.candidates.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "found": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "found"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "response": {
+    "objectId": {
+      "template": "{{blocks.object.outputs.result.id}}"
+    },
+    "objectPublicId": {
+      "template": "{{blocks.object.outputs.result.publicId}}"
+    },
+    "objectVersion": {
+      "template": "{{blocks.object.outputs.result.version}}"
+    },
+    "scanVersion": {
+      "template": "{{blocks.object.outputs.result.scanVersion}}"
+    },
+    "objectOwnerMemberId": {
+      "template": "{{blocks.object.outputs.result.objectOwnerMemberId}}"
+    },
+    "objectResourceVersion": {
+      "template": "{{blocks.object.outputs.result.resourceVersion}}"
+    },
+    "bindingPublicId": {
+      "template": "{{blocks.binding.outputs.result.bindingPublicId}}"
+    },
+    "bindingVersion": {
+      "template": "{{blocks.binding.outputs.result.bindingVersion}}"
+    },
+    "referenceId": {
+      "template": "{{blocks.binding.outputs.result.referenceId}}"
+    },
+    "referenceVersion": {
+      "template": "{{blocks.binding.outputs.result.referenceVersion}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "objectId": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "objectPublicId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "objectVersion": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "scanVersion": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "objectOwnerMemberId": {
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "objectResourceVersion": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "bindingPublicId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "bindingVersion": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "referenceId": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "referenceVersion": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "objectId",
+      "objectPublicId",
+      "objectVersion",
+      "scanVersion",
+      "objectOwnerMemberId",
+      "objectResourceVersion",
+      "bindingPublicId",
+      "bindingVersion",
+      "referenceId",
+      "referenceVersion"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,307 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__member_departure_commit",
+  "fragment": true,
+  "params": [
+    {
+      "key": "payload"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "journal_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "event_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "after_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "journal_id",
+          "member_id",
+          "event_id",
+          "sequence",
+          "after_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "worker"
+    },
+    {
+      "uuid": "worker",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{job.kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "contacts.member_departure"
+              }
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "phase"
+    },
+    {
+      "uuid": "phase",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{job.phase}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "commit"
+              }
+            }
+          ]
+        },
+        "code": "SERVICE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_security_change",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "source"
+    },
+    {
+      "uuid": "source",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__contacts_departure_current",
+        "params": {
+          "journal_id": {
+            "template": "{{params.payload.journal_id}}"
+          },
+          "member_id": {
+            "template": "{{params.payload.member_id}}"
+          },
+          "event_id": {
+            "template": "{{params.payload.event_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "current",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.source.outputs.result.current}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "current_yes",
+          "value": true,
+          "nextBlock": "batch"
+        },
+        {
+          "uuid": "current_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "batch",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__contacts_departure_batch",
+        "params": {
+          "member_id": {
+            "template": "{{params.payload.member_id}}"
+          },
+          "after_id": {
+            "template": "{{params.payload.after_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "done"
+    },
+    {
+      "uuid": "done",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.batch.outputs.result.done}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "done_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "done_no",
+          "value": false,
+          "nextBlock": "capacity"
+        }
+      ]
+    },
+    {
+      "uuid": "capacity",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.payload.sequence}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "strict",
+                "value": 1000000
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "next"
+    },
+    {
+      "uuid": "next",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__enqueue_contact_departure",
+        "params": {
+          "journal_id": {
+            "template": "{{params.payload.journal_id}}"
+          },
+          "member_id": {
+            "template": "{{params.payload.member_id}}"
+          },
+          "event_id": {
+            "template": "{{params.payload.event_id}}"
+          },
+          "sequence": {
+            "template": "{{params.payload.sequence}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          },
+          "after_id": {
+            "template": "{{blocks.batch.outputs.result.after_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "current_no": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "done_yes": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "next": {
+      "job": {
+        "state": "success"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "job": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "const": "success"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "job"
+    ],
+    "additionalProperties": false
+  }
+}

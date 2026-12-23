@@ -1,0 +1,343 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__department_create",
+  "fragment": true,
+  "params": [
+    "input",
+    "key"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "名称1–200码点",
+            "example": "示例文本",
+            "minLength": 1
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "租户内唯一编码",
+            "example": "PRODUCT",
+            "minLength": 1
+          },
+          "parent_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "父部门，省略为根",
+            "example": "10000000-0000-4000-8000-000000000001"
+          },
+          "leader_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 100,
+              "description": "有效任职负责人",
+              "example": "member-a1"
+            },
+            "maxItems": 20,
+            "description": ""
+          },
+          "sort_order": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "排序",
+            "example": 1
+          }
+        },
+        "additionalProperties": false,
+        "description": "",
+        "required": [
+          "name",
+          "code"
+        ]
+      },
+      "key": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "input",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_security_change",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "guard"
+    },
+    {
+      "uuid": "guard",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__require_department_permission",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "normalized"
+    },
+    {
+      "uuid": "normalized",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__department_create_input",
+        "params": {
+          "input": {
+            "template": "{{params.input}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "leaders"
+    },
+    {
+      "uuid": "leaders",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.normalized.outputs.result.input.leader_ids.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 0
+              }
+            }
+          ]
+        },
+        "code": "INVALID_LEADER"
+      },
+      "outputs": [],
+      "nextBlock": "parent"
+    },
+    {
+      "uuid": "parent",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__department_parent",
+        "params": {
+          "id": {
+            "template": "{{blocks.normalized.outputs.result.parent_id}}"
+          },
+          "permission": "contacts.department.manage"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "digest"
+    },
+    {
+      "uuid": "digest",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__request_digest",
+        "params": {
+          "request": {
+            "template": "{{blocks.normalized.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__idempotency_begin",
+        "params": {
+          "operation": "adminDepartmentCreate",
+          "target": "departments",
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "hash": {
+            "template": "{{blocks.digest.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "apply"
+        }
+      ]
+    },
+    {
+      "uuid": "apply",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__department_create_apply",
+        "params": {
+          "input": {
+            "template": "{{params.input}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__idempotency_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "operation": "adminDepartmentCreate",
+          "target": "departments",
+          "hash": {
+            "template": "{{blocks.digest.outputs.result.hash}}"
+          },
+          "result_ref": {
+            "template": "{{blocks.apply.outputs.result.data.id}}"
+          },
+          "data": {
+            "template": "{{blocks.apply.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "replay_yes": {
+      "data": {
+        "template": "{{blocks.receipt.outputs.result.data.data}}"
+      }
+    },
+    "finish": {
+      "data": {
+        "template": "{{blocks.apply.outputs.result.data}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "部门公开ID",
+            "example": "10000000-0000-4000-8000-000000000001"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "名称",
+            "example": "示例文本"
+          },
+          "parent_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "父部门公开ID；根层省略",
+            "example": "10000000-0000-4000-8000-000000000001"
+          },
+          "visible_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "当前可见有效成员数",
+            "example": 1
+          },
+          "has_children": {
+            "type": "boolean",
+            "description": "是否有可见子部门",
+            "default": false,
+            "example": false
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "版本",
+            "example": 1
+          }
+        },
+        "additionalProperties": false,
+        "description": "",
+        "required": [
+          "id",
+          "name",
+          "visible_count",
+          "has_children",
+          "version"
+        ]
+      }
+    },
+    "required": [
+      "data"
+    ],
+    "additionalProperties": false
+  }
+}

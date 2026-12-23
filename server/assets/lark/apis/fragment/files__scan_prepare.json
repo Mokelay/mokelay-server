@@ -1,0 +1,255 @@
+{
+  "schemaVersion": 2,
+  "module": "files",
+  "uuid": "files__scan_prepare",
+  "fragment": true,
+  "params": [
+    "payload"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scan_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "object_id",
+          "scan_version"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "loaded"
+    },
+    {
+      "uuid": "loaded",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__scan_load",
+        "params": {
+          "payload": {
+            "template": "{{params.payload}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "scan"
+    },
+    {
+      "uuid": "scan",
+      "functionName": "httpRequest",
+      "inputs": {
+        "targetRef": "lark.files.scan",
+        "idempotencyKey": {
+          "template": "files.scan:{{params.payload.object_id}}:{{params.payload.scan_version}}"
+        },
+        "body": {
+          "object_id": {
+            "template": "{{blocks.loaded.outputs.result.object_id}}"
+          },
+          "object_key": {
+            "template": "{{blocks.loaded.outputs.result.object_key}}"
+          },
+          "version_key": {
+            "template": "{{blocks.loaded.outputs.result.version_key}}"
+          },
+          "bucket": {
+            "template": "{{blocks.loaded.outputs.result.bucket}}"
+          },
+          "scan_version": {
+            "template": "{{blocks.loaded.outputs.result.scan_version}}"
+          },
+          "sha256": {
+            "template": "{{blocks.loaded.outputs.result.sha256}}"
+          },
+          "bytes": {
+            "template": "{{blocks.loaded.outputs.result.bytes}}"
+          }
+        }
+      },
+      "outputs": [
+        "status",
+        "data",
+        "errorCode"
+      ],
+      "nextBlock": "accepted"
+    },
+    {
+      "uuid": "accepted",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.scan.outputs.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 200
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "response_valid"
+    },
+    {
+      "uuid": "response_valid",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.scan.outputs.errorCode}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "FILE_SCAN_RESULT_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "candidate"
+    },
+    {
+      "uuid": "candidate",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__scan_candidate",
+        "params": {
+          "loaded": {
+            "template": "{{blocks.loaded.outputs.result}}"
+          },
+          "report": {
+            "template": "{{blocks.scan.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "response": {
+    "template": "{{blocks.candidate.outputs.result}}"
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "result": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "lease_token": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "object_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "scan_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "result": {
+            "enum": [
+              "clean",
+              "rejected"
+            ]
+          }
+        },
+        "required": [
+          "job_id",
+          "lease_token",
+          "object_id",
+          "sha256",
+          "scan_version",
+          "result"
+        ],
+        "additionalProperties": false
+      },
+      "object_version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "object_key": {
+        "type": "string",
+        "maxLength": 256,
+        "pattern": "^lark/[1-9][0-9]{0,18}/objects/[a-f0-9-]{36}$",
+        "x-sensitive": true
+      },
+      "version_key": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 200,
+        "pattern": "^[^\\u0000-\\u001f\\u007f]+$",
+        "x-sensitive": true
+      },
+      "actual_mime": {
+        "type": "string",
+        "maxLength": 160,
+        "pattern": "^[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+$"
+      },
+      "bytes": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 104857600
+      },
+      "policy_rejection": {
+        "enum": [
+          null,
+          "FILE_LIMIT_EXCEEDED"
+        ]
+      }
+    },
+    "required": [
+      "result",
+      "object_version",
+      "object_key",
+      "version_key",
+      "actual_mime",
+      "bytes",
+      "policy_rejection"
+    ],
+    "additionalProperties": false
+  }
+}

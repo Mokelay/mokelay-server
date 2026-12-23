@@ -192,3 +192,17 @@ it('filters by application and rejects cross-application Fragment references', a
   const result = await listMokelayApiJsons(true, storage(Object.keys(complete), complete), 'lark')
   expect(result).toMatchObject({ count: 1, apis: [{ uuid: 'logic', assetApp: 'lark' }] })
 })
+
+function namedRelease() {
+  const uuid='f1920a9a-7610-43ac-b68c-adbc80c95210'
+  const manifest:any={schemaVersion:1,application:'lark',releaseId:'fixture',status:'draft',http:[],assets:[{path:'apis/auth_sign_in.json',kind:'endpoint',module:'auth',uuid,sha256:'a'.repeat(64)}]}
+  const values:Record<string,any>={'lark/manifest.json':manifest,'lark/apis/auth_sign_in.json':apiJson(uuid,'Sign in')}
+  return{uuid,manifest,values,read:()=>listMokelayApiJsons(false,storage(Object.keys(values),values),'lark')}
+}
+it('resolves business filenames through the application manifest while preserving stable API UUIDs',async()=>{const f=namedRelease();expect(await f.read()).toMatchObject({count:1,apis:[{uuid:f.uuid,alias:'Sign in',assetApp:'lark'}]})})
+it('rejects a renamed asset whose contents disagree with the manifest UUID',async()=>{const f=namedRelease();f.values['lark/apis/auth_sign_in.json'].uuid='unrelated';await expect(f.read()).rejects.toMatchObject({data:{code:'API_JSON_UUID_MISMATCH'}})})
+it('rejects conflicting manifest UUIDs, paths, fragment kinds and application identities',async()=>{
+ for(const change of[(m:any)=>m.assets.push({...m.assets[0],path:'apis/other.json'}),(m:any)=>m.assets.push({...m.assets[0],uuid:'other'}),(m:any)=>m.assets[0].kind='fragment',(m:any)=>m.application='other']){const f=namedRelease();change(f.manifest);await expect(f.read()).rejects.toMatchObject({data:{code:'APPLICATION_RELEASE_INVALID'}})}
+})
+it('rejects an unregistered legacy alias colliding with a manifest-bound UUID',async()=>{const f=namedRelease();f.values['lark/apis/'+f.uuid+'.json']=apiJson(f.uuid,'Unregistered alias');await expect(f.read()).rejects.toMatchObject({data:{code:'API_JSON_INVALID_SCHEMA'}})})
+it('rejects malformed manifests instead of silently falling back to filename identity',async()=>{const f=namedRelease();f.values['lark/manifest.json']='invalid';await expect(f.read()).rejects.toMatchObject({data:{code:'APPLICATION_RELEASE_INVALID'}})})

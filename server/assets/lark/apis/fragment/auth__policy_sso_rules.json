@@ -1,0 +1,498 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__policy_sso_rules",
+  "fragment": true,
+  "params": [
+    "rules",
+    "sso_methods"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "rules": {
+        "type": "object",
+        "properties": {
+          "allowed_methods": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 5,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "description": "认证方式",
+              "enum": [
+                "password",
+                "phone_otp",
+                "email_otp",
+                "sso",
+                "qr"
+              ],
+              "example": "password"
+            },
+            "description": "同层冲突取交集，空集拒绝发布",
+            "example": [
+              "password",
+              "phone_otp"
+            ]
+          },
+          "member_mfa": {
+            "type": "string",
+            "description": "普通成员 MFA 要求",
+            "enum": [
+              "optional",
+              "password_channel",
+              "password_totp"
+            ],
+            "example": "optional"
+          },
+          "web_absolute_seconds": {
+            "type": "integer",
+            "description": "普通 Web 绝对寿命",
+            "minimum": 60,
+            "maximum": 2592000,
+            "example": 43200
+          },
+          "web_idle_seconds": {
+            "type": "integer",
+            "description": "普通 Web 闲置寿命",
+            "minimum": 60,
+            "maximum": 604800,
+            "example": 1800
+          },
+          "remember_absolute_seconds": {
+            "type": "integer",
+            "description": "记住登录绝对寿命",
+            "minimum": 60,
+            "maximum": 2592000,
+            "example": 2592000
+          },
+          "remember_idle_seconds": {
+            "type": "integer",
+            "description": "记住登录闲置寿命",
+            "minimum": 60,
+            "maximum": 604800,
+            "example": 604800
+          },
+          "admin_absolute_seconds": {
+            "type": "integer",
+            "description": "后台绝对寿命",
+            "minimum": 60,
+            "maximum": 28800,
+            "example": 28800
+          },
+          "admin_idle_seconds": {
+            "type": "integer",
+            "description": "后台闲置寿命",
+            "minimum": 60,
+            "maximum": 1800,
+            "example": 1800
+          },
+          "max_browser_sessions": {
+            "type": "integer",
+            "description": "浏览器会话上限",
+            "minimum": 1,
+            "maximum": 5,
+            "example": 5
+          },
+          "sso_only": {
+            "type": "boolean",
+            "description": "P1 支持；P0 必须 false",
+            "example": false
+          },
+          "identity_provider_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "allowed_methods",
+          "member_mfa",
+          "web_absolute_seconds",
+          "web_idle_seconds",
+          "remember_absolute_seconds",
+          "remember_idle_seconds",
+          "admin_absolute_seconds",
+          "admin_idle_seconds",
+          "max_browser_sessions",
+          "sso_only",
+          "identity_provider_ids"
+        ],
+        "additionalProperties": false
+      },
+      "sso_methods": {
+        "type": "array",
+        "items": {
+          "const": "sso"
+        },
+        "maxItems": 1
+      }
+    },
+    "required": [
+      "rules",
+      "sso_methods"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "one_provider"
+    },
+    {
+      "uuid": "one_provider",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.rules.identity_provider_ids.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "sso"
+    },
+    {
+      "uuid": "sso",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.rules.sso_only}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "sso_yes",
+          "value": true,
+          "nextBlock": "provider_required"
+        },
+        {
+          "uuid": "sso_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "provider_required",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.rules.identity_provider_ids.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "method_required"
+    },
+    {
+      "uuid": "method_required",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.sso_methods.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "provider"
+    },
+    {
+      "uuid": "provider",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.identity_provider",
+        "fields": [
+          "id",
+          "configuration_version",
+          "tested_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.rules.identity_provider_ids[0]}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "enabled",
+            "fieldValue": true,
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "provider_exists"
+    },
+    {
+      "uuid": "provider_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.provider.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "tested"
+    },
+    {
+      "uuid": "tested",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.provider.outputs.data.tested_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.provider.outputs.data.configuration_version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "sso_no": {
+      "allowed_methods": {
+        "template": "{{params.rules.allowed_methods}}"
+      },
+      "member_mfa": {
+        "template": "{{params.rules.member_mfa}}"
+      },
+      "web_absolute_seconds": {
+        "template": "{{params.rules.web_absolute_seconds}}"
+      },
+      "web_idle_seconds": {
+        "template": "{{params.rules.web_idle_seconds}}"
+      },
+      "remember_absolute_seconds": {
+        "template": "{{params.rules.remember_absolute_seconds}}"
+      },
+      "remember_idle_seconds": {
+        "template": "{{params.rules.remember_idle_seconds}}"
+      },
+      "admin_absolute_seconds": {
+        "template": "{{params.rules.admin_absolute_seconds}}"
+      },
+      "admin_idle_seconds": {
+        "template": "{{params.rules.admin_idle_seconds}}"
+      },
+      "max_browser_sessions": {
+        "template": "{{params.rules.max_browser_sessions}}"
+      },
+      "sso_only": {
+        "template": "{{params.rules.sso_only}}"
+      },
+      "identity_provider_ids": {
+        "template": "{{params.rules.identity_provider_ids}}"
+      }
+    },
+    "tested": {
+      "allowed_methods": [
+        "sso"
+      ],
+      "member_mfa": {
+        "template": "{{params.rules.member_mfa}}"
+      },
+      "web_absolute_seconds": {
+        "template": "{{params.rules.web_absolute_seconds}}"
+      },
+      "web_idle_seconds": {
+        "template": "{{params.rules.web_idle_seconds}}"
+      },
+      "remember_absolute_seconds": {
+        "template": "{{params.rules.remember_absolute_seconds}}"
+      },
+      "remember_idle_seconds": {
+        "template": "{{params.rules.remember_idle_seconds}}"
+      },
+      "admin_absolute_seconds": {
+        "template": "{{params.rules.admin_absolute_seconds}}"
+      },
+      "admin_idle_seconds": {
+        "template": "{{params.rules.admin_idle_seconds}}"
+      },
+      "max_browser_sessions": {
+        "template": "{{params.rules.max_browser_sessions}}"
+      },
+      "sso_only": {
+        "template": "{{params.rules.sso_only}}"
+      },
+      "identity_provider_ids": {
+        "template": "{{params.rules.identity_provider_ids}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "allowed_methods": {
+        "type": "array",
+        "minItems": 0,
+        "maxItems": 5,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "description": "认证方式",
+          "enum": [
+            "password",
+            "phone_otp",
+            "email_otp",
+            "sso",
+            "qr"
+          ],
+          "example": "password"
+        },
+        "description": "同层冲突取交集，空集拒绝发布",
+        "example": [
+          "password",
+          "phone_otp"
+        ]
+      },
+      "member_mfa": {
+        "type": "string",
+        "description": "普通成员 MFA 要求",
+        "enum": [
+          "optional",
+          "password_channel",
+          "password_totp"
+        ],
+        "example": "optional"
+      },
+      "web_absolute_seconds": {
+        "type": "integer",
+        "description": "普通 Web 绝对寿命",
+        "minimum": 60,
+        "maximum": 2592000,
+        "example": 43200
+      },
+      "web_idle_seconds": {
+        "type": "integer",
+        "description": "普通 Web 闲置寿命",
+        "minimum": 60,
+        "maximum": 604800,
+        "example": 1800
+      },
+      "remember_absolute_seconds": {
+        "type": "integer",
+        "description": "记住登录绝对寿命",
+        "minimum": 60,
+        "maximum": 2592000,
+        "example": 2592000
+      },
+      "remember_idle_seconds": {
+        "type": "integer",
+        "description": "记住登录闲置寿命",
+        "minimum": 60,
+        "maximum": 604800,
+        "example": 604800
+      },
+      "admin_absolute_seconds": {
+        "type": "integer",
+        "description": "后台绝对寿命",
+        "minimum": 60,
+        "maximum": 28800,
+        "example": 28800
+      },
+      "admin_idle_seconds": {
+        "type": "integer",
+        "description": "后台闲置寿命",
+        "minimum": 60,
+        "maximum": 1800,
+        "example": 1800
+      },
+      "max_browser_sessions": {
+        "type": "integer",
+        "description": "浏览器会话上限",
+        "minimum": 1,
+        "maximum": 5,
+        "example": 5
+      },
+      "sso_only": {
+        "type": "boolean",
+        "description": "P1 支持；P0 必须 false",
+        "example": false
+      },
+      "identity_provider_ids": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "maxItems": 100
+      }
+    },
+    "required": [
+      "allowed_methods",
+      "member_mfa",
+      "web_absolute_seconds",
+      "web_idle_seconds",
+      "remember_absolute_seconds",
+      "remember_idle_seconds",
+      "admin_absolute_seconds",
+      "admin_idle_seconds",
+      "max_browser_sessions",
+      "sso_only",
+      "identity_provider_ids"
+    ],
+    "additionalProperties": false
+  }
+}

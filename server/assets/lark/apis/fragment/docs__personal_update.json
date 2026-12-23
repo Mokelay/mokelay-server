@@ -1,0 +1,486 @@
+{
+  "schemaVersion": 2,
+  "module": "docs",
+  "uuid": "docs__personal_update",
+  "fragment": true,
+  "params": [
+    "resource_id",
+    "operation",
+    "command",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "resource_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "operation": {
+        "type": "string",
+        "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,79}$"
+      },
+      "command": {
+        "type": "object"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "resource_id",
+      "operation",
+      "command",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "resource"
+    },
+    {
+      "uuid": "resource",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_resource",
+        "fields": [
+          "id",
+          "public_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.resource_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "resource_exists"
+    },
+    {
+      "uuid": "resource_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.resource.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "relation"
+    },
+    {
+      "uuid": "relation",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_personal",
+        "fields": [
+          "id",
+          "row_version",
+          "favorite",
+          "watching",
+          "last_visited_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "resource_id",
+            "fieldValue": {
+              "template": "{{blocks.resource.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "new"
+    },
+    {
+      "uuid": "new",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.relation.outputs.data}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": false
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "new_yes",
+          "value": true,
+          "nextBlock": "create_or_clear"
+        },
+        {
+          "uuid": "new_no",
+          "value": false,
+          "nextBlock": "save"
+        }
+      ]
+    },
+    {
+      "uuid": "create_or_clear",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.operation}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "docVisit"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "create_or_clear_yes",
+          "value": true,
+          "nextBlock": "uuid"
+        },
+        {
+          "uuid": "create_or_clear_no",
+          "value": false,
+          "nextBlock": "checked"
+        }
+      ]
+    },
+    {
+      "uuid": "checked",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.command.favorite}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                {
+                  "template": "{{params.command.watching}}",
+                  "processors": [
+                    {
+                      "processor": "default_value",
+                      "param": [
+                        false,
+                        "missing"
+                      ]
+                    }
+                  ]
+                },
+                "missing"
+              ]
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "checked_yes",
+          "value": true,
+          "nextBlock": "uuid"
+        },
+        {
+          "uuid": "checked_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "uuid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "insert"
+    },
+    {
+      "uuid": "insert",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_personal",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "tenant_id": {
+            "template": "{{subject.tenantId}}"
+          },
+          "resource_id": {
+            "template": "{{blocks.resource.outputs.data.id}}"
+          },
+          "member_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "favorite": {
+            "template": "{{params.command.favorite}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  false,
+                  "missing"
+                ]
+              }
+            ]
+          },
+          "watching": {
+            "template": "{{params.command.watching}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  false,
+                  "missing"
+                ]
+              }
+            ]
+          },
+          "last_visited_at": {
+            "template": "{{params.command.visited}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  null,
+                  "missing"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "inserted"
+    },
+    {
+      "uuid": "inserted",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.insert.outputs.uuid}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "save",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_personal",
+        "fields": {
+          "favorite": {
+            "template": "{{params.command.favorite}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  {
+                    "template": "{{blocks.relation.outputs.data.favorite}}"
+                  },
+                  "missing"
+                ]
+              }
+            ]
+          },
+          "watching": {
+            "template": "{{params.command.watching}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  {
+                    "template": "{{blocks.relation.outputs.data.watching}}"
+                  },
+                  "missing"
+                ]
+              }
+            ]
+          },
+          "last_visited_at": {
+            "template": "{{params.command.visited}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  {
+                    "template": "{{blocks.relation.outputs.data.last_visited_at}}"
+                  },
+                  "missing"
+                ]
+              }
+            ]
+          },
+          "updated_at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.relation.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.relation.outputs.data.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "increments": {
+          "row_version": "1"
+        }
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "save_one"
+    },
+    {
+      "uuid": "save_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.save.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "ok": {
+        "type": "boolean"
+      },
+      "version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      }
+    },
+    "required": [
+      "ok",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "checked_no": {
+      "ok": true,
+      "version": "1"
+    },
+    "inserted": {
+      "ok": true,
+      "version": "1"
+    },
+    "save_one": {
+      "ok": true,
+      "version": {
+        "template": "{{blocks.relation.outputs.data.row_version}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": {
+              "addend": "1",
+              "representation": "int64"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

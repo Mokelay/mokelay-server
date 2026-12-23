@@ -1,0 +1,406 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__policy_calculate_preview",
+  "fragment": true,
+  "params": [
+    "policy_id",
+    "version_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "policy_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "version_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "policy_id",
+      "version_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "organization"
+    },
+    {
+      "uuid": "organization",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__policy_snapshot_facts",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "auth"
+    },
+    {
+      "uuid": "auth",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__policy_snapshot_facts",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "accounts"
+    },
+    {
+      "uuid": "accounts",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account",
+        "fields": [
+          "id",
+          "public_id",
+          "member_id",
+          "status",
+          "auth_version",
+          "password_required",
+          "mfa_enabled",
+          "recovery_batch_id",
+          "recovery_codes_acknowledged_at",
+          "row_version",
+          "tenant_id"
+        ],
+        "conditions": [],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "accounts_bounded"
+    },
+    {
+      "uuid": "accounts_bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.accounts.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "impact"
+    },
+    {
+      "uuid": "impact",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.accounts.outputs.datas}}"
+        },
+        "fragmentUuid": "auth__policy_account_impact",
+        "params": {
+          "account": {
+            "template": "{{iteration.item}}"
+          },
+          "policy_id": {
+            "template": "{{params.policy_id}}"
+          },
+          "version_id": {
+            "template": "{{params.version_id}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "impact_done",
+          "value": "done",
+          "nextBlock": "registered"
+        }
+      ]
+    },
+    {
+      "uuid": "registered",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_recovery_admin",
+        "fields": [
+          "tenant_account_id",
+          "last_verified_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "enabled",
+            "fieldValue": true,
+            "conditionType": "EQ"
+          }
+        ],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "registered_bounded"
+    },
+    {
+      "uuid": "registered_bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.registered.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "recovery"
+    },
+    {
+      "uuid": "recovery",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.registered.outputs.datas}}"
+        },
+        "fragmentUuid": "auth__policy_recovery_safety",
+        "params": {
+          "account_id": {
+            "template": "{{iteration.item.tenant_account_id}}"
+          },
+          "last_verified_at": {
+            "template": "{{iteration.item.last_verified_at}}",
+            "processors": [
+              "datetime_normalize"
+            ]
+          },
+          "policy_id": {
+            "template": "{{params.policy_id}}"
+          },
+          "version_id": {
+            "template": "{{params.version_id}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "recovery_done",
+          "value": "done",
+          "nextBlock": "summary"
+        }
+      ]
+    },
+    {
+      "uuid": "summary",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__policy_preview_summary",
+        "params": {
+          "impact": {
+            "template": "{{blocks.impact.outputs.results}}"
+          },
+          "recovery": {
+            "template": "{{blocks.recovery.outputs.results}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "revoke_budget"
+    },
+    {
+      "uuid": "hash",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__policy_snapshot_hash",
+        "params": {
+          "facts": {
+            "organization": {
+              "template": "{{blocks.organization.outputs.result}}"
+            },
+            "auth": {
+              "template": "{{blocks.auth.outputs.result}}"
+            },
+            "impact": {
+              "template": "{{blocks.impact.outputs.results}}"
+            },
+            "recovery": {
+              "template": "{{blocks.recovery.outputs.results}}"
+            },
+            "summary": {
+              "template": "{{blocks.summary.outputs.result}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "revoke_budget",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.summary.outputs.result.revoked_ids.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 512
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "hash"
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "input_hash": {
+      "template": "{{blocks.hash.outputs.result.hash}}"
+    },
+    "summary": {
+      "template": "{{blocks.summary.outputs.result}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "input_hash": {
+        "type": "string"
+      },
+      "summary": {
+        "type": "object",
+        "properties": {
+          "affected_accounts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "revoked_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "maxItems": 10000
+          },
+          "conflicts": {
+            "type": "array",
+            "maxItems": 201,
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "description": "冲突码",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "example": "NO_AUTH_PATH"
+                },
+                "subject_id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "description": "受影响对象公开 ID",
+                      "minLength": 1,
+                      "maxLength": 100,
+                      "example": "合成测试说明"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "受影响对象公开 ID",
+                  "example": null
+                },
+                "message": {
+                  "type": "string",
+                  "description": "脱敏说明",
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "example": "合成测试说明"
+                }
+              },
+              "required": [
+                "code",
+                "subject_id",
+                "message"
+              ],
+              "additionalProperties": false,
+              "description": ""
+            }
+          },
+          "publishable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "affected_accounts",
+          "revoked_ids",
+          "conflicts",
+          "publishable"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "input_hash",
+      "summary"
+    ],
+    "additionalProperties": false
+  }
+}

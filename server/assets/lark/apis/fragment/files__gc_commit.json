@@ -1,0 +1,933 @@
+{
+  "schemaVersion": 2,
+  "module": "files",
+  "uuid": "files__gc_commit",
+  "fragment": true,
+  "params": [
+    "payload",
+    "prepared"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scan_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "candidate_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "upload_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "object_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "upload_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "object_id",
+          "scan_version",
+          "candidate_key"
+        ],
+        "additionalProperties": false
+      },
+      "prepared": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "object",
+            "properties": {
+              "job_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "lease_token": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "object_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "scan_version": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,18}$"
+              },
+              "candidate_key": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              },
+              "outcome": {
+                "enum": [
+                  "purged",
+                  "candidate_removed",
+                  "skipped",
+                  "retained"
+                ]
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "job_id",
+              "lease_token",
+              "object_id",
+              "scan_version",
+              "candidate_key",
+              "outcome",
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "object_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "object_key": {
+            "type": "string"
+          },
+          "version_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bucket": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "remove",
+              "skip",
+              "retry"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "object_version",
+          "object_key",
+          "version_key",
+          "bucket",
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload",
+      "prepared"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "phase"
+    },
+    {
+      "uuid": "phase",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{job.phase}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "commit"
+              }
+            }
+          ]
+        },
+        "code": "FILE_GC_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "load"
+    },
+    {
+      "uuid": "load",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__gc_load",
+        "params": {
+          "payload": {
+            "template": "{{params.payload}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "decision"
+    },
+    {
+      "uuid": "decision",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__gc_decision",
+        "params": {
+          "payload": {
+            "template": "{{params.payload}}"
+          },
+          "loaded": {
+            "template": "{{blocks.load.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "selection"
+    },
+    {
+      "uuid": "selection",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__gc_selection",
+        "params": {
+          "payload": {
+            "template": "{{params.payload}}"
+          },
+          "loaded": {
+            "template": "{{blocks.load.outputs.result}}"
+          },
+          "decision": {
+            "template": "{{blocks.decision.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "same"
+    },
+    {
+      "uuid": "same",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.prepared}}",
+          "processors": [
+            "canonical_json",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": {
+                  "template": "{{blocks.selection.outputs.result}}",
+                  "processors": [
+                    "canonical_json"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "FILE_GC_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "retry"
+    },
+    {
+      "uuid": "retry",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.prepared.action}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "retry"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "retry_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "retry_no",
+          "value": false,
+          "nextBlock": "remove"
+        }
+      ]
+    },
+    {
+      "uuid": "remove",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.prepared.action}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "remove"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "remove_yes",
+          "value": true,
+          "nextBlock": "ordinary"
+        },
+        {
+          "uuid": "remove_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "ordinary",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.payload.candidate_key}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "ordinary_yes",
+          "value": true,
+          "nextBlock": "deleting"
+        },
+        {
+          "uuid": "ordinary_no",
+          "value": false,
+          "nextBlock": "derived"
+        }
+      ]
+    },
+    {
+      "uuid": "deleting",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.load.outputs.result.object.object_state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "deleting"
+              }
+            }
+          ]
+        },
+        "code": "FILE_GC_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "purge"
+    },
+    {
+      "uuid": "purge",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.stored_object",
+        "fields": {
+          "object_state": "purged",
+          "updated_at": {
+            "template": "{{blocks.load.outputs.result.at}}"
+          },
+          "row_version": {
+            "template": "{{blocks.load.outputs.result.object.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.load.outputs.result.object.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "object_state",
+            "fieldValue": "deleting",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.prepared.object_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "purge_cas"
+    },
+    {
+      "uuid": "purge_cas",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.purge.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "FILE_GC_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "resource"
+    },
+    {
+      "uuid": "resource",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.managed_resource",
+        "fields": {
+          "status": "purged",
+          "purged_at": {
+            "template": "{{blocks.load.outputs.result.at}}"
+          },
+          "updated_at": {
+            "template": "{{blocks.load.outputs.result.at}}"
+          },
+          "row_version": {
+            "template": "{{blocks.load.outputs.result.resource.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.load.outputs.result.resource.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.load.outputs.result.resource.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "resource_cas"
+    },
+    {
+      "uuid": "resource_cas",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.resource.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "FILE_GC_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "own_upload"
+    },
+    {
+      "uuid": "upload",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.file_upload",
+        "fields": {
+          "state": "cancelled",
+          "updated_at": {
+            "template": "{{blocks.load.outputs.result.at}}"
+          },
+          "row_version": {
+            "template": "{{blocks.load.outputs.result.upload.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.load.outputs.result.upload.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.load.outputs.result.upload.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "upload_cas"
+    },
+    {
+      "uuid": "upload_cas",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.upload.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "FILE_GC_OBSOLETE"
+      },
+      "outputs": [],
+      "nextBlock": "messenger"
+    },
+    {
+      "uuid": "messenger",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.load.outputs.result.upload.purpose}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "messenger"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "messenger_yes",
+          "value": true,
+          "nextBlock": "sync"
+        },
+        {
+          "uuid": "messenger_no",
+          "value": false,
+          "nextBlock": "quota"
+        }
+      ]
+    },
+    {
+      "uuid": "sync",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__file_gc_sync",
+        "params": {
+          "upload_id": {
+            "template": "{{blocks.load.outputs.result.upload.public_id}}"
+          },
+          "at": {
+            "template": "{{blocks.load.outputs.result.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "quota"
+    },
+    {
+      "uuid": "quota",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformadministration__file_gc_quota",
+        "params": {
+          "object_id": {
+            "template": "{{blocks.load.outputs.result.object.id}}"
+          },
+          "public_id": {
+            "template": "{{params.payload.object_id}}"
+          },
+          "at": {
+            "template": "{{blocks.load.outputs.result.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event_id"
+    },
+    {
+      "uuid": "event_id",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_file_gc",
+        "params": {
+          "resource_id": {
+            "template": "{{blocks.load.outputs.result.object.resource_id}}"
+          },
+          "object_id": {
+            "template": "{{params.payload.object_id}}"
+          },
+          "scan_version": {
+            "template": "{{params.payload.scan_version}}"
+          },
+          "at": {
+            "template": "{{blocks.load.outputs.result.at}}"
+          },
+          "event_id": {
+            "template": "{{blocks.event_id.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_file_gc",
+        "params": {
+          "resource_id": {
+            "template": "{{blocks.load.outputs.result.object.resource_id}}"
+          },
+          "object_id": {
+            "template": "{{params.payload.object_id}}"
+          },
+          "scan_version": {
+            "template": "{{params.payload.scan_version}}"
+          },
+          "at": {
+            "template": "{{blocks.load.outputs.result.at}}"
+          },
+          "event_id": {
+            "template": "{{blocks.event_id.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "children"
+    },
+    {
+      "uuid": "derived",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.load.outputs.result.derived}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": true
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "derived_yes",
+          "value": true,
+          "nextBlock": "already_purged"
+        },
+        {
+          "uuid": "derived_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "already_purged",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.load.outputs.result.object.object_state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "purged"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "already_purged_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "already_purged_no",
+          "value": false,
+          "nextBlock": "deleting"
+        }
+      ]
+    },
+    {
+      "uuid": "own_upload",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.load.outputs.result.derived}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": false
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "own_upload_yes",
+          "value": true,
+          "nextBlock": "upload"
+        },
+        {
+          "uuid": "own_upload_no",
+          "value": false,
+          "nextBlock": "quota"
+        }
+      ]
+    },
+    {
+      "uuid": "children",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__file_retention_recheck_enqueue",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "resource_id": {
+            "template": "{{blocks.load.outputs.result.resource.public_id}}"
+          },
+          "run_id": {
+            "template": "{{blocks.event_id.outputs.value}}"
+          },
+          "available_at": {
+            "template": "{{blocks.load.outputs.result.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "remove_no": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "retry_yes": {
+      "job": {
+        "state": "retry",
+        "code": "FILE_GC_RETAINED",
+        "delaySeconds": 3600
+      }
+    },
+    "derived_no": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "already_purged_yes": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "children": {
+      "job": {
+        "state": "success"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "job": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "const": "success"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "const": "retry"
+              },
+              "code": {
+                "const": "FILE_GC_RETAINED"
+              },
+              "delaySeconds": {
+                "const": 3600
+              }
+            },
+            "required": [
+              "state",
+              "code",
+              "delaySeconds"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "required": [
+      "job"
+    ],
+    "additionalProperties": false
+  }
+}

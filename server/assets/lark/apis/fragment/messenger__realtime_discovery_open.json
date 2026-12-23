@@ -1,0 +1,218 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__realtime_discovery_open",
+  "fragment": true,
+  "params": [
+    "cursor"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "cursor": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096
+      }
+    },
+    "required": [
+      "cursor"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "hash"
+    },
+    {
+      "uuid": "hash",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__list_filter_hash",
+        "params": {
+          "filter": "all",
+          "label_id": null
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "limits"
+    },
+    {
+      "uuid": "limits",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__realtime_discovery_limits",
+        "params": {
+          "hash": {
+            "template": "{{blocks.hash.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "try_sizes"
+    },
+    {
+      "uuid": "try_sizes",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.limits.outputs.result.sizes}}"
+        },
+        "fragmentUuid": "messenger__realtime_discovery_try",
+        "params": {
+          "cursor": {
+            "template": "{{params.cursor}}"
+          },
+          "hash": {
+            "template": "{{blocks.hash.outputs.result.hash}}"
+          },
+          "limit": {
+            "template": "{{iteration.item.page_size}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 0
+              }
+            ]
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "try_sizes_done",
+          "value": "done",
+          "nextBlock": "match"
+        }
+      ]
+    },
+    {
+      "uuid": "match",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__realtime_discovery_match",
+        "params": {
+          "matches": {
+            "template": "{{blocks.try_sizes.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "valid": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "valid"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "page"
+    },
+    {
+      "uuid": "page",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__sync_snapshot_page",
+        "params": {
+          "snapshot_id": {
+            "template": "{{blocks.match.outputs.result.claims.snapshot_id}}"
+          },
+          "filter_hash": {
+            "template": "{{blocks.hash.outputs.result.hash}}"
+          },
+          "limit": {
+            "template": "{{blocks.match.outputs.result.limit}}"
+          },
+          "after": {
+            "template": "{{blocks.match.outputs.result.claims.after}}"
+          },
+          "expires_at": {
+            "template": "{{blocks.match.outputs.result.claims.expires_at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "terminal"
+    },
+    {
+      "uuid": "terminal",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.page.outputs.result.rows.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": 0
+              }
+            }
+          ]
+        },
+        "code": "SYNC_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "complete"
+    },
+    {
+      "uuid": "complete",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.page.outputs.result.more}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "SYNC_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "after": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,18})$"
+      }
+    },
+    "required": [
+      "after"
+    ],
+    "additionalProperties": false
+  },
+  "response": {
+    "after": {
+      "template": "{{blocks.page.outputs.result.discovery_seq}}"
+    }
+  }
+}

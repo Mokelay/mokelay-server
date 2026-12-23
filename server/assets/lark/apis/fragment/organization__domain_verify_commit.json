@@ -1,0 +1,541 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__domain_verify_commit",
+  "fragment": true,
+  "params": [
+    "domain_id",
+    "key",
+    "hash",
+    "observed_version",
+    "verified"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "domain_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "key": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 128
+      },
+      "hash": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "observed_version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "verified": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "domain_id",
+      "key",
+      "hash",
+      "observed_version",
+      "verified"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_security_change",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "guard"
+    },
+    {
+      "uuid": "guard",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__require_global_permission",
+        "params": {
+          "permission": "organization.tenant.manage"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__idempotency_begin",
+        "params": {
+          "operation": "domainVerify",
+          "key": {
+            "template": "{{params.key}}"
+          },
+          "hash": {
+            "template": "{{params.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.result.replay}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "row"
+        }
+      ]
+    },
+    {
+      "uuid": "row",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_domain",
+        "fields": [
+          "id",
+          "public_id",
+          "domain",
+          "purpose",
+          "verification_token",
+          "verification_status",
+          "verified_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.domain_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.row.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "version"
+    },
+    {
+      "uuid": "version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.row.outputs.data.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "integer",
+                "value": {
+                  "template": "{{params.observed_version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "verified"
+    },
+    {
+      "uuid": "verified",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.verified}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "verified_yes",
+          "value": true,
+          "nextBlock": "fields"
+        },
+        {
+          "uuid": "verified_no",
+          "value": false,
+          "nextBlock": "usage"
+        }
+      ]
+    },
+    {
+      "uuid": "usage",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__domain_in_use",
+        "params": {
+          "domain_id": {
+            "template": "{{params.domain_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "unused"
+    },
+    {
+      "uuid": "unused",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.usage.outputs.result.in_use}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "DOMAIN_IN_USE"
+      },
+      "outputs": [],
+      "nextBlock": "fields"
+    },
+    {
+      "uuid": "fields",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__domain_verification_fields",
+        "params": {
+          "verified": {
+            "template": "{{params.verified}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "write"
+    },
+    {
+      "uuid": "write",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_domain",
+        "fields": {
+          "verification_status": {
+            "template": "{{blocks.fields.outputs.result.status}}"
+          },
+          "verified_at": {
+            "template": "{{blocks.fields.outputs.result.at}}"
+          },
+          "updated_at": {
+            "template": "{{now}}"
+          },
+          "row_version": {
+            "template": "{{blocks.row.outputs.data.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.row.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.observed_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "changed"
+    },
+    {
+      "uuid": "changed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.write.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "result"
+    },
+    {
+      "uuid": "result",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_domain",
+        "fields": [
+          "id",
+          "public_id",
+          "domain",
+          "purpose",
+          "verification_token",
+          "verification_status",
+          "verified_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.row.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "public"
+    },
+    {
+      "uuid": "public",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__domain_public",
+        "params": {
+          "row": {
+            "template": "{{blocks.result.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_management",
+        "params": {
+          "action": "organization.domain.verified",
+          "kind": "tenant_domain",
+          "id": {
+            "template": "{{blocks.result.outputs.data.public_id}}"
+          },
+          "changes": {
+            "domain": {
+              "template": "{{blocks.result.outputs.data.domain}}"
+            },
+            "purpose": {
+              "template": "{{blocks.result.outputs.data.purpose}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_management",
+        "params": {
+          "event": "organization.domain.verified",
+          "kind": "tenant_domain",
+          "id": {
+            "template": "{{blocks.result.outputs.data.public_id}}"
+          },
+          "payload": {
+            "domain_id": {
+              "template": "{{blocks.result.outputs.data.public_id}}"
+            },
+            "domain": {
+              "template": "{{blocks.result.outputs.data.domain}}"
+            },
+            "purpose": {
+              "template": "{{blocks.result.outputs.data.purpose}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "finish"
+    },
+    {
+      "uuid": "finish",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__idempotency_finish",
+        "params": {
+          "id": {
+            "template": "{{blocks.receipt.outputs.result.id}}"
+          },
+          "data": {
+            "template": "{{blocks.public.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "replay_yes": {
+      "template": "{{blocks.receipt.outputs.result.data}}"
+    },
+    "finish": {
+      "template": "{{blocks.public.outputs.result}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "公开随机UUID，不暴露数据库自增主键"
+      },
+      "domain": {
+        "type": "string",
+        "description": "小写域名",
+        "maxLength": 255,
+        "minLength": 1
+      },
+      "purpose": {
+        "type": "string",
+        "enum": [
+          "login",
+          "email",
+          "custom_host"
+        ]
+      },
+      "verification_status": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "verified",
+          "failed"
+        ]
+      },
+      "txt_record_hint": {
+        "type": "string",
+        "description": "DNS TXT记录名与值说明",
+        "maxLength": 300
+      },
+      "verified_at": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "id",
+      "domain",
+      "purpose",
+      "verification_status",
+      "txt_record_hint",
+      "verified_at",
+      "version"
+    ]
+  }
+}

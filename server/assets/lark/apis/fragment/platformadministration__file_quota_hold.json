@@ -1,0 +1,681 @@
+{
+  "schemaVersion": 2,
+  "module": "platformadministration",
+  "uuid": "platformadministration__file_quota_hold",
+  "fragment": true,
+  "params": [
+    "tenant_id",
+    "rule_id",
+    "member_id",
+    "object_id",
+    "quantity",
+    "used_bytes",
+    "held_bytes",
+    "at",
+    "expires_at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "tenant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "rule_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "member_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "object_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "quantity": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,17})$"
+      },
+      "used_bytes": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,17})$"
+      },
+      "held_bytes": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,17})$"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "tenant_id",
+      "rule_id",
+      "member_id",
+      "object_id",
+      "quantity",
+      "used_bytes",
+      "held_bytes",
+      "at",
+      "expires_at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "object"
+    },
+    {
+      "uuid": "object",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__quota_object_lock",
+        "params": {
+          "tenant_id": {
+            "template": "{{params.tenant_id}}"
+          },
+          "object_id": {
+            "template": "{{params.object_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "object_exists"
+    },
+    {
+      "uuid": "object_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.object.outputs.result.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FILE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "upload"
+    },
+    {
+      "uuid": "upload",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.file_upload",
+        "fields": [
+          "expected_bytes"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "stored_object_id",
+            "fieldValue": {
+              "template": "{{blocks.object.outputs.result.data.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "upload_exists"
+    },
+    {
+      "uuid": "upload_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.upload.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "declared"
+    },
+    {
+      "uuid": "declared",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.quantity}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "integer",
+                "value": {
+                  "template": "{{blocks.upload.outputs.data.expected_bytes}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "IDEMPOTENCY_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "size_limit"
+    },
+    {
+      "uuid": "size_limit",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.quantity}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "integer",
+                "value": "104857600"
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "rule"
+    },
+    {
+      "uuid": "rule",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.quota_rule",
+        "fields": [
+          "id",
+          "tenant_id",
+          "scope_id",
+          "member_id",
+          "quota_code",
+          "period",
+          "limit_value",
+          "enforcement",
+          "priority",
+          "enabled",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.rule_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.rule.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "enabled"
+    },
+    {
+      "uuid": "enabled",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.rule.outputs.data.enabled}}"
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "window"
+    },
+    {
+      "uuid": "window",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformadministration__quota_window",
+        "params": {
+          "now": {
+            "template": "{{params.at}}"
+          },
+          "period": {
+            "template": "{{blocks.rule.outputs.data.period}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "old"
+    },
+    {
+      "uuid": "old",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.quota_reservation",
+        "fields": [
+          "id",
+          "member_id",
+          "quantity",
+          "status",
+          "window_start",
+          "expires_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "stored_object_id",
+            "fieldValue": {
+              "template": "{{blocks.object.outputs.result.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "quota_code_snapshot",
+            "fieldValue": {
+              "template": "{{blocks.rule.outputs.data.quota_code}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "period_snapshot",
+            "fieldValue": {
+              "template": "{{blocks.rule.outputs.data.period}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "window_start",
+            "fieldValue": {
+              "template": "{{blocks.window.outputs.result.window_start}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "replay"
+    },
+    {
+      "uuid": "replay",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.old.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "replay_yes",
+          "value": true,
+          "nextBlock": "same_quantity"
+        },
+        {
+          "uuid": "replay_no",
+          "value": false,
+          "nextBlock": "future"
+        }
+      ]
+    },
+    {
+      "uuid": "same_quantity",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.old.outputs.data.quantity}}",
+          "processors": [
+            {
+              "processor": "decimal_fixed",
+              "param": 0
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "integer",
+                "value": {
+                  "template": "{{params.quantity}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "IDEMPOTENCY_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "same_member"
+    },
+    {
+      "uuid": "same_member",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.old.outputs.data.member_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.member_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "IDEMPOTENCY_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "committed"
+    },
+    {
+      "uuid": "committed",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.old.outputs.data.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "committed"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "committed_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "committed_no",
+          "value": false,
+          "nextBlock": "held"
+        }
+      ]
+    },
+    {
+      "uuid": "held",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.old.outputs.data.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "held"
+              }
+            }
+          ]
+        },
+        "code": "UPLOAD_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "unexpired"
+    },
+    {
+      "uuid": "unexpired",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.old.outputs.data.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{params.at}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "UPLOAD_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "same_window"
+    },
+    {
+      "uuid": "same_window",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.old.outputs.data.window_start}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.window.outputs.result.window_start}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "UPLOAD_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "future",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{params.at}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "capacity"
+    },
+    {
+      "uuid": "capacity",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformadministration__file_quota_capacity",
+        "params": {
+          "used_bytes": {
+            "template": "{{params.used_bytes}}"
+          },
+          "held_bytes": {
+            "template": "{{params.held_bytes}}"
+          },
+          "quantity": {
+            "template": "{{params.quantity}}"
+          },
+          "limit_value": {
+            "template": "{{blocks.rule.outputs.data.limit_value}}"
+          },
+          "enforcement": {
+            "template": "{{blocks.rule.outputs.data.enforcement}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "allowed"
+    },
+    {
+      "uuid": "allowed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.capacity.outputs.result.allowed}}"
+        },
+        "code": "QUOTA_EXCEEDED"
+      },
+      "outputs": [],
+      "nextBlock": "insert"
+    },
+    {
+      "uuid": "insert",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.quota_reservation",
+        "idField": "id",
+        "fields": {
+          "tenant_id": {
+            "template": "{{params.tenant_id}}"
+          },
+          "quota_rule_id": {
+            "template": "{{params.rule_id}}"
+          },
+          "member_id": {
+            "template": "{{params.member_id}}"
+          },
+          "idempotency_key": {
+            "template": "file:{{params.object_id}}:{{blocks.rule.outputs.data.quota_code}}:{{blocks.rule.outputs.data.period}}:{{blocks.window.outputs.result.window_start}}"
+          },
+          "window_start": {
+            "template": "{{blocks.window.outputs.result.window_start}}"
+          },
+          "quantity": {
+            "template": "{{params.quantity}}"
+          },
+          "status": "held",
+          "expires_at": {
+            "template": "{{params.expires_at}}"
+          },
+          "stored_object_id": {
+            "template": "{{blocks.object.outputs.result.data.id}}"
+          },
+          "quota_code_snapshot": {
+            "template": "{{blocks.rule.outputs.data.quota_code}}"
+          },
+          "period_snapshot": {
+            "template": "{{blocks.rule.outputs.data.period}}"
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "committed_yes": {
+      "reservation_id": {
+        "template": "{{blocks.old.outputs.data.id}}"
+      },
+      "replay": true,
+      "exceeded": false
+    },
+    "same_window": {
+      "reservation_id": {
+        "template": "{{blocks.old.outputs.data.id}}"
+      },
+      "replay": true,
+      "exceeded": false
+    },
+    "insert": {
+      "reservation_id": {
+        "template": "{{blocks.insert.outputs.uuid}}"
+      },
+      "replay": false,
+      "exceeded": {
+        "template": "{{blocks.capacity.outputs.result.exceeded}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "reservation_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "replay": {
+        "type": "boolean"
+      },
+      "exceeded": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "reservation_id",
+      "replay",
+      "exceeded"
+    ],
+    "additionalProperties": false
+  }
+}

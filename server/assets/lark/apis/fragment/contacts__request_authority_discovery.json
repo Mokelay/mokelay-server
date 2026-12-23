@@ -1,0 +1,278 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__request_authority_discovery",
+  "fragment": true,
+  "params": [
+    {
+      "key": "input"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "object",
+            "properties": {
+              "tenant_id": {
+                "type": "string",
+                "format": "uuid",
+                "description": "来源租户公开ID",
+                "example": "10000000-0000-4000-8000-000000000001"
+              },
+              "member_id": {
+                "type": "string",
+                "maxLength": 100,
+                "description": "来源租户内不透明成员公开ID",
+                "example": "member-a1"
+              }
+            },
+            "additionalProperties": false,
+            "description": "",
+            "required": [
+              "tenant_id",
+              "member_id"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "验证消息",
+            "example": "",
+            "default": ""
+          },
+          "discovery_proof": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "精确发现返回的5分钟证明；与share_token二选一",
+            "example": "demo-proof"
+          },
+          "share_token": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "有效分享秘密；与discovery_proof二选一",
+            "example": "示例文本"
+          }
+        },
+        "additionalProperties": false,
+        "description": "",
+        "required": [
+          "target"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "discovery_proof"
+            ],
+            "not": {
+              "required": [
+                "share_token"
+              ]
+            }
+          },
+          {
+            "required": [
+              "share_token"
+            ],
+            "not": {
+              "required": [
+                "discovery_proof"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "required": [
+      "input"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "proof"
+    },
+    {
+      "uuid": "proof",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__discovery_proof_read",
+        "params": {
+          "proof": {
+            "template": "{{params.input.discovery_proof}}"
+          },
+          "target": {
+            "template": "{{params.input.target}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "facts"
+    },
+    {
+      "uuid": "facts",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__discovery_identity",
+        "params": {
+          "kind": {
+            "template": "{{blocks.proof.outputs.result.kind}}"
+          },
+          "lookup": {
+            "template": "{{blocks.proof.outputs.result.lookup}}"
+          },
+          "auth_hash": {
+            "template": "{{blocks.proof.outputs.result.auth_hash}}"
+          },
+          "target": {
+            "template": "{{params.input.target}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.facts.outputs.result.facts}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "CONTACT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "mode": "discovery",
+    "facts": {
+      "template": "{{blocks.facts.outputs.result.facts}}"
+    },
+    "lookup": {
+      "kind": {
+        "template": "{{blocks.proof.outputs.result.kind}}"
+      },
+      "lookup": {
+        "template": "{{blocks.proof.outputs.result.lookup}}"
+      },
+      "auth_hash": {
+        "template": "{{blocks.proof.outputs.result.auth_hash}}"
+      }
+    },
+    "share_hash": null,
+    "expires_at": {
+      "template": "{{blocks.proof.outputs.result.expires_at}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "mode": {
+        "enum": [
+          "discovery",
+          "share"
+        ]
+      },
+      "facts": {
+        "type": "object",
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "tenant_public_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "member_public_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "tenant_id",
+          "member_id",
+          "tenant_public_id",
+          "member_public_id"
+        ],
+        "additionalProperties": false
+      },
+      "lookup": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "phone",
+                  "email"
+                ]
+              },
+              "lookup": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "auth_hash": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{43}$"
+              }
+            },
+            "required": [
+              "kind",
+              "lookup",
+              "auth_hash"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "share_hash": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "expires_at": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "mode",
+      "facts",
+      "lookup",
+      "share_hash",
+      "expires_at"
+    ],
+    "additionalProperties": false
+  }
+}

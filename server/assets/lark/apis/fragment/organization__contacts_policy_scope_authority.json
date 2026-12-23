@@ -1,0 +1,213 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__contacts_policy_scope_authority",
+  "fragment": true,
+  "params": [],
+  "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "permission"
+    },
+    {
+      "uuid": "permission",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.permission",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "code",
+            "fieldValue": {
+              "template": "contacts.policy.manage"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "known"
+    },
+    {
+      "uuid": "known",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.permission.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "ADMIN_PERMISSION_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "assignments"
+    },
+    {
+      "uuid": "assignments",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.admin_assignment",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "assignments_bounded"
+    },
+    {
+      "uuid": "assignments_bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.assignments.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "grants"
+    },
+    {
+      "uuid": "grants",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.assignments.outputs.datas}}"
+        },
+        "fragmentUuid": "organization__global_assignment",
+        "params": {
+          "assignment_id": {
+            "template": "{{iteration.item.id}}"
+          },
+          "permission_id": {
+            "template": "{{blocks.permission.outputs.data.id}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "grants_done",
+          "value": "done",
+          "nextBlock": "match"
+        }
+      ]
+    },
+    {
+      "uuid": "match",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__permission_any",
+        "params": {
+          "matches": {
+            "template": "{{blocks.grants.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "matched": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "matched"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "allowed"
+    },
+    {
+      "uuid": "allowed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.match.outputs.result.allowed}}"
+        },
+        "code": "SCOPE_FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "allowed": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "allowed": {
+        "const": true
+      }
+    },
+    "required": [
+      "allowed"
+    ],
+    "additionalProperties": false
+  }
+}

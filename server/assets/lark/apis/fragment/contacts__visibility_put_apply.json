@@ -1,0 +1,633 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__visibility_put_apply",
+  "fragment": true,
+  "params": [
+    "input",
+    {
+      "key": "existing"
+    },
+    "ids",
+    "scopes"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "viewer_scope_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "target_scope_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "enum": [
+              "visibility",
+              "external"
+            ]
+          },
+          "effect": {
+            "enum": [
+              "allow",
+              "deny"
+            ]
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "rule_id",
+          "viewer_scope_id",
+          "kind",
+          "effect",
+          "expected_version"
+        ],
+        "additionalProperties": false,
+        "anyOf": [
+          {
+            "properties": {
+              "kind": {
+                "const": "visibility"
+              }
+            },
+            "required": [
+              "target_scope_id"
+            ]
+          },
+          {
+            "properties": {
+              "kind": {
+                "const": "external"
+              },
+              "effect": {
+                "const": "deny"
+              }
+            },
+            "not": {
+              "required": [
+                "target_scope_id"
+              ]
+            }
+          }
+        ]
+      },
+      "existing": {
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "ids": {
+        "type": "object",
+        "properties": {
+          "viewer_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "target_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "viewer_id",
+          "target_id"
+        ],
+        "additionalProperties": false
+      },
+      "scopes": {
+        "type": "object",
+        "properties": {
+          "viewer_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "target_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "viewer_id",
+          "target_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "input",
+      "existing",
+      "ids",
+      "scopes"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.existing}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "exists_yes",
+          "value": true,
+          "nextBlock": "version"
+        },
+        {
+          "uuid": "exists_no",
+          "value": false,
+          "nextBlock": "new_version"
+        }
+      ]
+    },
+    {
+      "uuid": "new_version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.input.expected_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 0
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "budget"
+    },
+    {
+      "uuid": "version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.existing.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "integer",
+                "value": {
+                  "template": "{{params.input.expected_version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "budget"
+    },
+    {
+      "uuid": "budget",
+      "functionName": "count",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_visibility_rule",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": {
+              "template": "{{params.input.kind}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.input.rule_id}}"
+            },
+            "conditionType": "NEQ"
+          }
+        ]
+      },
+      "outputs": [
+        "total"
+      ],
+      "nextBlock": "budget_valid"
+    },
+    {
+      "uuid": "budget_valid",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.budget.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "policy"
+    },
+    {
+      "uuid": "policy",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__policy_bump",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "existing_again"
+    },
+    {
+      "uuid": "existing_again",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.existing}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "existing_again_yes",
+          "value": true,
+          "nextBlock": "monotonic"
+        },
+        {
+          "uuid": "existing_again_no",
+          "value": false,
+          "nextBlock": "create"
+        }
+      ]
+    },
+    {
+      "uuid": "monotonic",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.policy.outputs.result.version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "integer",
+                "value": {
+                  "template": "{{params.existing.row_version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "update"
+    },
+    {
+      "uuid": "update",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_visibility_rule",
+        "fields": {
+          "viewer_scope_id": {
+            "template": "{{params.ids.viewer_id}}"
+          },
+          "target_scope_id": {
+            "template": "{{params.ids.target_id}}"
+          },
+          "kind": {
+            "template": "{{params.input.kind}}"
+          },
+          "effect": {
+            "template": "{{params.input.effect}}"
+          },
+          "row_version": {
+            "template": "{{blocks.policy.outputs.result.version}}"
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.existing.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.input.expected_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "changed"
+    },
+    {
+      "uuid": "changed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.update.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "create",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_visibility_rule",
+        "idField": "id",
+        "fields": {
+          "viewer_scope_id": {
+            "template": "{{params.ids.viewer_id}}"
+          },
+          "target_scope_id": {
+            "template": "{{params.ids.target_id}}"
+          },
+          "kind": {
+            "template": "{{params.input.kind}}"
+          },
+          "effect": {
+            "template": "{{params.input.effect}}"
+          },
+          "row_version": {
+            "template": "{{blocks.policy.outputs.result.version}}"
+          },
+          "public_id": {
+            "template": "{{params.input.rule_id}}"
+          },
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "row",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_visibility_rule",
+        "fields": [
+          "id",
+          "public_id",
+          "row_version",
+          "viewer_scope_id",
+          "target_scope_id",
+          "kind",
+          "effect"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.input.rule_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "public"
+    },
+    {
+      "uuid": "public",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__visibility_public",
+        "params": {
+          "row": {
+            "template": "{{blocks.row.outputs.data}}"
+          },
+          "scopes": {
+            "template": "{{params.scopes}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_management",
+        "params": {
+          "action": "contacts.visibility_rule.put",
+          "kind": "visibility_rule",
+          "id": {
+            "template": "{{params.input.rule_id}}"
+          },
+          "changes": {
+            "version": {
+              "template": "{{blocks.policy.outputs.result.version}}"
+            },
+            "kind": {
+              "template": "{{params.input.kind}}"
+            },
+            "effect": {
+              "template": "{{params.input.effect}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_management",
+        "params": {
+          "event": "contacts.policy.changed",
+          "kind": "visibility_rule",
+          "id": {
+            "template": "{{params.input.rule_id}}"
+          },
+          "payload": {
+            "rule_id": {
+              "template": "{{params.input.rule_id}}"
+            },
+            "version": {
+              "template": "{{blocks.policy.outputs.result.version}}"
+            },
+            "policy_version": {
+              "template": "{{blocks.policy.outputs.result.version}}"
+            },
+            "action": "put"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "template": "{{blocks.public.outputs.result}}"
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "data": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "规则ID",
+            "example": "10000000-0000-4000-8000-000000000001"
+          },
+          "viewer_scope_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "主体范围",
+            "example": "10000000-0000-4000-8000-000000000001"
+          },
+          "target_scope_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "目标范围，仅visibility必填",
+            "example": "10000000-0000-4000-8000-000000000001"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "visibility",
+              "external"
+            ],
+            "description": "用途",
+            "example": "visibility"
+          },
+          "effect": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "deny"
+            ],
+            "description": "效果，external仅deny",
+            "example": "allow"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "版本",
+            "example": 1
+          }
+        },
+        "additionalProperties": false,
+        "description": "",
+        "required": [
+          "id",
+          "viewer_scope_id",
+          "kind",
+          "effect",
+          "version"
+        ]
+      }
+    },
+    "required": [
+      "data"
+    ],
+    "additionalProperties": false
+  }
+}

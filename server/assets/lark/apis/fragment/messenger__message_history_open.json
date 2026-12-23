@@ -1,0 +1,276 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__message_history_open",
+  "fragment": true,
+  "params": [
+    "facts",
+    {
+      "key": "cursor"
+    },
+    {
+      "key": "before_seq"
+    },
+    "limit",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "facts": {
+        "type": "object"
+      },
+      "cursor": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "before_seq": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^(0|[1-9][0-9]{0,18})$"
+      },
+      "limit": {
+        "type": "integer"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "facts",
+      "cursor",
+      "before_seq",
+      "limit",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "cursor"
+    },
+    {
+      "uuid": "cursor",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.cursor}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "cursor_yes",
+          "value": true,
+          "nextBlock": "exclusive"
+        },
+        {
+          "uuid": "cursor_no",
+          "value": false,
+          "nextBlock": "initial"
+        }
+      ]
+    },
+    {
+      "uuid": "initial",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.before_seq}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "initial_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "initial_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "exclusive",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.before_seq}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "CURSOR_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "decrypt"
+    },
+    {
+      "uuid": "decrypt",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "decrypt",
+        "credentialRef": "lark.messenger.cursor",
+        "data": {
+          "template": "{{params.cursor}}"
+        },
+        "aad": {
+          "template": "messenger.history.v1:{{identity.tenantPublicId}}:{{identity.memberPublicId}}:{{identity.accountPublicId}}:{{identity.sessionPublicId}}:{{params.facts.conversation.public_id}}:{{params.facts.actor.membership_version}}:{{params.facts.epoch.history_from_seq}}:{{params.limit}}"
+        }
+      },
+      "outputs": [
+        "value",
+        "valid"
+      ],
+      "nextBlock": "valid"
+    },
+    {
+      "uuid": "valid",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.decrypt.outputs.valid}}"
+        },
+        "code": "CURSOR_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "claims"
+    },
+    {
+      "uuid": "claims",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__snapshot_cursor_claims",
+        "params": {
+          "value": {
+            "template": "{{blocks.decrypt.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "expires",
+      "errorNextBlock": "invalid"
+    },
+    {
+      "uuid": "expires",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.claims.outputs.result.claims.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{params.at}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "CURSOR_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "target"
+    },
+    {
+      "uuid": "target",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.claims.outputs.result.claims.snapshot_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.facts.conversation.public_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "CURSOR_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "invalid",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "CURSOR_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "before": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,18})$"
+      }
+    },
+    "required": [
+      "before"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "initial_yes": {
+      "before": {
+        "template": "{{params.before_seq}}"
+      }
+    },
+    "initial_no": {
+      "before": {
+        "template": "{{params.facts.conversation.next_seq}}"
+      }
+    },
+    "target": {
+      "before": {
+        "template": "{{blocks.claims.outputs.result.claims.after}}"
+      }
+    },
+    "invalid": {
+      "before": "0"
+    }
+  }
+}

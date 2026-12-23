@@ -1,0 +1,830 @@
+{
+  "schemaVersion": 2,
+  "module": "docs",
+  "uuid": "docs__files_access_facts",
+  "fragment": true,
+  "params": [
+    "target_id",
+    "purpose",
+    {
+      "key": "link_session_hash",
+      "processors": [
+        {
+          "processor": "default_value",
+          "param": [
+            null,
+            "missing"
+          ]
+        }
+      ]
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "target_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "purpose": {
+        "const": "docs"
+      },
+      "link_session_hash": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[0-9a-f]{64}$"
+      }
+    },
+    "required": [
+      "target_id",
+      "purpose",
+      "link_session_hash"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "route"
+    },
+    {
+      "uuid": "route",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__files_route",
+        "params": {
+          "target_id": {
+            "template": "{{params.target_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "plan"
+    },
+    {
+      "uuid": "plan",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__files_plan",
+        "params": {
+          "target_id": {
+            "template": "{{params.target_id}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        },
+        "readScope": {
+          "fragmentUuid": "docs__files_owner_subject",
+          "params": {
+            "target_id": {
+              "template": "{{params.target_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "groups"
+    },
+    {
+      "uuid": "groups",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.plan.outputs.result.acls}}",
+          "processors": [
+            {
+              "processor": "array_filter",
+              "param": {
+                "type": "object",
+                "properties": {
+                  "principal_kind": {
+                    "const": "chat_group"
+                  }
+                },
+                "required": [
+                  "principal_kind"
+                ]
+              }
+            }
+          ]
+        },
+        "fragmentUuid": "docs__files_group_plan",
+        "params": {
+          "acl": {
+            "template": "{{iteration.item}}"
+          }
+        },
+        "maxItems": 1002
+      },
+      "nodes": [
+        {
+          "uuid": "groups_done",
+          "value": "done",
+          "nextBlock": "group_budget"
+        }
+      ]
+    },
+    {
+      "uuid": "group_budget",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.groups.outputs.results.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 998
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "tenant_plan"
+    },
+    {
+      "uuid": "tenant_plan",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__files_sort_tenants",
+        "params": {
+          "entries": [
+            [
+              {
+                "kind": "actor",
+                "tenant_id": {
+                  "template": "{{identity.tenantId}}"
+                },
+                "group": null
+              },
+              {
+                "kind": "owner",
+                "tenant_id": {
+                  "template": "{{blocks.route.outputs.result.tenantId}}"
+                },
+                "group": null
+              }
+            ],
+            {
+              "template": "{{blocks.groups.outputs.results}}",
+              "processors": [
+                {
+                  "processor": "array_filter",
+                  "param": {
+                    "type": "object",
+                    "properties": {
+                      "plan": {
+                        "type": "object",
+                        "properties": {
+                          "allowed": {
+                            "const": true
+                          }
+                        },
+                        "required": [
+                          "allowed"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "plan"
+                    ]
+                  }
+                },
+                {
+                  "processor": "array_map",
+                  "param": {
+                    "fields": {
+                      "kind": {
+                        "constant": "group"
+                      },
+                      "tenant_id": {
+                        "pointer": "/plan/owner_tenant_id"
+                      },
+                      "group": {
+                        "pointer": "/plan"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "tenants"
+    },
+    {
+      "uuid": "tenants",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.tenant_plan.outputs.result.entries}}"
+        },
+        "fragmentUuid": "docs__files_tenant_lock",
+        "params": {
+          "target_id": {
+            "template": "{{params.target_id}}"
+          },
+          "entry": {
+            "template": "{{iteration.item}}"
+          }
+        },
+        "maxItems": 1002
+      },
+      "nodes": [
+        {
+          "uuid": "tenants_done",
+          "value": "done",
+          "nextBlock": "session"
+        }
+      ]
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "snapshot"
+    },
+    {
+      "uuid": "snapshot",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__files_snapshot",
+        "params": {
+          "target_id": {
+            "template": "{{params.target_id}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "docs__files_owner_subject",
+          "params": {
+            "target_id": {
+              "template": "{{params.target_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "same_tenant"
+    },
+    {
+      "uuid": "same_tenant",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{identity.tenantId}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.snapshot.outputs.result.resource.tenant_id}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "same_tenant_yes",
+          "value": true,
+          "nextBlock": "kind"
+        },
+        {
+          "uuid": "same_tenant_no",
+          "value": false,
+          "nextBlock": "external"
+        }
+      ]
+    },
+    {
+      "uuid": "external",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.snapshot.outputs.result.policy.external_collab_allowed}}"
+        },
+        "code": "EXTERNAL_DISABLED"
+      },
+      "outputs": [],
+      "nextBlock": "kind"
+    },
+    {
+      "uuid": "kind",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.snapshot.outputs.result.resource.kind}}",
+          "processors": [
+            {
+              "processor": "regex",
+              "param": [
+                "^(document|file)$",
+                "test"
+              ]
+            }
+          ]
+        },
+        "code": "FILE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "current_session"
+    },
+    {
+      "uuid": "current_session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "locked_clock"
+    },
+    {
+      "uuid": "locked_clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "link"
+    },
+    {
+      "uuid": "link",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__files_link_rank",
+        "params": {
+          "resource_id": {
+            "template": "{{blocks.snapshot.outputs.result.resource.id}}"
+          },
+          "session_hash": {
+            "template": "{{params.link_session_hash}}"
+          },
+          "at": {
+            "template": "{{blocks.locked_clock.outputs.value}}"
+          }
+        },
+        "readScope": {
+          "fragmentUuid": "docs__files_owner_subject",
+          "params": {
+            "target_id": {
+              "template": "{{params.target_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "space"
+    },
+    {
+      "uuid": "space",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__files_space_rank",
+        "params": {
+          "snapshot": {
+            "template": "{{blocks.snapshot.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "acls"
+    },
+    {
+      "uuid": "acls",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.snapshot.outputs.result.acls}}"
+        },
+        "fragmentUuid": "docs__files_acl_rank",
+        "params": {
+          "acl": {
+            "template": "{{iteration.item}}"
+          },
+          "owner_tenant_id": {
+            "template": "{{blocks.snapshot.outputs.result.resource.tenant_id}}"
+          },
+          "tenant_public_id": {
+            "template": "{{blocks.session.outputs.result.tenantPublicId}}"
+          },
+          "plans": {
+            "template": "{{blocks.groups.outputs.results}}"
+          },
+          "tenants": {
+            "template": "{{blocks.tenants.outputs.results}}"
+          }
+        },
+        "maxItems": 1002
+      },
+      "nodes": [
+        {
+          "uuid": "acls_done",
+          "value": "done",
+          "nextBlock": "max"
+        }
+      ]
+    },
+    {
+      "uuid": "max",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__files_combined_rank",
+        "params": {
+          "ranks": [
+            {
+              "template": "{{blocks.acls.outputs.results}}",
+              "processors": [
+                {
+                  "processor": "array_map",
+                  "param": "/rank"
+                }
+              ]
+            },
+            [
+              {
+                "template": "{{blocks.space.outputs.result.rank}}"
+              },
+              {
+                "template": "{{blocks.link.outputs.result.rank}}"
+              }
+            ]
+          ]
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "editor"
+    },
+    {
+      "uuid": "editor",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.max.outputs.result.rank}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ge",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "FILE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "ownerTenantId": {
+      "template": "{{blocks.snapshot.outputs.result.resource.tenant_id}}"
+    },
+    "ownerMemberId": {
+      "template": "{{blocks.snapshot.outputs.result.resource.owner_member_id}}"
+    },
+    "resourceId": {
+      "template": "{{blocks.snapshot.outputs.result.resource.id}}"
+    },
+    "managedResourceId": {
+      "template": "{{blocks.snapshot.outputs.result.resource.managed_resource_id}}"
+    },
+    "resourceVersion": {
+      "template": "{{blocks.snapshot.outputs.result.resource.row_version}}"
+    },
+    "spaceId": {
+      "template": "{{blocks.snapshot.outputs.result.space.id}}"
+    },
+    "spaceVersion": {
+      "template": "{{blocks.snapshot.outputs.result.space.row_version}}"
+    },
+    "treeVersion": {
+      "template": "{{blocks.snapshot.outputs.result.space.tree_version}}"
+    },
+    "policyVersion": {
+      "template": "{{blocks.snapshot.outputs.result.policy.row_version}}"
+    },
+    "fileBytesMax": {
+      "template": "{{blocks.snapshot.outputs.result.policy.file_bytes_max}}"
+    },
+    "rank": {
+      "template": "{{blocks.max.outputs.result.rank}}"
+    },
+    "ancestors": {
+      "template": "{{blocks.snapshot.outputs.result.chain}}"
+    },
+    "aclFacts": {
+      "template": "{{blocks.acls.outputs.results}}"
+    },
+    "linkFacts": {
+      "template": "{{blocks.link.outputs.result}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "ownerTenantId": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "ownerMemberId": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "resourceId": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "managedResourceId": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "resourceVersion": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "spaceId": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "spaceVersion": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "treeVersion": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "policyVersion": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "fileBytesMax": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "rank": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 4
+      },
+      "ancestors": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 20,
+        "items": {
+          "type": "object",
+          "properties": {
+            "node": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]*$"
+                },
+                "public_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "tenant_id": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]*$"
+                },
+                "managed_resource_id": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]*$"
+                },
+                "space_id": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]*$"
+                },
+                "parent_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^[1-9][0-9]*$"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "owner_member_id": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]*$"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "break_inheritance": {
+                  "type": "boolean"
+                },
+                "external_allowed": {
+                  "type": "boolean"
+                },
+                "row_version": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]*$"
+                },
+                "download_role": {
+                  "enum": [
+                    "viewer",
+                    "editor",
+                    "manager"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "public_id",
+                "tenant_id",
+                "managed_resource_id",
+                "space_id",
+                "parent_id",
+                "kind",
+                "owner_member_id",
+                "state",
+                "break_inheritance",
+                "external_allowed",
+                "row_version",
+                "download_role"
+              ],
+              "additionalProperties": false
+            },
+            "rootId": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "depth": {
+              "type": "integer"
+            },
+            "level": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "node",
+            "rootId",
+            "depth",
+            "level"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "aclFacts": {
+        "type": "array",
+        "maxItems": 1000,
+        "items": {
+          "type": "object",
+          "properties": {
+            "rank": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4
+            },
+            "aclId": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "aclVersion": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            },
+            "principalFacts": {
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "rank",
+            "aclId",
+            "aclVersion",
+            "principalFacts"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "linkFacts": {
+        "type": "object",
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "sessionVersion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "linkId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "linkVersion": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "rank",
+          "sessionId",
+          "sessionVersion",
+          "linkId",
+          "linkVersion"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "ownerTenantId",
+      "ownerMemberId",
+      "resourceId",
+      "managedResourceId",
+      "resourceVersion",
+      "spaceId",
+      "spaceVersion",
+      "treeVersion",
+      "policyVersion",
+      "fileBytesMax",
+      "rank",
+      "ancestors",
+      "aclFacts",
+      "linkFacts"
+    ],
+    "additionalProperties": false
+  }
+}

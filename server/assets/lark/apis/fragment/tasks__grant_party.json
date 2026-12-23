@@ -1,0 +1,293 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__grant_party",
+  "fragment": true,
+  "params": [
+    "command"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "command": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "list_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "subject_kind": {
+            "type": "string",
+            "enum": [
+              "member",
+              "group"
+            ]
+          },
+          "identity": {
+            "type": "object",
+            "properties": {
+              "tenant_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "member_id": {
+                "type": "string",
+                "maxLength": 100
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "tenant_id",
+              "member_id"
+            ]
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "viewer",
+              "editor"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "subject_kind",
+          "role"
+        ],
+        "allOf": [
+          {
+            "oneOf": [
+              {
+                "required": [
+                  "task_id"
+                ]
+              },
+              {
+                "required": [
+                  "list_id"
+                ]
+              }
+            ]
+          },
+          {
+            "oneOf": [
+              {
+                "properties": {
+                  "subject_kind": {
+                    "const": "member"
+                  }
+                },
+                "required": [
+                  "identity"
+                ],
+                "not": {
+                  "required": [
+                    "conversation_id"
+                  ]
+                }
+              },
+              {
+                "properties": {
+                  "subject_kind": {
+                    "const": "group"
+                  }
+                },
+                "required": [
+                  "conversation_id"
+                ],
+                "not": {
+                  "required": [
+                    "identity"
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "required": [
+      "command"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "member"
+    },
+    {
+      "uuid": "member",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.command.subject_kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": "member"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "member_yes",
+          "value": true,
+          "nextBlock": "person"
+        },
+        {
+          "uuid": "member_no",
+          "value": false,
+          "nextBlock": "room"
+        }
+      ]
+    },
+    {
+      "uuid": "person",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__grant_member",
+        "params": {
+          "identity": {
+            "template": "{{params.command.identity}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "room",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_task_group_facts",
+        "args": [
+          {
+            "template": "{{params.command.conversation_id}}"
+          }
+        ],
+        "mode": "read",
+        "fields": [
+          "conversation_id"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "room_exists"
+    },
+    {
+      "uuid": "room_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.room.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "FORBIDDEN"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "subject_kind": {
+        "enum": [
+          "member",
+          "group"
+        ]
+      },
+      "tenant_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "member_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "conversation_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "subject_kind",
+      "tenant_id",
+      "member_id",
+      "conversation_id"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "person": {
+      "subject_kind": {
+        "template": "{{blocks.person.outputs.result.subject_kind}}"
+      },
+      "tenant_id": {
+        "template": "{{blocks.person.outputs.result.tenant_id}}"
+      },
+      "member_id": {
+        "template": "{{blocks.person.outputs.result.member_id}}"
+      },
+      "conversation_id": {
+        "template": "{{blocks.person.outputs.result.conversation_id}}"
+      }
+    },
+    "room_exists": {
+      "subject_kind": "group",
+      "tenant_id": null,
+      "member_id": null,
+      "conversation_id": {
+        "template": "{{blocks.room.outputs.data.conversation_id}}"
+      }
+    }
+  }
+}

@@ -1,0 +1,300 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__retention_release_apply",
+  "fragment": true,
+  "params": [
+    "input",
+    {
+      "key": "version"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "release_reason": {
+            "type": "string",
+            "description": "解除说明",
+            "maxLength": 500,
+            "minLength": 1
+          },
+          "step_up_grant": {
+            "type": "string",
+            "description": "Auth签发的5分钟单次二次验证令牌，只保存在内存",
+            "maxLength": 512,
+            "minLength": 8,
+            "writeOnly": true
+          },
+          "hold_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "公开随机UUID，不暴露数据库自增主键"
+          }
+        },
+        "required": [
+          "release_reason",
+          "step_up_grant",
+          "hold_id"
+        ]
+      },
+      "version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "input",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "row",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__retention_load",
+        "params": {
+          "public_id": {
+            "template": "{{params.input.hold_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "cas"
+    },
+    {
+      "uuid": "cas",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.row.outputs.result.row.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.row.outputs.result.row.released_at}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "RETENTION_ALREADY_RELEASED"
+      },
+      "outputs": [],
+      "nextBlock": "proof"
+    },
+    {
+      "uuid": "proof",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__organization_grant_consume",
+        "params": {
+          "token": {
+            "template": "{{params.input.step_up_grant}}"
+          },
+          "operation_input": {
+            "operation_id": "retentionHoldRelease",
+            "path_parameters": {
+              "hold_id": {
+                "template": "{{params.input.hold_id}}"
+              }
+            },
+            "parameters": {
+              "release_reason": {
+                "template": "{{params.input.release_reason}}"
+              },
+              "expected_hold_version": {
+                "template": "{{params.version}}",
+                "processors": [
+                  {
+                    "processor": "integer_add",
+                    "param": 0
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "write"
+    },
+    {
+      "uuid": "write",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__retention_release",
+        "params": {
+          "row": {
+            "template": "{{blocks.row.outputs.result.row}}"
+          },
+          "version": {
+            "template": "{{params.version}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_management",
+        "params": {
+          "action": "organization.retention.release",
+          "kind": "retention_hold",
+          "id": {
+            "template": "{{blocks.write.outputs.result.id}}"
+          },
+          "changes": {
+            "hold": {
+              "template": "{{blocks.write.outputs.result}}"
+            },
+            "release_reason": {
+              "template": "{{params.input.release_reason}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_management",
+        "params": {
+          "event": "organization.retention.changed",
+          "kind": "retention_hold",
+          "id": {
+            "template": "{{blocks.write.outputs.result.id}}"
+          },
+          "payload": {
+            "template": "{{blocks.write.outputs.result}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "template": "{{blocks.write.outputs.result}}"
+  },
+  "resultSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "公开随机UUID，不暴露数据库自增主键"
+      },
+      "resource_id": {
+        "type": "string",
+        "format": "uuid",
+        "description": "公开随机UUID，不暴露数据库自增主键"
+      },
+      "resource_kind": {
+        "type": "string",
+        "description": "资源类型",
+        "maxLength": 32,
+        "minLength": 1
+      },
+      "reason": {
+        "type": "string",
+        "description": "法务保留原因",
+        "maxLength": 500,
+        "minLength": 1
+      },
+      "expires_at": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "released_at": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "date-time"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "required": [
+      "id",
+      "resource_id",
+      "resource_kind",
+      "reason",
+      "expires_at",
+      "released_at",
+      "version"
+    ]
+  }
+}

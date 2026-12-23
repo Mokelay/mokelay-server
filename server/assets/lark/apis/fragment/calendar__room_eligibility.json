@@ -1,0 +1,329 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__room_eligibility",
+  "fragment": true,
+  "params": [
+    "room_id",
+    {
+      "key": "actor_member_id"
+    },
+    {
+      "key": "start_at"
+    },
+    {
+      "key": "end_at"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "room_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "actor_member_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "start_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "end_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "room_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "room"
+    },
+    {
+      "uuid": "room",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_room",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "code",
+          "name",
+          "hierarchy_id",
+          "room_type",
+          "building",
+          "floor",
+          "capacity",
+          "equipment",
+          "booking_scope_id",
+          "approval_required",
+          "timezone",
+          "opening_hours",
+          "allowed_members",
+          "max_duration_minutes",
+          "horizon_days",
+          "enabled",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.room_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "present"
+    },
+    {
+      "uuid": "present",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.room.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "present_yes",
+          "value": true,
+          "nextBlock": "audience"
+        },
+        {
+          "uuid": "present_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "audience",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__room_audience",
+        "params": {
+          "room": {
+            "template": "{{blocks.room.outputs.data}}"
+          },
+          "actor_member_id": {
+            "template": "{{params.actor_member_id}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  {
+                    "template": "{{identity.memberId}}"
+                  },
+                  "missing"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "allowed"
+    },
+    {
+      "uuid": "allowed",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.audience.outputs.result.allowed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "allowed_yes",
+          "value": true,
+          "nextBlock": "window"
+        },
+        {
+          "uuid": "allowed_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "window",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.start_at}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                null,
+                "missing"
+              ]
+            },
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "window_yes",
+          "value": true,
+          "nextBlock": "time"
+        },
+        {
+          "uuid": "window_no",
+          "value": false,
+          "nextBlock": "missing_end"
+        }
+      ]
+    },
+    {
+      "uuid": "missing_end",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.end_at}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                null,
+                "missing"
+              ]
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": null
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "time",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__room_time_allowed",
+        "params": {
+          "room": {
+            "template": "{{blocks.room.outputs.data}}"
+          },
+          "start_at": {
+            "template": "{{params.start_at}}"
+          },
+          "end_at": {
+            "template": "{{params.end_at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "within"
+    },
+    {
+      "uuid": "within",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.time.outputs.result.allowed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "within_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "within_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "allowed": {
+        "type": "boolean"
+      },
+      "room": {
+        "anyOf": [
+          {
+            "type": "object"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "allowed",
+      "room"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "present_no": {
+      "allowed": false,
+      "room": null
+    },
+    "allowed_no": {
+      "allowed": false,
+      "room": null
+    },
+    "missing_end": {
+      "allowed": true,
+      "room": {
+        "template": "{{blocks.room.outputs.data}}"
+      }
+    },
+    "within_yes": {
+      "allowed": true,
+      "room": {
+        "template": "{{blocks.room.outputs.data}}"
+      }
+    },
+    "within_no": {
+      "allowed": false,
+      "room": null
+    }
+  }
+}

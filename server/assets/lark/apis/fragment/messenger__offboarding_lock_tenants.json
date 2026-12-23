@@ -1,0 +1,261 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__offboarding_lock_tenants",
+  "fragment": true,
+  "params": [
+    "from_member_id",
+    "cursor"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "from_member_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "cursor": {
+        "type": "object",
+        "properties": {
+          "phase": {
+            "const": "conversations"
+          },
+          "after_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "phase"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "from_member_id",
+      "cursor"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "next"
+    },
+    {
+      "uuid": "next",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_participant",
+        "fields": [
+          "conversation_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "identity_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{params.from_member_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": true,
+            "groupType": "OR",
+            "groups": [
+              {
+                "group": false,
+                "fieldName": "state",
+                "fieldValue": "joined",
+                "conditionType": "EQ"
+              },
+              {
+                "group": true,
+                "groupType": "AND",
+                "groups": [
+                  {
+                    "group": false,
+                    "fieldName": "conversation.owner_member_id",
+                    "fieldValue": {
+                      "template": "{{params.from_member_id}}"
+                    },
+                    "conditionType": "EQ"
+                  },
+                  {
+                    "group": false,
+                    "fieldName": "conversation.owner_tenant_id",
+                    "fieldValue": {
+                      "template": "{{identity.tenantId}}"
+                    },
+                    "conditionType": "EQ"
+                  },
+                  {
+                    "group": false,
+                    "fieldName": "conversation.status",
+                    "fieldValue": "active",
+                    "conditionType": "EQ"
+                  },
+                  {
+                    "group": false,
+                    "fieldName": "conversation.kind",
+                    "fieldValue": "group",
+                    "conditionType": "EQ"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{params.cursor.after_id}}",
+              "processors": [
+                {
+                  "processor": "default_value",
+                  "param": [
+                    null,
+                    "missing"
+                  ]
+                }
+              ]
+            },
+            "conditionType": "GT",
+            "optional": true
+          }
+        ],
+        "page": 1,
+        "pageSize": 1,
+        "orderBy": [
+          {
+            "fieldName": "conversation_id",
+            "direction": "ASC"
+          }
+        ],
+        "relations": [
+          {
+            "type": "inner",
+            "table": "feishu_admin.msg_conversation",
+            "alias": "conversation",
+            "localField": "conversation_id",
+            "foreignField": "id",
+            "fields": [
+              {
+                "field": "owner_tenant_id",
+                "as": "owner_tenant_id"
+              }
+            ]
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "found"
+    },
+    {
+      "uuid": "found",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.next.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "strict",
+                "value": 0
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "found_yes",
+          "value": true,
+          "nextBlock": "order"
+        },
+        {
+          "uuid": "found_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "order",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__lock_tenants_order",
+        "params": {
+          "ids": [
+            {
+              "template": "{{identity.tenantId}}"
+            },
+            {
+              "template": "{{blocks.next.outputs.datas[0].owner_tenant_id}}"
+            }
+          ]
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "found_no": {
+      "tenants": [
+        {
+          "template": "{{identity.tenantId}}"
+        }
+      ]
+    },
+    "order": {
+      "tenants": {
+        "template": "{{blocks.order.outputs.result.tenants}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "tenants": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "minItems": 1,
+        "maxItems": 2,
+        "uniqueItems": true
+      }
+    },
+    "required": [
+      "tenants"
+    ],
+    "additionalProperties": false
+  }
+}

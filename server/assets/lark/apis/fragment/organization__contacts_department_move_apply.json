@@ -1,0 +1,399 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__contacts_department_move_apply",
+  "fragment": true,
+  "params": [
+    "input",
+    "version"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "target_parent_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "公开随机UUID，不暴露数据库自增主键"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sort_order": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "department_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "公开随机UUID，不暴露数据库自增主键"
+          }
+        },
+        "required": [
+          "target_parent_id",
+          "department_id"
+        ]
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      }
+    },
+    "required": [
+      "input",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "target"
+    },
+    {
+      "uuid": "target",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__require_department",
+        "params": {
+          "id": {
+            "template": "{{params.input.department_id}}"
+          },
+          "permission": "contacts.department.manage",
+          "active": true
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "version"
+    },
+    {
+      "uuid": "version",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.target.outputs.result.row.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "integer",
+                "value": {
+                  "template": "{{params.version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "capacity"
+    },
+    {
+      "uuid": "capacity",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.target.outputs.result.row.row_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "integer",
+                "value": "2147483647"
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "tree"
+    },
+    {
+      "uuid": "tree",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__contacts_department_subtree",
+        "params": {
+          "id": {
+            "template": "{{blocks.target.outputs.result.row.id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "parent"
+    },
+    {
+      "uuid": "parent",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__department_parent",
+        "params": {
+          "id": {
+            "template": "{{params.input.target_parent_id}}"
+          },
+          "permission": "contacts.department.manage"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "cycle"
+    },
+    {
+      "uuid": "cycle",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__department_parent_outside",
+        "params": {
+          "ids": {
+            "template": "{{blocks.tree.outputs.result.ids}}"
+          },
+          "parent_id": {
+            "template": "{{blocks.parent.outputs.result.id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "depth"
+    },
+    {
+      "uuid": "depth",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__department_move_height",
+        "params": {
+          "rows": {
+            "template": "{{blocks.tree.outputs.result.rows}}",
+            "processors": [
+              {
+                "processor": "array_sort",
+                "param": {
+                  "keys": [
+                    {
+                      "pointer": "/depth",
+                      "type": "number",
+                      "direction": "desc"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "parent_depth": {
+            "template": "{{blocks.parent.outputs.result.depth}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "write"
+    },
+    {
+      "uuid": "write",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.department",
+        "fields": {
+          "parent_id": {
+            "template": "{{blocks.parent.outputs.result.id}}"
+          },
+          "sort_order": {
+            "template": "{{params.input.sort_order}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  {
+                    "template": "{{blocks.target.outputs.result.row.sort_order}}"
+                  },
+                  "missing"
+                ]
+              }
+            ]
+          },
+          "updated_at": {
+            "template": "{{now}}"
+          },
+          "row_version": {
+            "template": "{{blocks.target.outputs.result.row.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": 1
+              }
+            ]
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.target.outputs.result.row.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "changed"
+    },
+    {
+      "uuid": "changed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.write.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "row",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.department",
+        "fields": [
+          "id",
+          "public_id",
+          "parent_id",
+          "code",
+          "name",
+          "sort_order",
+          "status",
+          "deleted_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.target.outputs.result.row.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_management",
+        "params": {
+          "action": "organization.department.moved",
+          "kind": "department",
+          "id": {
+            "template": "{{blocks.row.outputs.data.public_id}}"
+          },
+          "changes": {
+            "target_parent_id": {
+              "template": "{{params.input.target_parent_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_management",
+        "params": {
+          "event": "organization.department.changed",
+          "kind": "department",
+          "id": {
+            "template": "{{blocks.row.outputs.data.public_id}}"
+          },
+          "payload": {
+            "department_id": {
+              "template": "{{blocks.row.outputs.data.public_id}}"
+            },
+            "action": "moved",
+            "target_parent_id": {
+              "template": "{{params.input.target_parent_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "row": {
+      "template": "{{blocks.row.outputs.data}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "row": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "row"
+    ],
+    "additionalProperties": false
+  }
+}

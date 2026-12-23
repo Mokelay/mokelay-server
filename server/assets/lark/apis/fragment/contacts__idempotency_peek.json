@@ -1,0 +1,404 @@
+{
+  "schemaVersion": 2,
+  "module": "contacts",
+  "uuid": "contacts__idempotency_peek",
+  "fragment": true,
+  "params": [
+    "operation",
+    "target",
+    "key",
+    "hash"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "operation": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      },
+      "target": {
+        "type": "string",
+        "maxLength": 160
+      },
+      "key": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 128
+      },
+      "hash": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      }
+    },
+    "required": [
+      "operation",
+      "target",
+      "key",
+      "hash"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_security_change",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.ct_idempotency",
+        "fields": [
+          "id",
+          "public_id",
+          "request_hash",
+          "result_ref",
+          "response_ciphertext",
+          "response_key_ref",
+          "response_kind",
+          "expires_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "operation_id",
+            "fieldValue": {
+              "template": "{{params.operation}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "target_key",
+            "fieldValue": {
+              "template": "{{params.target}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "idempotency_key",
+            "fieldValue": {
+              "template": "{{params.key}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "present"
+    },
+    {
+      "uuid": "present",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "present_yes",
+          "value": true,
+          "nextBlock": "expired"
+        },
+        {
+          "uuid": "present_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "expired",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.receipt.outputs.data.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.value}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "expired_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "expired_no",
+          "value": false,
+          "nextBlock": "same"
+        }
+      ]
+    },
+    {
+      "uuid": "same",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.receipt.outputs.data.request_hash}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.hash}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "IDEMPOTENCY_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "completed"
+    },
+    {
+      "uuid": "completed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.receipt.outputs.data.response_kind}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "snapshot"
+              }
+            }
+          ]
+        },
+        "code": "OPERATION_IN_PROGRESS"
+      },
+      "outputs": [],
+      "nextBlock": "cipher"
+    },
+    {
+      "uuid": "cipher",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.receipt.outputs.data.response_ciphertext}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "OPERATION_IN_PROGRESS"
+      },
+      "outputs": [],
+      "nextBlock": "key"
+    },
+    {
+      "uuid": "key",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.receipt.outputs.data.response_key_ref}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "lark.contacts.receipt.v1"
+              }
+            }
+          ]
+        },
+        "code": "RECEIPT_KEY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "binding"
+    },
+    {
+      "uuid": "binding",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "contacts__receipt_binding",
+        "params": {
+          "operation": {
+            "template": "{{params.operation}}"
+          },
+          "target": {
+            "template": "{{params.target}}"
+          },
+          "hash": {
+            "template": "{{params.hash}}"
+          },
+          "receipt_id": {
+            "template": "{{blocks.receipt.outputs.data.id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "decrypt"
+    },
+    {
+      "uuid": "decrypt",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "decrypt",
+        "credentialRef": "lark.contacts.receipt.v1",
+        "data": {
+          "template": "{{blocks.receipt.outputs.data.response_ciphertext}}",
+          "processors": [
+            {
+              "processor": "binary_codec",
+              "param": {
+                "from": "bytes",
+                "to": "utf8"
+              }
+            }
+          ]
+        },
+        "aad": {
+          "template": "{{blocks.binding.outputs.result}}",
+          "processors": [
+            "canonical_json"
+          ]
+        }
+      },
+      "outputs": [
+        "value",
+        "valid"
+      ],
+      "nextBlock": "decrypted"
+    },
+    {
+      "uuid": "decrypted",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.decrypt.outputs.valid}}"
+        },
+        "code": "RECEIPT_KEY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "present_no": {
+      "replay": false,
+      "data": null
+    },
+    "expired_yes": {
+      "replay": false,
+      "data": null
+    },
+    "decrypted": {
+      "replay": true,
+      "data": {
+        "template": "{{blocks.decrypt.outputs.value}}",
+        "processors": [
+          "json_parse"
+        ]
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "replay": {
+        "type": "boolean"
+      },
+      "data": {
+        "type": [
+          "object",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "replay",
+      "data"
+    ],
+    "additionalProperties": false
+  }
+}

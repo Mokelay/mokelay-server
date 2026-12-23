@@ -1,0 +1,279 @@
+{
+  "schemaVersion": 2,
+  "module": "platformadministration",
+  "uuid": "platformadministration__docs_export_quota_reserve_period",
+  "fragment": true,
+  "params": [
+    "tenant_id",
+    "member_id",
+    "object_id",
+    "quota_code",
+    "period",
+    "quantity",
+    "at",
+    "expires_at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "tenant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "member_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "object_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "quota_code": {
+        "enum": [
+          "storage.bytes",
+          "docs.bytes"
+        ]
+      },
+      "period": {
+        "enum": [
+          "total",
+          "day",
+          "month",
+          "year"
+        ]
+      },
+      "quantity": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,17})$"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "tenant_id",
+      "member_id",
+      "object_id",
+      "quota_code",
+      "period",
+      "quantity",
+      "at",
+      "expires_at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "selected"
+    },
+    {
+      "uuid": "selected",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformadministration__file_quota_select",
+        "params": {
+          "tenant_id": {
+            "template": "{{params.tenant_id}}"
+          },
+          "member_id": {
+            "template": "{{params.member_id}}"
+          },
+          "quota_code": {
+            "template": "{{params.quota_code}}"
+          },
+          "period": {
+            "template": "{{params.period}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "limited"
+    },
+    {
+      "uuid": "limited",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.selected.outputs.result.rule}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "limited_yes",
+          "value": true,
+          "nextBlock": "meter"
+        },
+        {
+          "uuid": "limited_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "meter",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformadministration__file_quota_meter",
+        "params": {
+          "rule_id": {
+            "template": "{{blocks.selected.outputs.result.rule.id}}"
+          },
+          "exclude_object_id": {
+            "template": "{{params.object_id}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "capacity"
+    },
+    {
+      "uuid": "capacity",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformadministration__file_quota_capacity",
+        "params": {
+          "used_bytes": {
+            "template": "{{blocks.meter.outputs.result.used_bytes}}"
+          },
+          "held_bytes": {
+            "template": "{{blocks.meter.outputs.result.held_bytes}}"
+          },
+          "quantity": {
+            "template": "{{params.quantity}}"
+          },
+          "limit_value": {
+            "template": "{{blocks.selected.outputs.result.rule.limit_value}}"
+          },
+          "enforcement": {
+            "template": "{{blocks.selected.outputs.result.rule.enforcement}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "allowed"
+    },
+    {
+      "uuid": "allowed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.capacity.outputs.result.allowed}}"
+        },
+        "code": "QUOTA_EXCEEDED"
+      },
+      "outputs": [],
+      "nextBlock": "hold"
+    },
+    {
+      "uuid": "hold",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformadministration__docs_export_quota_hold",
+        "params": {
+          "tenant_id": {
+            "template": "{{params.tenant_id}}"
+          },
+          "member_id": {
+            "template": "{{params.member_id}}"
+          },
+          "object_id": {
+            "template": "{{params.object_id}}"
+          },
+          "quantity": {
+            "template": "{{params.quantity}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          },
+          "expires_at": {
+            "template": "{{params.expires_at}}"
+          },
+          "rule_id": {
+            "template": "{{blocks.selected.outputs.result.rule.id}}"
+          },
+          "used_bytes": {
+            "template": "{{blocks.meter.outputs.result.used_bytes}}"
+          },
+          "held_bytes": {
+            "template": "{{blocks.meter.outputs.result.held_bytes}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "limited_no": {
+      "reservation_id": null,
+      "rule_id": null,
+      "exceeded": false
+    },
+    "hold": {
+      "reservation_id": {
+        "template": "{{blocks.hold.outputs.result.reservation_id}}"
+      },
+      "rule_id": {
+        "template": "{{blocks.selected.outputs.result.rule.id}}"
+      },
+      "exceeded": {
+        "template": "{{blocks.capacity.outputs.result.exceeded}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "reservation_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "rule_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "exceeded": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "reservation_id",
+      "rule_id",
+      "exceeded"
+    ],
+    "additionalProperties": false
+  }
+}

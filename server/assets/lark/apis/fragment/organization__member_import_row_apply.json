@@ -1,0 +1,331 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__member_import_row_apply",
+  "fragment": true,
+  "params": [
+    "row",
+    "conflict_mode"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "row": {
+        "type": "object",
+        "properties": {
+          "row": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2000
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 2
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "row",
+          "line",
+          "values"
+        ],
+        "additionalProperties": false
+      },
+      "conflict_mode": {
+        "enum": [
+          "skip",
+          "update_existing"
+        ]
+      }
+    },
+    "required": [
+      "row",
+      "conflict_mode"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "values"
+    },
+    {
+      "uuid": "values",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__import_row_values",
+        "params": {
+          "values": {
+            "template": "{{params.row.values}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "department"
+    },
+    {
+      "uuid": "department",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.department",
+        "fields": [
+          "id",
+          "public_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "code",
+            "fieldValue": {
+              "template": "{{params.row.values.primary_department_code}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "status",
+            "fieldValue": "active",
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "department_exists"
+    },
+    {
+      "uuid": "department_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.department.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "department_scope"
+    },
+    {
+      "uuid": "department_scope",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__require_department",
+        "params": {
+          "id": {
+            "template": "{{blocks.department.outputs.data.public_id}}"
+          },
+          "permission": "organization.member.manage",
+          "active": true
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "existing"
+    },
+    {
+      "uuid": "existing",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.member",
+        "fields": [
+          "id",
+          "public_id",
+          "employee_no",
+          "display_name",
+          "alias",
+          "account_status",
+          "employment_status",
+          "work_email",
+          "work_city",
+          "job_title_id",
+          "job_level_id",
+          "deleted_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "employee_no",
+            "fieldValue": {
+              "template": "{{params.row.values.employee_no}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "deleted_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.existing.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "exists_yes",
+          "value": true,
+          "nextBlock": "mode"
+        },
+        {
+          "uuid": "exists_no",
+          "value": false,
+          "nextBlock": "create"
+        }
+      ]
+    },
+    {
+      "uuid": "mode",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.conflict_mode}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "skip"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "mode_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "mode_no",
+          "value": false,
+          "nextBlock": "update"
+        }
+      ]
+    },
+    {
+      "uuid": "create",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__import_create_row",
+        "params": {
+          "values": {
+            "template": "{{blocks.values.outputs.result.values}}"
+          },
+          "custom_fields": {
+            "template": "{{blocks.values.outputs.result.custom_fields}}"
+          },
+          "department_id": {
+            "template": "{{blocks.department.outputs.data.public_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "update",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__import_update_row",
+        "params": {
+          "values": {
+            "template": "{{blocks.values.outputs.result.values}}"
+          },
+          "custom_fields": {
+            "template": "{{blocks.values.outputs.result.custom_fields}}"
+          },
+          "department": {
+            "template": "{{blocks.department.outputs.data}}"
+          },
+          "member": {
+            "template": "{{blocks.existing.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0,
+    "mode": "savepoint"
+  },
+  "responses": {
+    "mode_yes": {
+      "status": "skipped",
+      "error_code": "EMPLOYEE_NO_CONFLICT",
+      "member_id": null
+    },
+    "create": {
+      "status": "succeeded",
+      "error_code": null,
+      "member_id": {
+        "template": "{{blocks.create.outputs.result.member_id}}"
+      }
+    },
+    "update": {
+      "status": "succeeded",
+      "error_code": null,
+      "member_id": {
+        "template": "{{blocks.update.outputs.result.member_id}}"
+      }
+    }
+  }
+}

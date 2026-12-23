@@ -1,0 +1,436 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__sso_start_facts",
+  "fragment": true,
+  "params": [
+    "flow_id",
+    {
+      "key": "provider_id"
+    },
+    {
+      "key": "test_account_id"
+    }
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "flow_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "provider_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "test_account_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "flow_id",
+      "provider_id",
+      "test_account_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "scope"
+    },
+    {
+      "uuid": "scope",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_app_tenant_id",
+        "args": [],
+        "fields": [
+          "current_app_tenant_id"
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_tenant",
+        "params": {
+          "tenant_id": {
+            "template": "{{blocks.scope.outputs.data.current_app_tenant_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "tenant_state"
+    },
+    {
+      "uuid": "browser",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_browser",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "flow"
+    },
+    {
+      "uuid": "flow",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__sso_browser_flow",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "flow_partition"
+    },
+    {
+      "uuid": "test",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.test_account_id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "test_yes",
+          "value": true,
+          "nextBlock": "admin"
+        },
+        {
+          "uuid": "test_no",
+          "value": false,
+          "nextBlock": "providers"
+        }
+      ]
+    },
+    {
+      "uuid": "admin",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_admin",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "owner"
+    },
+    {
+      "uuid": "owner",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__provider_locked",
+        "params": {
+          "provider_id": {
+            "template": "{{params.provider_id}}"
+          },
+          "permission": "auth.idp.write"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "target"
+    },
+    {
+      "uuid": "target",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__sso_test_account",
+        "params": {
+          "provider": {
+            "template": "{{blocks.owner.outputs.result.provider}}"
+          },
+          "test_account_id": {
+            "template": "{{params.test_account_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "providers",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.identity_provider",
+        "fields": [
+          "id",
+          "tenant_id",
+          "public_id",
+          "name",
+          "protocol",
+          "issuer",
+          "client_id",
+          "secret_ref",
+          "metadata",
+          "scope_id",
+          "enabled",
+          "configuration_version",
+          "tested_version",
+          "jit_enabled",
+          "mfa_trust_mapping",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "enabled",
+            "fieldValue": true,
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.provider_id}}"
+            },
+            "conditionType": "EQ",
+            "optional": true
+          }
+        ],
+        "page": 1,
+        "pageSize": 2,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "one"
+    },
+    {
+      "uuid": "one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.providers.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "SSO_NOT_AVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "selected"
+    },
+    {
+      "uuid": "selected",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__sso_selected_provider",
+        "params": {
+          "providers": {
+            "template": "{{blocks.providers.outputs.datas}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "tested"
+    },
+    {
+      "uuid": "tested",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.selected.outputs.result.provider.configuration_version}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.selected.outputs.result.provider.tested_version}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "SSO_CONFIGURATION_UNVERIFIED"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "flow_partition",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.flow.outputs.result.flow.target_tenant_id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "flow_partition_yes",
+          "value": true,
+          "nextBlock": "same_partition"
+        },
+        {
+          "uuid": "flow_partition_no",
+          "value": false,
+          "nextBlock": "test"
+        }
+      ]
+    },
+    {
+      "uuid": "same_partition",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.result.flow.target_tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.scope.outputs.data.current_app_tenant_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "ACCOUNT_OUTSIDE_PROOF"
+      },
+      "outputs": [],
+      "nextBlock": "test"
+    },
+    {
+      "uuid": "tenant_state",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__sso_tenant_active",
+        "params": {
+          "tenant_id": {
+            "template": "{{blocks.scope.outputs.data.current_app_tenant_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "browser"
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "target": {
+      "provider": {
+        "template": "{{blocks.owner.outputs.result.provider}}"
+      },
+      "flow": {
+        "template": "{{blocks.flow.outputs.result.flow}}"
+      },
+      "test_account_id": {
+        "template": "{{blocks.target.outputs.result.account_id}}"
+      },
+      "at": {
+        "template": "{{blocks.flow.outputs.result.at}}"
+      }
+    },
+    "tested": {
+      "provider": {
+        "template": "{{blocks.selected.outputs.result.provider}}"
+      },
+      "flow": {
+        "template": "{{blocks.flow.outputs.result.flow}}"
+      },
+      "test_account_id": null,
+      "at": {
+        "template": "{{blocks.flow.outputs.result.at}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "provider": {
+        "type": "object"
+      },
+      "flow": {
+        "type": "object"
+      },
+      "test_account_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "provider",
+      "flow",
+      "test_account_id",
+      "at"
+    ],
+    "additionalProperties": false
+  }
+}

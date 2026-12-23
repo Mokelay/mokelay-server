@@ -1,0 +1,371 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__native_authorize",
+  "fragment": true,
+  "params": [
+    "request_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "request_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "request_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "browser"
+    },
+    {
+      "uuid": "browser",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__require_browser",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "request"
+    },
+    {
+      "uuid": "request",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.native_auth_request",
+        "fields": [
+          "id",
+          "public_id",
+          "client_id",
+          "platform",
+          "device_public_id",
+          "redirect_uri",
+          "code_challenge",
+          "state_value",
+          "browser_session_id",
+          "target_tenant_id",
+          "target_account_id",
+          "source_session_public_id",
+          "approved_auth_version",
+          "approved_at",
+          "issued_session_id",
+          "code_hash",
+          "code_expires_at",
+          "expires_at",
+          "consumed_at",
+          "revoked_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.request_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.request.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "NATIVE_REQUEST_NOT_VISIBLE"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.request.outputs.data.revoked_at}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "NATIVE_REQUEST_NOT_VISIBLE"
+      },
+      "outputs": [],
+      "nextBlock": "unconsumed"
+    },
+    {
+      "uuid": "unconsumed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.request.outputs.data.consumed_at}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "INVALID_NATIVE_GRANT"
+      },
+      "outputs": [],
+      "nextBlock": "expires"
+    },
+    {
+      "uuid": "expires",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.request.outputs.data.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.value}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "FLOW_EXPIRED"
+      },
+      "outputs": [],
+      "nextBlock": "client"
+    },
+    {
+      "uuid": "client",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__native_client",
+        "params": {
+          "client_id": {
+            "template": "{{blocks.request.outputs.data.client_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "redirect"
+    },
+    {
+      "uuid": "redirect",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__native_redirect",
+        "params": {
+          "client": {
+            "template": "{{blocks.client.outputs.result.client}}"
+          },
+          "redirect_uri": {
+            "template": "{{blocks.request.outputs.data.redirect_uri}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "bound"
+    },
+    {
+      "uuid": "bound",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.request.outputs.data.browser_session_id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "bound_yes",
+          "value": true,
+          "nextBlock": "same_browser"
+        },
+        {
+          "uuid": "bound_no",
+          "value": false,
+          "nextBlock": "bind"
+        }
+      ]
+    },
+    {
+      "uuid": "same_browser",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.request.outputs.data.browser_session_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{browser.id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "NATIVE_REQUEST_NOT_VISIBLE"
+      },
+      "outputs": [],
+      "nextBlock": "bind"
+    },
+    {
+      "uuid": "bind",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.native_auth_request",
+        "fields": {
+          "browser_session_id": {
+            "template": "{{browser.id}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.request.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{identity}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "session_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "session_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "session_yes": {
+      "request_id": {
+        "template": "{{params.request_id}}"
+      },
+      "next_action": "approve",
+      "expires_at": {
+        "template": "{{blocks.request.outputs.data.expires_at}}",
+        "processors": [
+          "datetime_normalize"
+        ]
+      }
+    },
+    "session_no": {
+      "request_id": {
+        "template": "{{params.request_id}}"
+      },
+      "next_action": "login",
+      "expires_at": {
+        "template": "{{blocks.request.outputs.data.expires_at}}",
+        "processors": [
+          "datetime_normalize"
+        ]
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "request_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "next_action": {
+        "enum": [
+          "login",
+          "select_account",
+          "mfa",
+          "approve"
+        ]
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "request_id",
+      "next_action",
+      "expires_at"
+    ],
+    "additionalProperties": false
+  }
+}

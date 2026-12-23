@@ -1,0 +1,287 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__retention_list",
+  "fragment": true,
+  "params": [
+    {
+      "key": "cursor"
+    },
+    "limit",
+    "active_only"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "cursor": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 1024
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "active_only": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "cursor",
+      "limit",
+      "active_only"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "guard"
+    },
+    {
+      "uuid": "guard",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__require_global_permission",
+        "params": {
+          "permission": "organization.governance.manage"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "filter"
+    },
+    {
+      "uuid": "filter",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__request_digest",
+        "params": {
+          "operation": "retentionHoldList",
+          "key": "unused-key",
+          "request": {
+            "active_only": {
+              "template": "{{params.active_only}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "cursor"
+    },
+    {
+      "uuid": "cursor",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__page_cursor",
+        "params": {
+          "cursor": {
+            "template": "{{params.cursor}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          },
+          "operation": "retentionHoldList",
+          "filter_hash": {
+            "template": "{{blocks.filter.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "page"
+    },
+    {
+      "uuid": "page",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__retention_page",
+        "params": {
+          "last_id": {
+            "template": "{{blocks.cursor.outputs.result.last_id}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          },
+          "active_only": {
+            "template": "{{params.active_only}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "public"
+    },
+    {
+      "uuid": "public",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.page.outputs.result.rows}}"
+        },
+        "fragmentUuid": "files__retention_public",
+        "params": {
+          "row": {
+            "template": "{{iteration.item}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "public_done",
+          "value": "done",
+          "nextBlock": "next"
+        }
+      ]
+    },
+    {
+      "uuid": "next",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__page_next_cursor",
+        "params": {
+          "rows": {
+            "template": "{{blocks.page.outputs.result.rows}}"
+          },
+          "total": {
+            "template": "{{blocks.page.outputs.result.total}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          },
+          "operation": "retentionHoldList",
+          "filter_hash": {
+            "template": "{{blocks.filter.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "items": {
+      "template": "{{blocks.public.outputs.results}}"
+    },
+    "next_cursor": {
+      "template": "{{blocks.next.outputs.result.cursor}}"
+    },
+    "has_more": {
+      "template": "{{blocks.next.outputs.result.cursor}}",
+      "processors": [
+        "not_null"
+      ]
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "公开随机UUID，不暴露数据库自增主键"
+            },
+            "resource_id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "公开随机UUID，不暴露数据库自增主键"
+            },
+            "resource_kind": {
+              "type": "string",
+              "description": "资源类型",
+              "maxLength": 32,
+              "minLength": 1
+            },
+            "reason": {
+              "type": "string",
+              "description": "法务保留原因",
+              "maxLength": 500,
+              "minLength": 1
+            },
+            "expires_at": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "released_at": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "id",
+            "resource_id",
+            "resource_kind",
+            "reason",
+            "expires_at",
+            "released_at",
+            "version"
+          ]
+        },
+        "maxItems": 200
+      },
+      "next_cursor": {
+        "anyOf": [
+          {
+            "type": "string",
+            "description": "绑定身份与过滤条件的签名游标",
+            "maxLength": 1024
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "has_more": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "items",
+      "next_cursor",
+      "has_more"
+    ]
+  }
+}

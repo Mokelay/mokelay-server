@@ -1,0 +1,297 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__quota_list",
+  "fragment": true,
+  "params": [
+    {
+      "key": "cursor"
+    },
+    "limit"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "cursor": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 1024
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      }
+    },
+    "required": [
+      "cursor",
+      "limit"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "guard"
+    },
+    {
+      "uuid": "guard",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__require_global_permission",
+        "params": {
+          "permission": "organization.governance.manage"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "cursor"
+    },
+    {
+      "uuid": "cursor",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__page_cursor",
+        "params": {
+          "cursor": {
+            "template": "{{params.cursor}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          },
+          "operation": "quotaRuleList",
+          "filter_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "page"
+    },
+    {
+      "uuid": "page",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformadministration__quota_page",
+        "params": {
+          "last_id": {
+            "template": "{{blocks.cursor.outputs.result.last_id}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "public"
+    },
+    {
+      "uuid": "public",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.page.outputs.result.rows}}"
+        },
+        "fragmentUuid": "organization__quota_public",
+        "params": {
+          "row": {
+            "template": "{{iteration.item}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "public_done",
+          "value": "done",
+          "nextBlock": "next"
+        }
+      ]
+    },
+    {
+      "uuid": "next",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__page_next_cursor",
+        "params": {
+          "rows": {
+            "template": "{{blocks.page.outputs.result.rows}}"
+          },
+          "total": {
+            "template": "{{blocks.page.outputs.result.total}}"
+          },
+          "limit": {
+            "template": "{{params.limit}}"
+          },
+          "operation": "quotaRuleList",
+          "filter_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "items": {
+      "template": "{{blocks.public.outputs.results}}"
+    },
+    "next_cursor": {
+      "template": "{{blocks.next.outputs.result.cursor}}"
+    },
+    "has_more": {
+      "template": "{{blocks.next.outputs.result.cursor}}",
+      "processors": [
+        "not_null"
+      ]
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "公开随机UUID，不暴露数据库自增主键"
+            },
+            "quota_code": {
+              "type": "string",
+              "description": "配额指标编码",
+              "maxLength": 100,
+              "minLength": 1
+            },
+            "scope_id": {
+              "type": "string",
+              "format": "uuid",
+              "description": "公开随机UUID，不暴露数据库自增主键"
+            },
+            "member_id": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100,
+                  "description": "Organization.member.public_id"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "period": {
+              "type": "string",
+              "enum": [
+                "day",
+                "month",
+                "year",
+                "total"
+              ]
+            },
+            "limit_value": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,17})(\\.[0-9]{1,6})?$",
+              "maxLength": 25,
+              "description": "非负 DECIMAL(24,6) 文本，最多18位整数和6位小数；返回补齐6位小数，禁止浮点数与指数格式。",
+              "examples": [
+                "1024.000000"
+              ]
+            },
+            "enforcement": {
+              "type": "string",
+              "enum": [
+                "alert",
+                "block"
+              ]
+            },
+            "priority": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "reserved_value": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,64})\\.[0-9]{6}$",
+              "maxLength": 72,
+              "description": "当前规则所有尚未过期的 held 预占量之和，固定6位小数；不含 committed/released/expired，不代替已用量或可用余额。",
+              "examples": [
+                "0.000000"
+              ]
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "id",
+            "quota_code",
+            "scope_id",
+            "member_id",
+            "period",
+            "limit_value",
+            "enforcement",
+            "priority",
+            "enabled",
+            "reserved_value",
+            "version"
+          ]
+        },
+        "maxItems": 200
+      },
+      "next_cursor": {
+        "anyOf": [
+          {
+            "type": "string",
+            "description": "绑定身份与过滤条件的签名游标",
+            "maxLength": 1024
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "has_more": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "items",
+      "next_cursor",
+      "has_more"
+    ]
+  }
+}

@@ -1,0 +1,276 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__member_permission",
+  "fragment": true,
+  "params": [
+    "actor_id",
+    "member_id",
+    "permission"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "actor_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "member_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "permission": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100
+      }
+    },
+    "required": [
+      "actor_id",
+      "member_id",
+      "permission"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "permission"
+    },
+    {
+      "uuid": "permission",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.permission",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "code",
+            "fieldValue": {
+              "template": "{{params.permission}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "known"
+    },
+    {
+      "uuid": "known",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.permission.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "known_yes",
+          "value": true,
+          "nextBlock": "facts"
+        },
+        {
+          "uuid": "known_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "facts",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__policy_member_facts",
+        "params": {
+          "member_id": {
+            "template": "{{params.member_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "assignments"
+    },
+    {
+      "uuid": "assignments",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.admin_assignment",
+        "fields": [
+          "id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{params.actor_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "assignments_bounded"
+    },
+    {
+      "uuid": "assignments_bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.assignments.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "roles"
+    },
+    {
+      "uuid": "roles",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.assignments.outputs.datas}}"
+        },
+        "fragmentUuid": "organization__role_member_permission",
+        "params": {
+          "assignment_id": {
+            "template": "{{iteration.item.id}}"
+          },
+          "actor_id": {
+            "template": "{{params.actor_id}}"
+          },
+          "member_id": {
+            "template": "{{params.member_id}}"
+          },
+          "permission_id": {
+            "template": "{{blocks.permission.outputs.data.id}}"
+          },
+          "ancestry": {
+            "template": "{{blocks.facts.outputs.result.ancestry}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "roles_done",
+          "value": "done",
+          "nextBlock": "allowed"
+        }
+      ]
+    },
+    {
+      "uuid": "allowed",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__permission_any",
+        "params": {
+          "matches": {
+            "template": "{{blocks.roles.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "matched": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "matched"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "allowed": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "allowed"
+    ],
+    "additionalProperties": false
+  },
+  "responses": {
+    "known_no": {
+      "allowed": false
+    },
+    "allowed": {
+      "allowed": {
+        "template": "{{blocks.allowed.outputs.result.allowed}}"
+      }
+    }
+  }
+}

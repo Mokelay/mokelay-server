@@ -1,0 +1,184 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__require_reviewer",
+  "fragment": true,
+  "params": [],
+  "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "scope"
+    },
+    {
+      "uuid": "scope",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__review_scope",
+        "params": {
+          "matches": {
+            "template": "{{staff.scopes}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "const": "support.auth.recovery.review"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "live"
+    },
+    {
+      "uuid": "live",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{staff.expiresAt}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{now}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "SUPPORT_ACCESS_DENIED"
+      },
+      "outputs": [],
+      "nextBlock": "mfa"
+    },
+    {
+      "uuid": "mfa",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{staff.mfaAt}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{now}}",
+                  "processors": [
+                    {
+                      "processor": "datetime_normalize",
+                      "param": -300
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "SUPPORT_ACCESS_DENIED"
+      },
+      "outputs": [],
+      "nextBlock": "reviewer"
+    },
+    {
+      "uuid": "reviewer",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.support_reviewer",
+        "fields": [
+          "id",
+          "issuer",
+          "subject",
+          "role",
+          "enabled"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "issuer",
+            "fieldValue": {
+              "template": "{{staff.issuer}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "subject",
+            "fieldValue": {
+              "template": "{{staff.subject}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "registered"
+    },
+    {
+      "uuid": "registered",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.reviewer.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "SUPPORT_ACCESS_DENIED"
+      },
+      "outputs": [],
+      "nextBlock": "enabled"
+    },
+    {
+      "uuid": "enabled",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.reviewer.outputs.data.enabled}}"
+        },
+        "code": "SUPPORT_ACCESS_DENIED"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "reviewer": {
+      "template": "{{blocks.reviewer.outputs.data}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "reviewer": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "reviewer"
+    ],
+    "additionalProperties": false
+  }
+}

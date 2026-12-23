@@ -1,0 +1,223 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__task_recovery_access",
+  "fragment": true,
+  "params": [
+    "task_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "task_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "task_id"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "tenant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "row_version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "can_edit": {
+        "type": "boolean"
+      },
+      "can_delete": {
+        "type": "boolean"
+      },
+      "task": {
+        "type": "object"
+      },
+      "facts": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "tenant_id",
+      "id",
+      "row_version",
+      "can_edit",
+      "can_delete",
+      "task",
+      "facts"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "plan"
+    },
+    {
+      "uuid": "plan",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__task_visibility",
+        "params": {
+          "task_id": {
+            "template": "{{params.task_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "visible"
+    },
+    {
+      "uuid": "visible",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.plan.outputs.result.can_read}}"
+        },
+        "code": "TASK_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "row"
+    },
+    {
+      "uuid": "row",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__task_locked",
+        "params": {
+          "task_id": {
+            "template": "{{params.task_id}}"
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "tasks__task_subject",
+          "params": {
+            "task_id": {
+              "template": "{{params.task_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "access"
+    },
+    {
+      "uuid": "access",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__task_visibility",
+        "params": {
+          "task_id": {
+            "template": "{{params.task_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "current",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.can_read}}"
+        },
+        "code": "TASK_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "owner"
+    },
+    {
+      "uuid": "owner",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.facts.tenant_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.row.outputs.result.task.tenant_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "creator"
+    },
+    {
+      "uuid": "creator",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.access.outputs.result.can_delete}}"
+        },
+        "code": "CREATOR_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "tenant_id": {
+      "template": "{{blocks.row.outputs.result.task.tenant_id}}"
+    },
+    "id": {
+      "template": "{{blocks.row.outputs.result.task.id}}"
+    },
+    "row_version": {
+      "template": "{{blocks.row.outputs.result.task.row_version}}"
+    },
+    "task": {
+      "template": "{{blocks.row.outputs.result.task}}"
+    },
+    "can_edit": {
+      "template": "{{blocks.access.outputs.result.can_edit}}"
+    },
+    "can_delete": {
+      "template": "{{blocks.access.outputs.result.can_delete}}"
+    },
+    "facts": {
+      "template": "{{blocks.access.outputs.result.facts}}"
+    }
+  }
+}

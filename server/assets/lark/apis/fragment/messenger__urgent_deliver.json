@@ -1,0 +1,609 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__urgent_deliver",
+  "fragment": true,
+  "params": [
+    "conversation_id",
+    "message_id",
+    "actor_id",
+    "membership_version",
+    "recipient",
+    "message_pk"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "conversation_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "message_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "actor_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "membership_version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "recipient": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "public_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "member_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "identity_tenant_id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "membership_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "id",
+          "public_id",
+          "member_id",
+          "identity_tenant_id",
+          "membership_version"
+        ],
+        "additionalProperties": false
+      },
+      "message_pk": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      }
+    },
+    "required": [
+      "conversation_id",
+      "message_id",
+      "actor_id",
+      "membership_version",
+      "recipient",
+      "message_pk"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "message_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "recipient_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "last_sent_at": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "acknowledged_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "id",
+      "message_id",
+      "recipient_id",
+      "last_sent_at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "old"
+    },
+    {
+      "uuid": "old",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_urgent",
+        "fields": [
+          "id",
+          "public_id",
+          "last_sent_at",
+          "acknowledged_at",
+          "row_version"
+        ],
+        "lock": "update",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{params.conversation_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "message_id",
+            "fieldValue": {
+              "template": "{{params.message_pk}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "sender_participant_id",
+            "fieldValue": {
+              "template": "{{params.actor_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "recipient_participant_id",
+            "fieldValue": {
+              "template": "{{params.recipient.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "new"
+    },
+    {
+      "uuid": "new",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.old.outputs.data}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": false
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "new_yes",
+          "value": true,
+          "nextBlock": "uuid"
+        },
+        {
+          "uuid": "new_no",
+          "value": false,
+          "nextBlock": "cooldown"
+        }
+      ]
+    },
+    {
+      "uuid": "uuid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "first"
+    },
+    {
+      "uuid": "first",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_urgent",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "conversation_id": {
+            "template": "{{params.conversation_id}}"
+          },
+          "message_id": {
+            "template": "{{params.message_pk}}"
+          },
+          "sender_participant_id": {
+            "template": "{{params.actor_id}}"
+          },
+          "recipient_participant_id": {
+            "template": "{{params.recipient.id}}"
+          },
+          "last_sent_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "idField": "public_id"
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "delivery"
+    },
+    {
+      "uuid": "cooldown",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.old.outputs.data.last_sent_at}}",
+          "processors": [
+            {
+              "processor": "datetime_normalize",
+              "param": {
+                "offsetSeconds": 60,
+                "precision": "microsecond"
+              }
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.data.at}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "URGENT_COOLDOWN"
+      },
+      "outputs": [],
+      "nextBlock": "again"
+    },
+    {
+      "uuid": "again",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_urgent",
+        "fields": {
+          "last_sent_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "acknowledged_at": null,
+          "row_version": {
+            "template": "{{blocks.old.outputs.data.row_version}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.old.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{params.conversation_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "message_id",
+            "fieldValue": {
+              "template": "{{params.message_pk}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "sender_participant_id",
+            "fieldValue": {
+              "template": "{{params.actor_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "recipient_participant_id",
+            "fieldValue": {
+              "template": "{{params.recipient.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{blocks.old.outputs.data.row_version}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "again_one"
+    },
+    {
+      "uuid": "again_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.again.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "delivery"
+    },
+    {
+      "uuid": "delivery",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_urgent",
+        "fields": [
+          "id",
+          "public_id",
+          "last_sent_at",
+          "acknowledged_at",
+          "row_version"
+        ],
+        "lock": "update",
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "conversation_id",
+            "fieldValue": {
+              "template": "{{params.conversation_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "message_id",
+            "fieldValue": {
+              "template": "{{params.message_pk}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "sender_participant_id",
+            "fieldValue": {
+              "template": "{{params.actor_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "recipient_participant_id",
+            "fieldValue": {
+              "template": "{{params.recipient.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "delivery_present"
+    },
+    {
+      "uuid": "delivery_present",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.delivery.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__append_event",
+        "params": {
+          "conversation_id": {
+            "template": "{{params.conversation_id}}"
+          },
+          "resource_version": {
+            "template": "{{blocks.delivery.outputs.data.row_version}}"
+          },
+          "event_type": "urgent.created",
+          "payload": {
+            "schema_version": 1,
+            "audience": "member",
+            "resource_id": {
+              "template": "{{blocks.delivery.outputs.data.public_id}}"
+            },
+            "member_id": {
+              "template": "{{params.recipient.member_id}}"
+            },
+            "identity_tenant_id": {
+              "template": "{{params.recipient.identity_tenant_id}}"
+            },
+            "membership_version": {
+              "template": "{{params.recipient.membership_version}}"
+            }
+          }
+        },
+        "writeScope": {
+          "fragmentUuid": "messenger__private_event_owner",
+          "params": {
+            "conversation_id": {
+              "template": "{{params.conversation_id}}"
+            },
+            "membership_version": {
+              "template": "{{params.membership_version}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "notice_id"
+    },
+    {
+      "uuid": "notice_id",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "notice"
+    },
+    {
+      "uuid": "notice",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_notification",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.notice_id.outputs.value}}"
+          },
+          "conversation_id": {
+            "template": "{{params.conversation_id}}"
+          },
+          "message_id": {
+            "template": "{{params.message_pk}}"
+          },
+          "recipient_participant_id": {
+            "template": "{{params.recipient.id}}"
+          },
+          "kind": "urgent",
+          "dedup_key": {
+            "template": "{{blocks.event.outputs.result.id}}:{{params.recipient.public_id}}:urgent"
+          }
+        },
+        "idField": "public_id"
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "push"
+    },
+    {
+      "uuid": "push",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__push_enqueue",
+        "params": {
+          "notification_id": {
+            "template": "{{blocks.notice_id.outputs.value}}"
+          },
+          "event_id": {
+            "template": "{{blocks.event.outputs.result.id}}"
+          },
+          "conversation_id": {
+            "template": "{{params.conversation_id}}"
+          },
+          "identity_tenant_id": {
+            "template": "{{params.recipient.identity_tenant_id}}"
+          },
+          "member_id": {
+            "template": "{{params.recipient.member_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "id": {
+      "template": "{{blocks.delivery.outputs.data.public_id}}"
+    },
+    "message_id": {
+      "template": "{{params.message_id}}"
+    },
+    "recipient_id": {
+      "template": "{{params.recipient.public_id}}"
+    },
+    "last_sent_at": {
+      "template": "{{blocks.delivery.outputs.data.last_sent_at}}"
+    }
+  }
+}

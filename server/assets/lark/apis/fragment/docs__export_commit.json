@@ -1,0 +1,513 @@
+{
+  "schemaVersion": 2,
+  "module": "docs",
+  "uuid": "docs__export_commit",
+  "fragment": true,
+  "params": [
+    "payload",
+    "prepared"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "generation": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "resource_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "object_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "job_id",
+          "generation",
+          "resource_version",
+          "object_id"
+        ],
+        "additionalProperties": false
+      },
+      "prepared": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "payload",
+      "prepared"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "job": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "job"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "lease"
+    },
+    {
+      "uuid": "lease",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__docs_export_lease",
+        "params": {
+          "payload": {
+            "template": "{{params.payload}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "domain"
+    },
+    {
+      "uuid": "domain",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_job",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "resource_id",
+          "kind",
+          "requester_member_id",
+          "version_id",
+          "format",
+          "state",
+          "platform_job_id",
+          "result_object_id",
+          "input_object_id",
+          "error_code",
+          "expires_at",
+          "conversion_report",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.job_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.payload.generation}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "pending",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "platform_job_id",
+            "fieldValue": {
+              "template": "{{blocks.lease.outputs.result.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "export",
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "domain_found"
+    },
+    {
+      "uuid": "domain_found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.domain.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "DOC_JOB_INVALID"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "mode": "read",
+        "args": [],
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "resource"
+    },
+    {
+      "uuid": "resource",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_resource",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "kind",
+          "title",
+          "state",
+          "owner_member_id",
+          "managed_resource_id",
+          "row_version",
+          "break_inheritance",
+          "space_id",
+          "download_role"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.domain.outputs.data.resource_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "document",
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "active",
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "converted"
+    },
+    {
+      "uuid": "converted",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.prepared.ok}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "converted_yes",
+          "value": true,
+          "nextBlock": "active"
+        },
+        {
+          "uuid": "converted_no",
+          "value": false,
+          "nextBlock": "again"
+        }
+      ]
+    },
+    {
+      "uuid": "again",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.prepared.retry}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "again_yes",
+          "value": true,
+          "nextBlock": "attempt"
+        },
+        {
+          "uuid": "again_no",
+          "value": false,
+          "nextBlock": "failed"
+        }
+      ]
+    },
+    {
+      "uuid": "attempt",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{job.attempt}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "type": "integer",
+                "value": 5
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "attempt_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "attempt_no",
+          "value": false,
+          "nextBlock": "failed"
+        }
+      ]
+    },
+    {
+      "uuid": "active",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.resource.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "active_yes",
+          "value": true,
+          "nextBlock": "apply"
+        },
+        {
+          "uuid": "active_no",
+          "value": false,
+          "nextBlock": "failed"
+        }
+      ]
+    },
+    {
+      "uuid": "apply",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__export_apply",
+        "params": {
+          "payload": {
+            "template": "{{params.payload}}"
+          },
+          "prepared": {
+            "template": "{{params.prepared}}"
+          },
+          "domain": {
+            "template": "{{blocks.domain.outputs.data}}"
+          },
+          "resource": {
+            "template": "{{blocks.resource.outputs.data}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null,
+      "errorNextBlock": "failed"
+    },
+    {
+      "uuid": "failed",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_job",
+        "fields": {
+          "state": "failed",
+          "error_code": {
+            "template": "{{params.prepared.code}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  "COMMIT_REJECTED",
+                  "missing"
+                ]
+              }
+            ]
+          },
+          "conversion_report": {
+            "messages": []
+          },
+          "updated_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          },
+          "row_version": {
+            "template": "{{params.payload.generation}}",
+            "processors": [
+              {
+                "processor": "integer_add",
+                "param": {
+                  "representation": "int64",
+                  "addend": "1"
+                }
+              }
+            ]
+          }
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.domain.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "row_version",
+            "fieldValue": {
+              "template": "{{params.payload.generation}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "platform_job_id",
+            "fieldValue": {
+              "template": "{{blocks.lease.outputs.result.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "pending",
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "failed_one"
+    },
+    {
+      "uuid": "failed_one",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.failed.outputs.affected}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1
+              }
+            }
+          ]
+        },
+        "code": "VERSION_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "apply": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "failed_one": {
+      "job": {
+        "state": "success"
+      }
+    },
+    "attempt_yes": {
+      "job": {
+        "state": "retry",
+        "code": "CONVERTER_UNAVAILABLE",
+        "delaySeconds": 5
+      }
+    }
+  }
+}

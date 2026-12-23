@@ -1,0 +1,365 @@
+{
+  "schemaVersion": 2,
+  "module": "platformadministration",
+  "uuid": "platformadministration__file_quota_select",
+  "fragment": true,
+  "params": [
+    "tenant_id",
+    "member_id",
+    "quota_code",
+    "period"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "tenant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "member_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      },
+      "quota_code": {
+        "enum": [
+          "storage.bytes",
+          "docs.bytes"
+        ]
+      },
+      "period": {
+        "enum": [
+          "total",
+          "day",
+          "month",
+          "year"
+        ]
+      }
+    },
+    "required": [
+      "tenant_id",
+      "member_id",
+      "quota_code",
+      "period"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__lock_tenant",
+        "params": {
+          "tenant_id": {
+            "template": "{{params.tenant_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "facts"
+    },
+    {
+      "uuid": "facts",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__managed_member_facts",
+        "params": {
+          "member_id": {
+            "template": "{{params.member_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "rules"
+    },
+    {
+      "uuid": "rules",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.quota_rule",
+        "fields": [
+          "id",
+          "tenant_id",
+          "scope_id",
+          "member_id",
+          "quota_code",
+          "period",
+          "limit_value",
+          "enforcement",
+          "priority",
+          "enabled",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{params.tenant_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "quota_code",
+            "fieldValue": {
+              "template": "{{params.quota_code}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "period",
+            "fieldValue": {
+              "template": "{{params.period}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "enabled",
+            "fieldValue": true,
+            "conditionType": "EQ"
+          }
+        ],
+        "page": 1,
+        "pageSize": 100,
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ]
+      },
+      "outputs": [
+        "datas",
+        "total"
+      ],
+      "nextBlock": "rules_bounded"
+    },
+    {
+      "uuid": "rules_bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.rules.outputs.total}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        },
+        "code": "POLICY_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "lock"
+    },
+    {
+      "uuid": "lock",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.rules.outputs.datas}}"
+        },
+        "fragmentUuid": "platformadministration__file_quota_lock_rule",
+        "params": {
+          "id": {
+            "template": "{{iteration.item.id}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "lock_done",
+          "value": "done",
+          "nextBlock": "matches"
+        }
+      ]
+    },
+    {
+      "uuid": "matches",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.lock.outputs.results}}",
+          "processors": [
+            {
+              "processor": "array_map",
+              "param": "/rule"
+            }
+          ]
+        },
+        "fragmentUuid": "platformadministration__file_quota_match",
+        "params": {
+          "rule": {
+            "template": "{{iteration.item}}"
+          },
+          "member_id": {
+            "template": "{{params.member_id}}"
+          },
+          "ancestry": {
+            "template": "{{blocks.facts.outputs.result.ancestry}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "matches_done",
+          "value": "done",
+          "nextBlock": "eligible"
+        }
+      ]
+    },
+    {
+      "uuid": "eligible",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformadministration__file_quota_eligible",
+        "params": {
+          "matches": {
+            "template": "{{blocks.matches.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object",
+                  "properties": {
+                    "matched": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "matched"
+                  ]
+                }
+              }
+            ]
+          },
+          "member_id": {
+            "template": "{{params.member_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "rule": {
+      "template": "{{blocks.eligible.outputs.result.rule}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "rule": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]*$"
+              },
+              "tenant_id": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]*$"
+              },
+              "scope_id": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]*$"
+              },
+              "member_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^[1-9][0-9]*$"
+              },
+              "quota_code": {
+                "enum": [
+                  "storage.bytes",
+                  "docs.bytes"
+                ]
+              },
+              "period": {
+                "enum": [
+                  "total",
+                  "day",
+                  "month",
+                  "year"
+                ]
+              },
+              "limit_value": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,17})(\\.[0-9]{1,6})?$"
+              },
+              "enforcement": {
+                "enum": [
+                  "alert",
+                  "block"
+                ]
+              },
+              "priority": {
+                "type": "integer"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "row_version": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]*$"
+              }
+            },
+            "required": [
+              "id",
+              "tenant_id",
+              "scope_id",
+              "member_id",
+              "quota_code",
+              "period",
+              "limit_value",
+              "enforcement",
+              "priority",
+              "enabled",
+              "row_version"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "rule"
+    ],
+    "additionalProperties": false
+  }
+}

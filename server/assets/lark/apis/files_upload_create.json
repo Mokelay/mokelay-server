@@ -1,0 +1,430 @@
+{
+  "schemaVersion": 2,
+  "module": "files",
+  "uuid": "6c7a3490-674d-523a-b663-8c7018975f4d",
+  "alias": "创建共享文件上传意图",
+  "method": "POST",
+  "request": {
+    "header": [
+      "Idempotency-Key"
+    ],
+    "query": [],
+    "body": [
+      {
+        "key": "purpose"
+      },
+      {
+        "key": "target_id"
+      },
+      {
+        "key": "name"
+      },
+      {
+        "key": "bytes"
+      },
+      {
+        "key": "mime_type"
+      },
+      {
+        "key": "sha256"
+      }
+    ]
+  },
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "header": {
+        "type": "object",
+        "properties": {
+          "Idempotency-Key": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "Idempotency-Key"
+        ],
+        "additionalProperties": false
+      },
+      "query": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "body": {
+        "type": "object",
+        "properties": {
+          "purpose": {
+            "enum": [
+              "messenger",
+              "task",
+              "calendar",
+              "docs",
+              "organization_import"
+            ]
+          },
+          "target_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 104857600
+          },
+          "mime_type": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "purpose",
+          "name",
+          "bytes",
+          "mime_type",
+          "sha256"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "purpose": {
+                  "enum": [
+                    "messenger",
+                    "docs"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "target_id"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "purpose": {
+                  "const": "organization_import"
+                }
+              }
+            },
+            "then": {
+              "not": {
+                "required": [
+                  "target_id"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    "required": [
+      "header",
+      "query",
+      "body"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "docs"
+    },
+    {
+      "uuid": "docs",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{request.body.purpose}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "docs"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "docs_yes",
+          "value": true,
+          "nextBlock": "credential"
+        },
+        {
+          "uuid": "docs_no",
+          "value": false,
+          "nextBlock": "plain"
+        }
+      ]
+    },
+    {
+      "uuid": "credential",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__files_link_credential",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "linked"
+    },
+    {
+      "uuid": "linked",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__upload_create",
+        "params": {
+          "input": {
+            "purpose": {
+              "template": "{{request.body.purpose}}"
+            },
+            "target_id": {
+              "template": "{{request.body.target_id}}",
+              "processors": [
+                {
+                  "processor": "default_value",
+                  "param": [
+                    null,
+                    "missing"
+                  ]
+                }
+              ]
+            },
+            "name": {
+              "template": "{{request.body.name}}"
+            },
+            "bytes": {
+              "template": "{{request.body.bytes}}"
+            },
+            "mime_type": {
+              "template": "{{request.body.mime_type}}"
+            },
+            "sha256": {
+              "template": "{{request.body.sha256}}"
+            }
+          },
+          "key": {
+            "template": "{{request.header[\"Idempotency-Key\"]}}"
+          },
+          "bucket": {
+            "template": "{{now}}",
+            "processors": [
+              {
+                "processor": "env_value",
+                "param": "larkFilesStorageBucket"
+              }
+            ]
+          },
+          "link_session_hash": {
+            "template": "{{blocks.credential.outputs.result.hash}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "plain",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__upload_create",
+        "params": {
+          "input": {
+            "purpose": {
+              "template": "{{request.body.purpose}}"
+            },
+            "target_id": {
+              "template": "{{request.body.target_id}}",
+              "processors": [
+                {
+                  "processor": "default_value",
+                  "param": [
+                    null,
+                    "missing"
+                  ]
+                }
+              ]
+            },
+            "name": {
+              "template": "{{request.body.name}}"
+            },
+            "bytes": {
+              "template": "{{request.body.bytes}}"
+            },
+            "mime_type": {
+              "template": "{{request.body.mime_type}}"
+            },
+            "sha256": {
+              "template": "{{request.body.sha256}}"
+            }
+          },
+          "key": {
+            "template": "{{request.header[\"Idempotency-Key\"]}}"
+          },
+          "bucket": {
+            "template": "{{now}}",
+            "processors": [
+              {
+                "processor": "env_value",
+                "param": "larkFilesStorageBucket"
+              }
+            ]
+          },
+          "link_session_hash": null
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "responses": {
+    "linked": {
+      "upload_id": {
+        "template": "{{blocks.linked.outputs.result.upload_id}}"
+      },
+      "object": {
+        "template": "{{blocks.linked.outputs.result.object}}"
+      },
+      "state": {
+        "template": "{{blocks.linked.outputs.result.state}}"
+      },
+      "upload_url": {
+        "template": "{{blocks.linked.outputs.result.upload_url}}"
+      },
+      "expires_at": {
+        "template": "{{blocks.linked.outputs.result.expires_at}}"
+      }
+    },
+    "plain": {
+      "upload_id": {
+        "template": "{{blocks.plain.outputs.result.upload_id}}"
+      },
+      "object": {
+        "template": "{{blocks.plain.outputs.result.object}}"
+      },
+      "state": {
+        "template": "{{blocks.plain.outputs.result.state}}"
+      },
+      "upload_url": {
+        "template": "{{blocks.plain.outputs.result.upload_url}}"
+      },
+      "expires_at": {
+        "template": "{{blocks.plain.outputs.result.expires_at}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "upload_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "object": {
+        "type": "object",
+        "properties": {
+          "object_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 104857600
+          },
+          "scan_state": {
+            "enum": [
+              "pending",
+              "scanning",
+              "clean",
+              "rejected"
+            ]
+          },
+          "object_state": {
+            "enum": [
+              "uploading",
+              "processing",
+              "ready",
+              "rejected",
+              "deleting",
+              "purged"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "object_id",
+          "name",
+          "bytes",
+          "scan_state",
+          "object_state",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "state": {
+        "enum": [
+          "issued",
+          "uploaded",
+          "scanning",
+          "processing",
+          "ready",
+          "rejected",
+          "cancelled"
+        ]
+      },
+      "upload_url": {
+        "type": "string",
+        "maxLength": 2048
+      },
+      "expires_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "upload_id",
+      "object",
+      "state",
+      "upload_url",
+      "expires_at"
+    ],
+    "additionalProperties": false
+  }
+}

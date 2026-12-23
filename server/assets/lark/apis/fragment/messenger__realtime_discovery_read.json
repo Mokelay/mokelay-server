@@ -1,0 +1,246 @@
+{
+  "schemaVersion": 2,
+  "module": "messenger",
+  "uuid": "messenger__realtime_discovery_read",
+  "fragment": true,
+  "params": [
+    "after"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "after": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,18})$"
+      }
+    },
+    "required": [
+      "after"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__realtime_revalidate",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "allocator"
+    },
+    {
+      "uuid": "allocator",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_account_sync_state",
+        "fields": [
+          "next_discovery_seq"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "identity_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "high"
+    },
+    {
+      "uuid": "high",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__snapshot_discovery",
+        "params": {
+          "row": {
+            "template": "{{blocks.allocator.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "future"
+    },
+    {
+      "uuid": "future",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.after}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "integer",
+                "value": {
+                  "template": "{{blocks.high.outputs.result.seq}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "SYNC_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "events"
+    },
+    {
+      "uuid": "events",
+      "functionName": "page",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.msg_account_event",
+        "fields": [
+          "discovery_seq",
+          "conversation_public_id",
+          "membership_version",
+          "kind",
+          "expires_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "identity_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "discovery_seq",
+            "fieldValue": {
+              "template": "{{params.after}}"
+            },
+            "conditionType": "GT"
+          },
+          {
+            "group": false,
+            "fieldName": "discovery_seq",
+            "fieldValue": {
+              "template": "{{blocks.high.outputs.result.seq}}"
+            },
+            "conditionType": "LE"
+          }
+        ],
+        "orderBy": [
+          {
+            "fieldName": "discovery_seq",
+            "direction": "ASC"
+          }
+        ],
+        "page": 1,
+        "pageSize": 16
+      },
+      "outputs": [
+        "datas",
+        "hasNextPage"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "events": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "discovery_seq": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "conversation_public_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "membership_version": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "required": [
+            "discovery_seq",
+            "conversation_public_id",
+            "membership_version",
+            "kind",
+            "expires_at"
+          ],
+          "additionalProperties": false
+        },
+        "maxItems": 16
+      },
+      "high": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,18})$"
+      },
+      "more": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "events",
+      "high",
+      "more"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0,
+    "mode": "root"
+  },
+  "response": {
+    "events": {
+      "template": "{{blocks.events.outputs.datas}}"
+    },
+    "high": {
+      "template": "{{blocks.high.outputs.result.seq}}"
+    },
+    "more": {
+      "template": "{{blocks.events.outputs.hasNextPage}}"
+    }
+  }
+}

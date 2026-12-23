@@ -1,0 +1,285 @@
+{
+  "schemaVersion": 2,
+  "module": "files",
+  "uuid": "files__retention_recheck_children",
+  "fragment": true,
+  "params": [
+    "payload",
+    "resource_id",
+    "position",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "resource_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "phase": {
+            "enum": [
+              "objects",
+              "children"
+            ]
+          },
+          "cursor": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "resource_id",
+          "run_id"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "cursor"
+              ]
+            },
+            "then": {
+              "required": [
+                "phase"
+              ]
+            }
+          }
+        ]
+      },
+      "resource_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "position": {
+        "type": "object",
+        "properties": {
+          "phase": {
+            "enum": [
+              "objects",
+              "children"
+            ]
+          },
+          "cursor": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          }
+        },
+        "required": [
+          "phase",
+          "cursor"
+        ],
+        "additionalProperties": false
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "payload",
+      "resource_id",
+      "position",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "rows"
+    },
+    {
+      "uuid": "rows",
+      "functionName": "list",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.managed_resource",
+        "fields": [
+          "id",
+          "public_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "parent_resource_id",
+            "fieldValue": {
+              "template": "{{params.resource_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.position.cursor}}"
+            },
+            "conditionType": "GT"
+          }
+        ],
+        "orderBy": [
+          {
+            "fieldName": "id",
+            "direction": "ASC"
+          }
+        ],
+        "limit": 100
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "enqueue"
+    },
+    {
+      "uuid": "enqueue",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.rows.outputs.datas}}"
+        },
+        "fragmentUuid": "platformjobs__file_retention_recheck_enqueue",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "resource_id": {
+            "template": "{{iteration.item.public_id}}"
+          },
+          "run_id": {
+            "template": "{{params.payload.run_id}}"
+          },
+          "available_at": {
+            "template": "{{params.at}}"
+          }
+        },
+        "maxItems": 100
+      },
+      "nodes": [
+        {
+          "uuid": "enqueue_done",
+          "value": "done",
+          "nextBlock": "full"
+        }
+      ]
+    },
+    {
+      "uuid": "full",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.rows.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 100
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "full_yes",
+          "value": true,
+          "nextBlock": "continue"
+        },
+        {
+          "uuid": "full_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "continue",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__file_retention_recheck_queue",
+        "params": {
+          "tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "payload": {
+            "resource_id": {
+              "template": "{{params.payload.resource_id}}"
+            },
+            "run_id": {
+              "template": "{{params.payload.run_id}}"
+            },
+            "phase": "children",
+            "cursor": {
+              "template": "{{blocks.rows.outputs.datas[99].id}}"
+            }
+          },
+          "available_at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "resource_id": {
+      "template": "{{params.payload.resource_id}}"
+    },
+    "phase": "children",
+    "selected": {
+      "template": "{{blocks.rows.outputs.datas.length}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "resource_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "phase": {
+        "enum": [
+          "objects",
+          "children"
+        ]
+      },
+      "selected": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100
+      }
+    },
+    "required": [
+      "resource_id",
+      "phase",
+      "selected"
+    ],
+    "additionalProperties": false
+  }
+}

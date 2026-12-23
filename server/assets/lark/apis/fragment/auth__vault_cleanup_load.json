@@ -1,0 +1,219 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__vault_cleanup_load",
+  "fragment": true,
+  "params": [
+    "credential_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "credential_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": [
+      "credential_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "credential"
+    },
+    {
+      "uuid": "credential",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant_account_credential",
+        "fields": [
+          "id",
+          "public_id",
+          "tenant_id",
+          "status",
+          "secret_ref",
+          "expires_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.credential_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "kind",
+            "fieldValue": "totp",
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.credential.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "exists_yes",
+          "value": true,
+          "nextBlock": "clock"
+        },
+        {
+          "uuid": "exists_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "status"
+    },
+    {
+      "uuid": "status",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.credential.outputs.data.status}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "status_revoked",
+          "value": "revoked",
+          "nextBlock": null
+        },
+        {
+          "uuid": "status_pending",
+          "value": "pending",
+          "nextBlock": "expired"
+        },
+        {
+          "uuid": "status_default",
+          "type": "DEFAULT",
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "expired",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.credential.outputs.data.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.value}}"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "expired_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "expired_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "exists_no": {
+      "state": "skip",
+      "credential": null
+    },
+    "status_default": {
+      "state": "skip",
+      "credential": {
+        "template": "{{blocks.credential.outputs.data}}"
+      }
+    },
+    "status_revoked": {
+      "state": "delete",
+      "credential": {
+        "template": "{{blocks.credential.outputs.data}}"
+      }
+    },
+    "expired_yes": {
+      "state": "delete",
+      "credential": {
+        "template": "{{blocks.credential.outputs.data}}"
+      }
+    },
+    "expired_no": {
+      "state": "wait",
+      "credential": {
+        "template": "{{blocks.credential.outputs.data}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "state": {
+        "enum": [
+          "delete",
+          "wait",
+          "skip"
+        ]
+      },
+      "credential": {
+        "type": [
+          "object",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "state",
+      "credential"
+    ],
+    "additionalProperties": false
+  }
+}

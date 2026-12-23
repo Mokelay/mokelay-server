@@ -1,0 +1,246 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__native_rate",
+  "fragment": true,
+  "params": [
+    "client_id",
+    "action",
+    "subject"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "client_id": {
+        "type": "string",
+        "maxLength": 100
+      },
+      "action": {
+        "enum": [
+          "start",
+          "code",
+          "refresh"
+        ]
+      },
+      "subject": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "client_id",
+      "action",
+      "subject"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "ip"
+    },
+    {
+      "uuid": "ip",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "hmac",
+        "credentialRef": "lark.auth.lookup",
+        "data": {
+          "template": "auth.native.{{params.action}}:{{params.client_id}}:{{requestSource.ip}}"
+        }
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "ip_bucket"
+    },
+    {
+      "uuid": "ip_bucket",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__send_limit_bucket",
+        "params": {
+          "dimension": "ip",
+          "key_hash": {
+            "template": "{{blocks.ip.outputs.value}}"
+          },
+          "seconds": 3600,
+          "limit": 100,
+          "hard": false,
+          "window_start": {
+            "template": "{{blocks.clock.outputs.value}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": {
+                  "floorSeconds": 3600
+                }
+              }
+            ]
+          },
+          "window_end": {
+            "template": "{{blocks.clock.outputs.value}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": {
+                  "floorSeconds": 3600
+                }
+              },
+              {
+                "processor": "datetime_normalize",
+                "param": 3600
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "risk"
+    },
+    {
+      "uuid": "risk",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.ip_bucket.outputs.result.thresholdReached}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "risk_yes",
+          "value": true,
+          "nextBlock": "audit"
+        },
+        {
+          "uuid": "risk_no",
+          "value": false,
+          "nextBlock": "subject"
+        }
+      ]
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__native_source_risk",
+        "params": {
+          "action": {
+            "template": "{{params.action}}"
+          },
+          "source_hash": {
+            "template": "{{blocks.ip.outputs.value}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "subject"
+    },
+    {
+      "uuid": "subject",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "hmac",
+        "credentialRef": "lark.auth.lookup",
+        "data": {
+          "template": "auth.native.subject.{{params.action}}:{{params.client_id}}:{{params.subject}}"
+        }
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "subject_bucket"
+    },
+    {
+      "uuid": "subject_bucket",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__send_limit_bucket",
+        "params": {
+          "dimension": "identifier",
+          "key_hash": {
+            "template": "{{blocks.subject.outputs.value}}"
+          },
+          "seconds": 3600,
+          "limit": 100,
+          "hard": true,
+          "window_start": {
+            "template": "{{blocks.clock.outputs.value}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": {
+                  "floorSeconds": 3600
+                }
+              }
+            ]
+          },
+          "window_end": {
+            "template": "{{blocks.clock.outputs.value}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": {
+                  "floorSeconds": 3600
+                }
+              },
+              {
+                "processor": "datetime_normalize",
+                "param": 3600
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 3
+  },
+  "response": {
+    "allowed": true,
+    "sourceRisk": {
+      "template": "{{blocks.ip_bucket.outputs.result.softRisk}}"
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "allowed": {
+        "const": true
+      },
+      "sourceRisk": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "allowed",
+      "sourceRisk"
+    ],
+    "additionalProperties": false
+  }
+}

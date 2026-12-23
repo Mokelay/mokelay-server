@@ -1,0 +1,399 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__request_write",
+  "fragment": true,
+  "params": [
+    "list_id",
+    "role",
+    "at"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "list_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "role": {
+        "enum": [
+          "editor",
+          "viewer"
+        ]
+      },
+      "at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "list_id",
+      "role",
+      "at"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "list"
+    },
+    {
+      "uuid": "list",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_list",
+        "fields": [
+          "id",
+          "owner_member_id",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.list_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "owner_member_id",
+            "fieldValue": {
+              "template": "{{subject.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "deleted_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          },
+          {
+            "group": false,
+            "fieldName": "archived_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "list_exists"
+    },
+    {
+      "uuid": "list_exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.list.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "LIST_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "other"
+    },
+    {
+      "uuid": "other",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.list.outputs.data.owner_member_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": {
+                  "template": "{{identity.memberId}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "LIST_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "current",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_access_request",
+        "fields": [
+          "id",
+          "public_id",
+          "requested_role",
+          "state",
+          "row_version",
+          "requester_tenant_id",
+          "requester_member_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "list_id",
+            "fieldValue": {
+              "template": "{{blocks.list.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "requester_tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "requester_member_id",
+            "fieldValue": {
+              "template": "{{identity.memberId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "state",
+            "fieldValue": "pending",
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "reuse"
+    },
+    {
+      "uuid": "reuse",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.current.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "reuse_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "reuse_no",
+          "value": false,
+          "nextBlock": "uuid"
+        }
+      ]
+    },
+    {
+      "uuid": "uuid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "request"
+    },
+    {
+      "uuid": "request",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_access_request",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          },
+          "tenant_id": {
+            "template": "{{subject.tenantId}}"
+          },
+          "list_id": {
+            "template": "{{blocks.list.outputs.data.id}}"
+          },
+          "requester_tenant_id": {
+            "template": "{{identity.tenantId}}"
+          },
+          "requester_member_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "requested_role": {
+            "template": "{{params.role}}"
+          },
+          "created_at": {
+            "template": "{{params.at}}"
+          },
+          "updated_at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "notice_id"
+    },
+    {
+      "uuid": "notice_id",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "notice"
+    },
+    {
+      "uuid": "notice",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.task_notification",
+        "idField": "public_id",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.notice_id.outputs.value}}"
+          },
+          "tenant_id": {
+            "template": "{{subject.tenantId}}"
+          },
+          "list_id": {
+            "template": "{{blocks.list.outputs.data.id}}"
+          },
+          "recipient_tenant_id": {
+            "template": "{{subject.tenantId}}"
+          },
+          "recipient_member_id": {
+            "template": "{{subject.memberId}}"
+          },
+          "kind": "access_request",
+          "event_key": {
+            "template": "{{blocks.uuid.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "record"
+    },
+    {
+      "uuid": "record",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__grant_record",
+        "params": {
+          "access": {
+            "id": {
+              "template": "{{blocks.list.outputs.data.id}}"
+            },
+            "kind": "list",
+            "public_id": {
+              "template": "{{params.list_id}}"
+            },
+            "tenant_id": {
+              "template": "{{subject.tenantId}}"
+            },
+            "version": {
+              "template": "{{blocks.list.outputs.data.row_version}}"
+            },
+            "owner": false,
+            "owner_member_id": {
+              "template": "{{subject.memberId}}"
+            }
+          },
+          "action": "accessRequestCreate",
+          "version": 1
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      }
+    },
+    "required": [
+      "id",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "reuse_yes": {
+      "id": {
+        "template": "{{blocks.current.outputs.data.public_id}}"
+      },
+      "version": {
+        "template": "{{blocks.current.outputs.data.row_version}}",
+        "processors": [
+          {
+            "processor": "integer_add",
+            "param": 0
+          }
+        ]
+      }
+    },
+    "record": {
+      "id": {
+        "template": "{{blocks.uuid.outputs.value}}"
+      },
+      "version": 1
+    }
+  }
+}

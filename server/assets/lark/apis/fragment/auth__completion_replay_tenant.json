@@ -1,0 +1,403 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__completion_replay_tenant",
+  "fragment": true,
+  "params": [
+    "flow_id",
+    "key",
+    "context_id",
+    "verification_secret",
+    "tenant_id"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "flow_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "key": {
+        "type": "string",
+        "minLength": 16,
+        "maxLength": 128
+      },
+      "context_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "verification_secret": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{43}$"
+      },
+      "tenant_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]*$"
+      }
+    },
+    "required": [
+      "flow_id",
+      "key",
+      "context_id",
+      "verification_secret",
+      "tenant_id"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "locked"
+    },
+    {
+      "uuid": "locked",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__refresh_locked",
+        "params": {
+          "context_id": {
+            "template": "{{params.context_id}}"
+          },
+          "token_hash": {
+            "template": "{{params.verification_secret}}",
+            "processors": [
+              {
+                "processor": "digest",
+                "param": "hex"
+              }
+            ]
+          },
+          "tenant_id": {
+            "template": "{{params.tenant_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "receipt"
+    },
+    {
+      "uuid": "receipt",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__completion_receipt",
+        "params": {
+          "flow_id": {
+            "template": "{{params.flow_id}}"
+          },
+          "key": {
+            "template": "{{params.key}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "same_context"
+    },
+    {
+      "uuid": "same_context",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.receipt.outputs.result.context_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.context_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "IDEMPOTENCY_CONFLICT"
+      },
+      "outputs": [],
+      "nextBlock": "flow"
+    },
+    {
+      "uuid": "flow",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.auth_flow",
+        "fields": [
+          "target_account_id",
+          "return_path"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.flow_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "browser_session_id",
+            "fieldValue": {
+              "template": "{{browser.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "same_account"
+    },
+    {
+      "uuid": "same_account",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.flow.outputs.data.target_account_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{blocks.locked.outputs.result.session.tenant_account_id}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "ACCOUNT_OUTSIDE_PROOF"
+      },
+      "outputs": [],
+      "nextBlock": "current"
+    },
+    {
+      "uuid": "current",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.locked.outputs.result.session.token_hash}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.verification_secret}}",
+                  "processors": [
+                    {
+                      "processor": "digest",
+                      "param": "hex"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "code": "ONE_TIME_RESULT_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "policy"
+    },
+    {
+      "uuid": "policy",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__session_policy",
+        "params": {
+          "session": {
+            "template": "{{blocks.locked.outputs.result.session}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "path"
+    },
+    {
+      "uuid": "path",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__session_next_path",
+        "params": {
+          "path": {
+            "template": "{{blocks.flow.outputs.data.return_path}}"
+          },
+          "member_id": {
+            "template": "{{blocks.locked.outputs.result.session.member_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "public"
+    },
+    {
+      "uuid": "public",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__session_public",
+        "params": {
+          "session": {
+            "template": "{{blocks.locked.outputs.result.session}}"
+          },
+          "account_public_id": {
+            "template": "{{blocks.policy.outputs.result.account_public_id}}"
+          },
+          "tenant_public_id": {
+            "template": "{{blocks.policy.outputs.result.tenant_public_id}}"
+          },
+          "next_path": {
+            "template": "{{blocks.path.outputs.result.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "session": {
+      "template": "{{blocks.public.outputs.result}}"
+    },
+    "verification_secret": {
+      "template": "{{params.verification_secret}}"
+    },
+    "cookie_expires": {
+      "template": "{{blocks.locked.outputs.result.session.expires_at}}",
+      "processors": [
+        "datetime_normalize"
+      ]
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "session": {
+        "type": "object",
+        "properties": {
+          "context_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "标签页上下文选择器，不是独立凭证",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "公开随机 ID",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "公开随机 ID",
+            "example": "00000000-0000-4000-8000-000000000001"
+          },
+          "auth_level": {
+            "type": "string",
+            "description": "实际认证强度",
+            "enum": [
+              "single",
+              "mfa",
+              "admin_mfa"
+            ],
+            "example": "single"
+          },
+          "auth_time": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC 时间",
+            "example": "2026-11-18T10:00:00Z"
+          },
+          "mfa_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "description": "UTC 时间",
+                "example": "2026-11-18T10:00:00Z"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "UTC 时间",
+            "example": null
+          },
+          "absolute_expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC 时间",
+            "example": "2026-11-18T10:00:00Z"
+          },
+          "idle_expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC 时间",
+            "example": "2026-11-18T10:00:00Z"
+          },
+          "remember_me": {
+            "type": "boolean",
+            "description": "是否记住登录",
+            "example": false
+          },
+          "next_path": {
+            "type": "string",
+            "description": "已检查权限的站内返回路径",
+            "minLength": 1,
+            "maxLength": 1024,
+            "example": "/admin"
+          }
+        },
+        "required": [
+          "context_id",
+          "account_id",
+          "tenant_id",
+          "auth_level",
+          "auth_time",
+          "mfa_at",
+          "absolute_expires_at",
+          "idle_expires_at",
+          "remember_me",
+          "next_path"
+        ],
+        "additionalProperties": false,
+        "description": ""
+      },
+      "verification_secret": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{43}$"
+      },
+      "cookie_expires": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "session",
+      "verification_secret",
+      "cookie_expires"
+    ],
+    "additionalProperties": false
+  }
+}

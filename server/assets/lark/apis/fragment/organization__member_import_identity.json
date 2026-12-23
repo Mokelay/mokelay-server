@@ -1,0 +1,387 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__member_import_identity",
+  "fragment": true,
+  "params": [
+    "payload"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "cursor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2000
+          }
+        },
+        "required": [
+          "job_id",
+          "cursor"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "tenant"
+    },
+    {
+      "uuid": "tenant",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.tenant",
+        "fields": [
+          "id",
+          "public_id",
+          "status"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "update"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "tenant_active"
+    },
+    {
+      "uuid": "tenant_active",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.tenant.outputs.data.status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "active"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "tenant_active_yes",
+          "value": true,
+          "nextBlock": "job"
+        },
+        {
+          "uuid": "tenant_active_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "job",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__member_import_job",
+        "params": {
+          "job_id": {
+            "template": "{{params.payload.job_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "member"
+    },
+    {
+      "uuid": "member",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.member",
+        "fields": [
+          "id",
+          "public_id",
+          "account_status",
+          "employment_status"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{blocks.job.outputs.result.row.requested_by_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{identity.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "deleted_at",
+            "fieldValue": null,
+            "conditionType": "ISNULL"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "member_exists"
+    },
+    {
+      "uuid": "member_exists",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.member.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "member_exists_yes",
+          "value": true,
+          "nextBlock": "member_active"
+        },
+        {
+          "uuid": "member_exists_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "member_active",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.member.outputs.data.account_status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "active"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "member_active_yes",
+          "value": true,
+          "nextBlock": "employed"
+        },
+        {
+          "uuid": "member_active_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "employed",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.member.outputs.data.employment_status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": "departed"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "employed_yes",
+          "value": true,
+          "nextBlock": "account"
+        },
+        {
+          "uuid": "employed_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "account",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__member_import_account",
+        "params": {
+          "member_id": {
+            "template": "{{blocks.member.outputs.data.id}}"
+          },
+          "account_id": {
+            "template": "{{blocks.job.outputs.result.row.parameters.requester_account_id}}"
+          },
+          "auth_version": {
+            "template": "{{blocks.job.outputs.result.row.parameters.requester_auth_version}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "account_active"
+    },
+    {
+      "uuid": "account_active",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.account.outputs.result.row}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "account_active_yes",
+          "value": true,
+          "nextBlock": "permission"
+        },
+        {
+          "uuid": "account_active_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "permission",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__has_permission",
+        "params": {
+          "actor_id": {
+            "template": "{{blocks.member.outputs.data.id}}"
+          },
+          "permission": "organization.member.manage"
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "allowed"
+    },
+    {
+      "uuid": "allowed",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.permission.outputs.result.allowed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "allowed_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "allowed_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "tenant_active_no": {
+      "principal": null
+    },
+    "member_exists_no": {
+      "principal": null
+    },
+    "member_active_no": {
+      "principal": null
+    },
+    "employed_no": {
+      "principal": null
+    },
+    "account_active_no": {
+      "principal": null
+    },
+    "allowed_no": {
+      "principal": null
+    },
+    "allowed_yes": {
+      "principal": {
+        "tenantId": {
+          "template": "{{identity.tenantId}}"
+        },
+        "tenantPublicId": {
+          "template": "{{blocks.tenant.outputs.data.public_id}}"
+        },
+        "memberId": {
+          "template": "{{blocks.member.outputs.data.id}}"
+        },
+        "memberPublicId": {
+          "template": "{{blocks.member.outputs.data.public_id}}"
+        },
+        "accountId": {
+          "template": "{{blocks.account.outputs.result.row.id}}"
+        },
+        "accountPublicId": {
+          "template": "{{blocks.account.outputs.result.row.public_id}}"
+        },
+        "authVersion": {
+          "template": "{{blocks.account.outputs.result.row.auth_version}}"
+        }
+      }
+    }
+  }
+}

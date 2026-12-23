@@ -1,0 +1,327 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__mfa_method_allowed",
+  "fragment": true,
+  "params": [
+    "required",
+    "method",
+    "next_action",
+    "first_method",
+    "intent"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "required": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 3
+      },
+      "method": {
+        "enum": [
+          "totp",
+          "recovery_code",
+          "channel_otp"
+        ]
+      },
+      "next_action": {
+        "type": "string"
+      },
+      "first_method": {
+        "type": "string"
+      },
+      "intent": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "required",
+      "method",
+      "next_action",
+      "first_method",
+      "intent"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "step"
+    },
+    {
+      "uuid": "step",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.next_action}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "step_VERIFY_MFA",
+          "value": "VERIFY_MFA",
+          "nextBlock": "first"
+        },
+        {
+          "uuid": "step_ENROLL_MFA",
+          "value": "ENROLL_MFA",
+          "nextBlock": "enrolling"
+        },
+        {
+          "uuid": "step_default",
+          "type": "DEFAULT",
+          "nextBlock": "denied"
+        }
+      ]
+    },
+    {
+      "uuid": "denied",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "INVALID_FLOW_STATE"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "enrolling",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.method}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "channel_otp"
+              }
+            }
+          ]
+        },
+        "code": "MFA_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "first"
+    },
+    {
+      "uuid": "first",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.first_method}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "first_password",
+          "value": "password",
+          "nextBlock": "method"
+        },
+        {
+          "uuid": "first_oidc",
+          "value": "oidc",
+          "nextBlock": "method"
+        },
+        {
+          "uuid": "first_saml",
+          "value": "saml",
+          "nextBlock": "method"
+        },
+        {
+          "uuid": "first_otp",
+          "value": "otp",
+          "nextBlock": "reset"
+        },
+        {
+          "uuid": "first_default",
+          "type": "DEFAULT",
+          "nextBlock": "missing"
+        }
+      ]
+    },
+    {
+      "uuid": "missing",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "MFA_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "reset",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.intent}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "reset"
+              }
+            }
+          ]
+        },
+        "code": "MFA_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "reset_method"
+    },
+    {
+      "uuid": "reset_method",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.method}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": "channel_otp"
+              }
+            }
+          ]
+        },
+        "code": "MFA_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": "method"
+    },
+    {
+      "uuid": "method",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.method}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "method_totp",
+          "value": "totp",
+          "nextBlock": "totp"
+        },
+        {
+          "uuid": "method_recovery_code",
+          "value": "recovery_code",
+          "nextBlock": "totp"
+        },
+        {
+          "uuid": "method_channel_otp",
+          "value": "channel_otp",
+          "nextBlock": "channel"
+        },
+        {
+          "uuid": "method_default",
+          "type": "DEFAULT",
+          "nextBlock": "missing"
+        }
+      ]
+    },
+    {
+      "uuid": "totp",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__password_allowed",
+        "params": {
+          "methods": {
+            "template": "{{params.required}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "const": "totp"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "totp_required"
+    },
+    {
+      "uuid": "totp_required",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.totp.outputs.result.allowed}}"
+        },
+        "code": "MFA_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "channel",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__password_allowed",
+        "params": {
+          "methods": {
+            "template": "{{params.required}}",
+            "processors": [
+              {
+                "processor": "array_filter",
+                "param": {
+                  "const": "channel"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "channel_required"
+    },
+    {
+      "uuid": "channel_required",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.channel.outputs.result.allowed}}"
+        },
+        "code": "MFA_REQUIRED"
+      },
+      "outputs": [],
+      "nextBlock": null
+    }
+  ],
+  "response": {
+    "allowed": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "allowed": {
+        "const": true
+      }
+    },
+    "required": [
+      "allowed"
+    ],
+    "additionalProperties": false
+  }
+}

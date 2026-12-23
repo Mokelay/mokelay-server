@@ -1,0 +1,696 @@
+{
+  "schemaVersion": 2,
+  "module": "docs",
+  "uuid": "docs__thread_start",
+  "fragment": true,
+  "params": [
+    "resource_id",
+    "command",
+    "version",
+    "rank"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "resource_id": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "command": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1
+          },
+          "mentions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "maxItems": 50,
+            "uniqueItems": true
+          },
+          "epoch": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "block_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "relative_anchor": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "string",
+                "maxLength": 2048,
+                "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+                "minLength": 4
+              },
+              "end": {
+                "type": "string",
+                "maxLength": 2048,
+                "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$",
+                "minLength": 4
+              }
+            },
+            "required": [
+              "start",
+              "end"
+            ],
+            "additionalProperties": false
+          },
+          "resource_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "body",
+          "epoch",
+          "resource_id"
+        ],
+        "additionalProperties": false
+      },
+      "version": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$"
+      },
+      "rank": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 4
+      }
+    },
+    "required": [
+      "resource_id",
+      "command",
+      "version",
+      "rank"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "args": [],
+        "mode": "read",
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "content"
+    },
+    {
+      "uuid": "content",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_content",
+        "fields": [
+          "epoch",
+          "render_json"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "resource_id",
+            "fieldValue": {
+              "template": "{{params.resource_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.content.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "epoch"
+    },
+    {
+      "uuid": "epoch",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.content.outputs.data.epoch}}",
+          "processors": [
+            {
+              "processor": "integer_add",
+              "param": 0
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "type": "strict",
+                "operator": "eq",
+                "value": {
+                  "template": "{{params.command.epoch}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "EPOCH_MISMATCH"
+      },
+      "outputs": [],
+      "nextBlock": "anchor"
+    },
+    {
+      "uuid": "anchor",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__comment_anchor",
+        "params": {
+          "command": {
+            "template": "{{params.command}}"
+          },
+          "render": {
+            "template": "{{blocks.content.outputs.data.render_json}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "uid"
+    },
+    {
+      "uuid": "uid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "create"
+    },
+    {
+      "uuid": "create",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_comment_thread",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.uid.outputs.value}}"
+          },
+          "tenant_id": {
+            "template": "{{subject.tenantId}}"
+          },
+          "resource_id": {
+            "template": "{{params.resource_id}}"
+          },
+          "author_member_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "epoch": {
+            "template": "{{blocks.content.outputs.data.epoch}}"
+          },
+          "anchor_state": {
+            "template": "{{blocks.anchor.outputs.result.state}}"
+          },
+          "block_id": {
+            "template": "{{params.command.block_id}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  null,
+                  "missing"
+                ]
+              }
+            ]
+          },
+          "relative_anchor": {
+            "template": "{{params.command.relative_anchor}}",
+            "processors": [
+              {
+                "processor": "default_value",
+                "param": [
+                  null,
+                  "missing"
+                ]
+              }
+            ]
+          }
+        },
+        "idField": "public_id"
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "thread"
+    },
+    {
+      "uuid": "thread",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_comment_thread",
+        "fields": [
+          "id",
+          "public_id",
+          "resource_id",
+          "author_member_id",
+          "epoch",
+          "block_id",
+          "anchor_state",
+          "state",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "resource_id",
+            "fieldValue": {
+              "template": "{{params.resource_id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{blocks.uid.outputs.value}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "found"
+    },
+    {
+      "uuid": "found",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.thread.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "comment_uid"
+    },
+    {
+      "uuid": "comment_uid",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "uuid"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "insert_comment"
+    },
+    {
+      "uuid": "insert_comment",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_comment",
+        "fields": {
+          "public_id": {
+            "template": "{{blocks.comment_uid.outputs.value}}"
+          },
+          "tenant_id": {
+            "template": "{{subject.tenantId}}"
+          },
+          "thread_id": {
+            "template": "{{blocks.thread.outputs.data.id}}"
+          },
+          "author_member_id": {
+            "template": "{{identity.memberId}}"
+          },
+          "body": {
+            "template": "{{params.command.body}}"
+          },
+          "created_at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        },
+        "idField": "public_id"
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "comment"
+    },
+    {
+      "uuid": "comment",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.doc_comment",
+        "fields": [
+          "id",
+          "public_id",
+          "thread_id",
+          "author_member_id",
+          "body",
+          "created_at",
+          "deleted_at",
+          "row_version"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "thread_id",
+            "fieldValue": {
+              "template": "{{blocks.thread.outputs.data.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{blocks.comment_uid.outputs.value}}"
+            },
+            "conditionType": "EQ"
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "created"
+    },
+    {
+      "uuid": "created",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.comment.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_UNAVAILABLE"
+      },
+      "outputs": [],
+      "nextBlock": "mention"
+    },
+    {
+      "uuid": "mention",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{params.command.mentions}}",
+          "processors": [
+            {
+              "processor": "default_value",
+              "param": [
+                [],
+                "missing"
+              ]
+            }
+          ]
+        },
+        "maxItems": 50,
+        "fragmentUuid": "docs__comment_mention",
+        "params": {
+          "resource_id": {
+            "template": "{{params.resource_id}}"
+          },
+          "comment_id": {
+            "template": "{{blocks.comment.outputs.data.id}}"
+          },
+          "public_id": {
+            "template": "{{iteration.item}}"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "mention_done",
+          "value": "done",
+          "nextBlock": "audit"
+        }
+      ]
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__record_docs_file",
+        "params": {
+          "action": "docs.thread.create",
+          "id": {
+            "template": "{{params.command.resource_id}}"
+          },
+          "changes": {
+            "thread_id": {
+              "template": "{{blocks.uid.outputs.value}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__record_subject_event",
+        "params": {
+          "resource_id": {
+            "template": "{{params.resource_id}}"
+          },
+          "type": "thread.create",
+          "version": {
+            "template": "{{params.version}}"
+          },
+          "payload": {
+            "thread_id": {
+              "template": "{{blocks.uid.outputs.value}}"
+            },
+            "mention_ids": {
+              "template": "{{params.command.mentions}}",
+              "processors": [
+                {
+                  "processor": "default_value",
+                  "param": [
+                    [],
+                    "missing"
+                  ]
+                }
+              ]
+            },
+            "comment_id": {
+              "template": "{{blocks.comment_uid.outputs.value}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "view"
+    },
+    {
+      "uuid": "view",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "docs__thread_item",
+        "params": {
+          "item": {
+            "template": "{{blocks.thread.outputs.data}}"
+          },
+          "start": {},
+          "limit": 100
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "open",
+          "resolved"
+        ]
+      },
+      "anchor_state": {
+        "type": "string",
+        "enum": [
+          "attached",
+          "orphaned",
+          "document"
+        ]
+      },
+      "epoch": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "block_id": {
+        "anyOf": [
+          {
+            "type": "string",
+            "format": "uuid"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "comments": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "thread_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "author_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "body": {
+              "type": "string",
+              "maxLength": 2000
+            },
+            "deleted": {
+              "type": "boolean"
+            },
+            "created_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "id",
+            "thread_id",
+            "author_id",
+            "body",
+            "deleted",
+            "created_at",
+            "version"
+          ],
+          "additionalProperties": false
+        },
+        "maxItems": 100
+      },
+      "version": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "has_more_comments": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "id",
+      "state",
+      "anchor_state",
+      "epoch",
+      "block_id",
+      "comments",
+      "version"
+    ],
+    "additionalProperties": false
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "template": "{{blocks.view.outputs.result.value}}"
+  }
+}

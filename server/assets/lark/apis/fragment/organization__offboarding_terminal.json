@@ -1,0 +1,248 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__offboarding_terminal",
+  "fragment": true,
+  "params": [
+    "row",
+    "job",
+    "completed",
+    "failed"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "row": {
+        "type": "object"
+      },
+      "job": {
+        "type": "object"
+      },
+      "completed": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 5
+      },
+      "failed": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "row",
+      "job",
+      "completed",
+      "failed"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "failed"
+    },
+    {
+      "uuid": "failed",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.failed}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "failed_yes",
+          "value": true,
+          "nextBlock": "failure"
+        },
+        {
+          "uuid": "failed_no",
+          "value": false,
+          "nextBlock": "success"
+        }
+      ]
+    },
+    {
+      "uuid": "failure",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.org_offboarding",
+        "fields": {
+          "state": "partial_failed",
+          "completed_at": null
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.row.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "job"
+    },
+    {
+      "uuid": "success",
+      "functionName": "update",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.org_offboarding",
+        "fields": {
+          "state": "completed",
+          "completed_at": {
+            "template": "{{blocks.clock.outputs.value}}"
+          },
+          "last_error_code": null
+        },
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.row.id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "affected"
+      ],
+      "nextBlock": "job"
+    },
+    {
+      "uuid": "job",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__offboarding_finish",
+        "params": {
+          "job": {
+            "template": "{{params.job}}"
+          },
+          "completed": {
+            "template": "{{params.completed}}"
+          },
+          "failed": {
+            "template": "{{params.failed}}"
+          },
+          "code": {
+            "template": "{{params.row.last_error_code}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "transfer"
+    },
+    {
+      "uuid": "transfer",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "files__offboarding_transfer_finish",
+        "params": {
+          "id": {
+            "template": "{{params.row.transfer_id}}"
+          },
+          "failed": {
+            "template": "{{params.failed}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "audit"
+    },
+    {
+      "uuid": "audit",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "audit__offboarding_effect",
+        "params": {
+          "id": {
+            "template": "{{params.row.public_id}}"
+          },
+          "kind": "offboarding",
+          "changes": {
+            "failed": {
+              "template": "{{params.failed}}"
+            },
+            "completed_modules": {
+              "template": "{{params.completed}}"
+            },
+            "generation": {
+              "template": "{{params.job.public_id}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "event"
+    },
+    {
+      "uuid": "event",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "platformjobs__emit_management",
+        "params": {
+          "event": "organization.offboarding.finished",
+          "kind": "offboarding",
+          "id": {
+            "template": "{{params.row.public_id}}"
+          },
+          "payload": {
+            "offboarding_id": {
+              "template": "{{params.row.public_id}}"
+            },
+            "failed": {
+              "template": "{{params.failed}}"
+            }
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "finished": true
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "finished": {
+        "const": true
+      }
+    },
+    "required": [
+      "finished"
+    ],
+    "additionalProperties": false
+  }
+}

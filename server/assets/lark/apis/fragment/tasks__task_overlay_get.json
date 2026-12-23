@@ -1,0 +1,465 @@
+{
+  "schemaVersion": 2,
+  "module": "tasks",
+  "uuid": "tasks__task_overlay_get",
+  "fragment": true,
+  "params": [
+    "query"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date"
+          },
+          "end": {
+            "type": "string",
+            "format": "date"
+          },
+          "timezone": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "mine",
+              "all"
+            ]
+          },
+          "include_completed": {
+            "type": "boolean"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "cursor": {
+            "type": "string",
+            "maxLength": 2048
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "timezone",
+          "category",
+          "include_completed",
+          "limit",
+          "cursor"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "query"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "session"
+    },
+    {
+      "uuid": "session",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__session",
+        "params": {}
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "clock"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.current_database_time",
+        "args": [],
+        "mode": "read",
+        "fields": [
+          "at"
+        ],
+        "limit": 1
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "ordered"
+    },
+    {
+      "uuid": "ordered",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.query.start}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "lt",
+                "value": {
+                  "template": "{{params.query.end}}"
+                },
+                "type": "strict"
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "timezone"
+    },
+    {
+      "uuid": "timezone",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.query.timezone}}",
+          "processors": [
+            "timezone_check",
+            "not_null"
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "bounded"
+    },
+    {
+      "uuid": "bounded",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{params.query.end}}T00:00:00Z",
+          "processors": [
+            {
+              "processor": "datetime_diff",
+              "param": {
+                "unit": "days",
+                "from": {
+                  "template": "{{params.query.start}}T00:00:00Z"
+                }
+              }
+            },
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "le",
+                "value": 93,
+                "type": "integer"
+              }
+            }
+          ]
+        },
+        "code": "RANGE_TOO_LARGE"
+      },
+      "outputs": [],
+      "nextBlock": "candidates"
+    },
+    {
+      "uuid": "candidates",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_visible_tasks_after",
+        "fields": [
+          "task_id",
+          "public_id",
+          "tenant_id"
+        ],
+        "args": [
+          "0"
+        ],
+        "limit": 1000,
+        "mode": "read"
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "candidates_full"
+    },
+    {
+      "uuid": "candidates_full",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.candidates.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 1000
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "candidates_full_yes",
+          "value": true,
+          "nextBlock": "candidates_overflow"
+        },
+        {
+          "uuid": "candidates_full_no",
+          "value": false,
+          "nextBlock": "select"
+        }
+      ]
+    },
+    {
+      "uuid": "candidates_overflow",
+      "functionName": "callDbFunction",
+      "inputs": {
+        "datasource": "Lark",
+        "functionName": "feishu_admin.read_visible_tasks_after",
+        "fields": [
+          "task_id",
+          "public_id",
+          "tenant_id"
+        ],
+        "args": [
+          {
+            "template": "{{blocks.candidates.outputs.datas[999].task_id}}"
+          }
+        ],
+        "limit": 1000,
+        "mode": "read"
+      },
+      "outputs": [
+        "datas"
+      ],
+      "nextBlock": "candidates_budget"
+    },
+    {
+      "uuid": "candidates_budget",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.candidates_overflow.outputs.datas.length}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": 0
+              }
+            }
+          ]
+        },
+        "code": "VALIDATION"
+      },
+      "outputs": [],
+      "nextBlock": "select"
+    },
+    {
+      "uuid": "select",
+      "type": "controller",
+      "functionName": "for_each_controller",
+      "inputs": {
+        "items": {
+          "template": "{{blocks.candidates.outputs.datas}}"
+        },
+        "maxItems": 1000,
+        "fragmentUuid": "tasks__overlay_candidate",
+        "params": {
+          "query": {
+            "template": "{{params.query}}"
+          },
+          "task_id": {
+            "template": "{{iteration.item.public_id}}"
+          },
+          "at": {
+            "template": "{{blocks.clock.outputs.data.at}}"
+          }
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "select_done",
+          "value": "done",
+          "nextBlock": "project"
+        }
+      ]
+    },
+    {
+      "uuid": "project",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__command_page",
+        "params": {
+          "scope": "taskOverlayGet",
+          "filters": {
+            "start": {
+              "template": "{{params.query.start}}"
+            },
+            "end": {
+              "template": "{{params.query.end}}"
+            },
+            "timezone": {
+              "template": "{{params.query.timezone}}"
+            },
+            "category": {
+              "template": "{{params.query.category}}"
+            },
+            "include_completed": {
+              "template": "{{params.query.include_completed}}"
+            },
+            "limit": {
+              "template": "{{params.query.limit}}"
+            }
+          },
+          "cursor": {
+            "template": "{{params.query.cursor}}"
+          },
+          "items": {
+            "template": "{{blocks.select.outputs.results}}",
+            "processors": [
+              {
+                "processor": "array_map",
+                "param": "/value"
+              },
+              {
+                "processor": "array_filter",
+                "param": {
+                  "type": "object"
+                }
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "title": {
+              "type": "string",
+              "maxLength": 300
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "open",
+                "completed"
+              ]
+            },
+            "schedule": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "date",
+                    "time"
+                  ]
+                },
+                "timezone": {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                "start_date": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "due_date": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "start_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "due_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "timezone"
+              ]
+            },
+            "route": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "read_only": {
+              "type": "boolean"
+            },
+            "version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "title",
+            "state",
+            "schedule",
+            "route",
+            "read_only",
+            "version"
+          ]
+        },
+        "maxItems": 200
+      },
+      "next_cursor": {
+        "type": "string",
+        "maxLength": 2048
+      },
+      "total_visible": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "items",
+      "next_cursor",
+      "total_visible"
+    ]
+  },
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0,
+    "mode": "root"
+  },
+  "response": {
+    "template": "{{blocks.project.outputs.result}}"
+  }
+}

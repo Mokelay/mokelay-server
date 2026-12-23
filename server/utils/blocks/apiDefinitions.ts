@@ -263,7 +263,8 @@ export async function validateApiDefinition(inputs: Record<string, unknown>, exe
   }
 
   const fragmentCalls = executeFragmentCalls(parsed)
-  if (fragment && fragmentCalls.length > 0) {
+  const v2 = isRecord(parsed) && parsed.schemaVersion === 2
+  if (fragment && !v2 && fragmentCalls.length > 0) {
     throw mokelayError('API_JSON_INVALID_FLOW', 'Fragment 不允许嵌套调用其他 Fragment。', 409)
   }
 
@@ -276,7 +277,7 @@ export async function validateApiDefinition(inputs: Record<string, unknown>, exe
     }
   }
 
-  if (!fragment) {
+  if (!fragment || v2) {
     const targets = new Map<string, ApiDefinitionRow>()
     for (const call of fragmentCalls) {
       requiredUuid(call.fragmentUuid)
@@ -297,6 +298,31 @@ export async function validateApiDefinition(inputs: Record<string, unknown>, exe
       }
       if (status === 'published') assertFragmentCallParams(uuid, call, target.api_json)
     }
+  }
+
+  if (v2 && status === 'published') {
+    const definitions = new Map<string, unknown>([[uuid, parsed]])
+    const checked = new Set<string>()
+    async function checkDependencies(currentUuid: string, current: unknown, stack: string[]) {
+      if (stack.includes(currentUuid)) throw mokelayError('FRAGMENT_CYCLE', '发布依赖包含 Fragment 循环。', 409)
+      if (stack.length >= 16 || definitions.size > 1000) throw mokelayError('RUNTIME_LIMIT_EXCEEDED', '发布依赖超过预算。', 409)
+      if (checked.has(currentUuid)) return
+      const api = parseApiJson(currentUuid, normalizeRowJson(current))
+      if (api.schemaVersion !== 2) throw mokelayError('API_JSON_INVALID_SCHEMA', 'DSL v2 只能调用 v2 Fragment。', 409)
+      for (const call of executeFragmentCalls(api)) {
+        let target = definitions.get(call.fragmentUuid)
+        if (!target) {
+          const row = await readApiDefinition(executeSql, call.fragmentUuid)
+          if (!rowIsFragment(row) || row?.status !== 'published') throw mokelayError('FRAGMENT_TARGET_INVALID', '依赖必须为已发布的 Fragment。', 409)
+          target = normalizeRowJson(row.api_json)
+          definitions.set(call.fragmentUuid, target)
+        }
+        assertFragmentCallParams(currentUuid, call, target)
+        await checkDependencies(call.fragmentUuid, target, [...stack, currentUuid])
+      }
+      checked.add(currentUuid)
+    }
+    await checkDependencies(uuid, parsed, [])
   }
 
   return { method, fragment }

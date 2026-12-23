@@ -1,0 +1,347 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__audit_cursor",
+  "fragment": true,
+  "params": [
+    {
+      "key": "cursor"
+    },
+    "limit",
+    "filter_hash"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "cursor": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "minLength": 1,
+        "maxLength": 1024
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "filter_hash": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      }
+    },
+    "required": [
+      "cursor",
+      "limit",
+      "filter_hash"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "has"
+    },
+    {
+      "uuid": "has",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.cursor}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "has_yes",
+          "value": true,
+          "nextBlock": "decrypt"
+        },
+        {
+          "uuid": "has_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "decrypt",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "decrypt",
+        "credentialRef": "lark.auth.cursor",
+        "data": {
+          "template": "{{params.cursor}}"
+        },
+        "aad": {
+          "template": "auth.audit.cursor.v1:{{identity.tenantPublicId}}:{{identity.accountPublicId}}:{{identity.sessionPublicId}}"
+        }
+      },
+      "outputs": [
+        "valid",
+        "value"
+      ],
+      "nextBlock": "valid"
+    },
+    {
+      "uuid": "valid",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.decrypt.outputs.valid}}"
+        },
+        "code": "INVALID_CURSOR"
+      },
+      "outputs": [],
+      "nextBlock": "claims"
+    },
+    {
+      "uuid": "claims",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__audit_cursor_claims",
+        "params": {
+          "value": {
+            "template": "{{blocks.decrypt.outputs.value}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "account",
+      "errorNextBlock": "malformed"
+    },
+    {
+      "uuid": "account",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.claims.outputs.result.claims.account_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{identity.accountPublicId}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "INVALID_CURSOR"
+      },
+      "outputs": [],
+      "nextBlock": "context"
+    },
+    {
+      "uuid": "context",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.claims.outputs.result.claims.context_id}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{identity.sessionPublicId}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "INVALID_CURSOR"
+      },
+      "outputs": [],
+      "nextBlock": "limit"
+    },
+    {
+      "uuid": "limit",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.claims.outputs.result.claims.limit}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.limit}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "INVALID_CURSOR"
+      },
+      "outputs": [],
+      "nextBlock": "filter"
+    },
+    {
+      "uuid": "clock",
+      "functionName": "currentTime",
+      "inputs": {},
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "fresh"
+    },
+    {
+      "uuid": "fresh",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.claims.outputs.result.claims.expires_at}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "gt",
+                "type": "datetime",
+                "value": {
+                  "template": "{{blocks.clock.outputs.value}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "INVALID_CURSOR"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "malformed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "INVALID_CURSOR"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "filter",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.claims.outputs.result.claims.filter_hash}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": {
+                  "template": "{{params.filter_hash}}"
+                }
+              }
+            }
+          ]
+        },
+        "code": "INVALID_CURSOR"
+      },
+      "outputs": [],
+      "nextBlock": "clock"
+    }
+  ],
+  "responses": {
+    "has_no": {
+      "position": null
+    },
+    "fresh": {
+      "position": {
+        "audit": {
+          "template": "{{blocks.claims.outputs.result.claims.audit}}"
+        },
+        "login": {
+          "template": "{{blocks.claims.outputs.result.claims.login}}"
+        },
+        "last": {
+          "template": "{{blocks.claims.outputs.result.claims.last}}"
+        }
+      }
+    },
+    "malformed": {
+      "position": null
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "position": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "audit": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "login": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              "last": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "at": {
+                        "type": "string",
+                        "maxLength": 50
+                      },
+                      "source": {
+                        "enum": [
+                          "a",
+                          "l"
+                        ]
+                      },
+                      "event_id": {
+                        "type": "string",
+                        "format": "uuid"
+                      }
+                    },
+                    "required": [
+                      "at",
+                      "source",
+                      "event_id"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "audit",
+              "login",
+              "last"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "position"
+    ],
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,244 @@
+{
+  "schemaVersion": 2,
+  "module": "auth",
+  "uuid": "auth__bootstrap",
+  "alias": "取得或创建浏览器绑定",
+  "fragment": true,
+  "params": [
+    {
+      "key": "bindingSecret",
+      "processors": [
+        {
+          "processor": "default_value",
+          "param": ""
+        }
+      ]
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "find_browser"
+    },
+    {
+      "uuid": "find_browser",
+      "alias": "检查浏览器绑定是否有效",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.browser_session",
+        "fields": [
+          "public_id",
+          "expires_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "binding_hash",
+            "conditionType": "EQ",
+            "fieldValue": {
+              "template": "{{params.bindingSecret}}",
+              "processors": [
+                {
+                  "processor": "default_value",
+                  "param": ""
+                },
+                "digest"
+              ]
+            }
+          },
+          {
+            "group": false,
+            "fieldName": "revoked_at",
+            "conditionType": "ISNULL",
+            "fieldValue": null
+          },
+          {
+            "group": false,
+            "fieldName": "expires_at",
+            "conditionType": "GT",
+            "fieldValue": {
+              "template": "{{now}}"
+            }
+          }
+        ],
+        "lock": "share"
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "has_browser"
+    },
+    {
+      "uuid": "has_browser",
+      "alias": "复用有效绑定或创建新容器",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.find_browser.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "reuse",
+          "value": true,
+          "nextBlock": "existing_csrf"
+        },
+        {
+          "uuid": "new",
+          "value": false,
+          "nextBlock": "generate_secret"
+        }
+      ]
+    },
+    {
+      "uuid": "existing_csrf",
+      "alias": "计算浏览器绑定的 CSRF 证明",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "hmac",
+        "credentialRef": "lark.auth.csrf",
+        "data": {
+          "template": "lark.auth.csrf.v1:{{params.bindingSecret}}"
+        }
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "generate_secret",
+      "alias": "生成 256 位浏览器绑定秘密",
+      "functionName": "randomId",
+      "inputs": {
+        "format": "token",
+        "bytes": 32,
+        "encoding": "base64url"
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": "create_browser"
+    },
+    {
+      "uuid": "create_browser",
+      "alias": "持久保存绑定摘要及有效期",
+      "functionName": "create",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.browser_session",
+        "idField": "public_id",
+        "fields": {
+          "binding_hash": {
+            "template": "{{blocks.generate_secret.outputs.value}}",
+            "processors": [
+              "digest"
+            ]
+          },
+          "display_name": "Browser",
+          "expires_at": {
+            "template": "{{now}}",
+            "processors": [
+              {
+                "processor": "datetime_normalize",
+                "param": 2592000
+              }
+            ]
+          }
+        }
+      },
+      "outputs": [
+        "uuid"
+      ],
+      "nextBlock": "new_csrf"
+    },
+    {
+      "uuid": "new_csrf",
+      "alias": "计算浏览器绑定的 CSRF 证明",
+      "functionName": "secretCrypto",
+      "inputs": {
+        "operation": "hmac",
+        "credentialRef": "lark.auth.csrf",
+        "data": {
+          "template": "lark.auth.csrf.v1:{{blocks.generate_secret.outputs.value}}"
+        }
+      },
+      "outputs": [
+        "value"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "responses": {
+    "existing_csrf": {
+      "bindingSecret": {
+        "template": "{{params.bindingSecret}}"
+      },
+      "csrf_token": {
+        "template": "{{blocks.existing_csrf.outputs.value}}"
+      },
+      "browser_id": {
+        "template": "{{blocks.find_browser.outputs.data.public_id}}"
+      }
+    },
+    "new_csrf": {
+      "bindingSecret": {
+        "template": "{{blocks.generate_secret.outputs.value}}"
+      },
+      "csrf_token": {
+        "template": "{{blocks.new_csrf.outputs.value}}"
+      },
+      "browser_id": {
+        "template": "{{blocks.create_browser.outputs.uuid}}"
+      }
+    }
+  },
+  "inputSchema": {
+    "type": "object",
+    "required": [
+      "bindingSecret"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "bindingSecret": {
+        "type": "string",
+        "maxLength": 4096
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "required": [
+      "bindingSecret",
+      "csrf_token",
+      "browser_id"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "bindingSecret": {
+        "type": "string",
+        "minLength": 43,
+        "maxLength": 43
+      },
+      "csrf_token": {
+        "type": "string",
+        "minLength": 43,
+        "maxLength": 43
+      },
+      "browser_id": {
+        "type": "string",
+        "format": "uuid"
+      }
+    }
+  }
+}

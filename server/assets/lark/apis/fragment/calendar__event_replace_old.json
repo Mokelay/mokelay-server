@@ -1,0 +1,303 @@
+{
+  "schemaVersion": 2,
+  "module": "calendar",
+  "uuid": "calendar__event_replace_old",
+  "fragment": true,
+  "params": [
+    "event",
+    "occurrence",
+    "at",
+    "keys",
+    "split"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "event": {
+        "type": "object"
+      },
+      "occurrence": {
+        "type": "object"
+      },
+      "at": {
+        "type": "string"
+      },
+      "keys": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 200
+      },
+      "split": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "event",
+      "occurrence",
+      "at",
+      "keys",
+      "split"
+    ],
+    "additionalProperties": false
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "saved": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "saved"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "exception"
+    },
+    {
+      "uuid": "exception",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.cal_exception",
+        "fields": [
+          "id",
+          "patch",
+          "detached_event_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "tenant_id",
+            "fieldValue": {
+              "template": "{{subject.tenantId}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "event_id",
+            "fieldValue": {
+              "template": "{{params.event.id}}"
+            },
+            "conditionType": "EQ"
+          },
+          {
+            "group": false,
+            "fieldName": "original_key",
+            "fieldValue": {
+              "template": "{{params.occurrence.original_key}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "explicit"
+    },
+    {
+      "uuid": "explicit",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.exception.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "explicit_yes",
+          "value": true,
+          "nextBlock": "detached"
+        },
+        {
+          "uuid": "explicit_no",
+          "value": false,
+          "nextBlock": "active"
+        }
+      ]
+    },
+    {
+      "uuid": "detached",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.exception.outputs.data.detached_event_id}}",
+          "processors": [
+            "not_null"
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "detached_yes",
+          "value": true,
+          "nextBlock": null
+        },
+        {
+          "uuid": "detached_no",
+          "value": false,
+          "nextBlock": "matches"
+        }
+      ]
+    },
+    {
+      "uuid": "matches",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.keys}}",
+          "processors": [
+            {
+              "processor": "array_filter",
+              "param": {
+                "const": {
+                  "template": "{{params.occurrence.original_key}}"
+                }
+              }
+            },
+            "canonical_json",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "[]"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "matches_yes",
+          "value": true,
+          "nextBlock": "detach"
+        },
+        {
+          "uuid": "matches_no",
+          "value": false,
+          "nextBlock": "split"
+        }
+      ]
+    },
+    {
+      "uuid": "split",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.split}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "split_yes",
+          "value": true,
+          "nextBlock": "active"
+        },
+        {
+          "uuid": "split_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "detach",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__event_detach",
+        "params": {
+          "event": {
+            "template": "{{params.event}}"
+          },
+          "occurrence": {
+            "template": "{{params.occurrence}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          },
+          "exception": {
+            "template": "{{blocks.exception.outputs.data}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "active"
+    },
+    {
+      "uuid": "active",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.occurrence.state}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "active"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "active_yes",
+          "value": true,
+          "nextBlock": "cancel"
+        },
+        {
+          "uuid": "active_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "cancel",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__event_cancel_one",
+        "params": {
+          "occurrence": {
+            "template": "{{params.occurrence}}"
+          },
+          "at": {
+            "template": "{{params.at}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "response": {
+    "saved": true
+  }
+}

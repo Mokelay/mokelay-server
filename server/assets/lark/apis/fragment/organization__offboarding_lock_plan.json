@@ -1,0 +1,257 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__offboarding_lock_plan",
+  "fragment": true,
+  "params": [
+    "payload"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "payload": {
+        "type": "object",
+        "properties": {
+          "offboarding_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "generation": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "module": {
+            "enum": [
+              "docs",
+              "messenger",
+              "tasks",
+              "calendar",
+              "files"
+            ]
+          },
+          "cursor": {
+            "type": "object",
+            "maxProperties": 8
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          }
+        },
+        "required": [
+          "offboarding_id",
+          "generation",
+          "module",
+          "cursor",
+          "sequence"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "payload"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "module"
+    },
+    {
+      "uuid": "module",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.payload.module}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "module_messenger",
+          "value": "messenger",
+          "nextBlock": "row"
+        },
+        {
+          "uuid": "module_tasks",
+          "value": "tasks",
+          "nextBlock": "row"
+        },
+        {
+          "uuid": "module_default",
+          "type": "DEFAULT",
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "row",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.org_offboarding",
+        "fields": [
+          "member_id"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "public_id",
+            "fieldValue": {
+              "template": "{{params.payload.offboarding_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "exists"
+    },
+    {
+      "uuid": "exists",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.row.outputs.data}}",
+          "processors": [
+            "not_null"
+          ]
+        },
+        "code": "RESOURCE_NOT_FOUND"
+      },
+      "outputs": [],
+      "nextBlock": "owner"
+    },
+    {
+      "uuid": "owner",
+      "type": "controller",
+      "functionName": "switch_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.payload.module}}"
+        },
+        "dataType": "string"
+      },
+      "nodes": [
+        {
+          "uuid": "owner_messenger",
+          "value": "messenger",
+          "nextBlock": "messenger"
+        },
+        {
+          "uuid": "owner_tasks",
+          "value": "tasks",
+          "nextBlock": "tasks"
+        },
+        {
+          "uuid": "owner_default",
+          "type": "DEFAULT",
+          "nextBlock": "invalid"
+        }
+      ]
+    },
+    {
+      "uuid": "invalid",
+      "functionName": "assert",
+      "inputs": {
+        "condition": false,
+        "code": "VALIDATION_FAILED"
+      },
+      "outputs": [],
+      "nextBlock": null
+    },
+    {
+      "uuid": "messenger",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "messenger__offboarding_lock_tenants",
+        "params": {
+          "from_member_id": {
+            "template": "{{blocks.row.outputs.data.member_id}}"
+          },
+          "cursor": {
+            "template": "{{params.payload.cursor}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    },
+    {
+      "uuid": "tasks",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "tasks__offboarding_lock_tenants",
+        "params": {
+          "from_member_id": {
+            "template": "{{blocks.row.outputs.data.member_id}}"
+          },
+          "cursor": {
+            "template": "{{params.payload.cursor}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0
+  },
+  "responses": {
+    "module_default": {
+      "tenants": [
+        {
+          "template": "{{identity.tenantId}}"
+        }
+      ]
+    },
+    "invalid": {
+      "tenants": [
+        {
+          "template": "{{identity.tenantId}}"
+        }
+      ]
+    },
+    "messenger": {
+      "tenants": {
+        "template": "{{blocks.messenger.outputs.result.tenants}}"
+      }
+    },
+    "tasks": {
+      "tenants": {
+        "template": "{{blocks.tasks.outputs.result.tenants}}"
+      }
+    }
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "tenants": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "minItems": 1,
+        "maxItems": 512,
+        "uniqueItems": true
+      }
+    },
+    "required": [
+      "tenants"
+    ],
+    "additionalProperties": false
+  }
+}

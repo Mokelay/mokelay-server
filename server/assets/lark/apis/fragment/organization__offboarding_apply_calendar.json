@@ -1,0 +1,370 @@
+{
+  "schemaVersion": 2,
+  "module": "organization",
+  "uuid": "organization__offboarding_apply_calendar",
+  "fragment": true,
+  "params": [
+    "row",
+    "cursor"
+  ],
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "row": {
+        "type": "object"
+      },
+      "cursor": {
+        "type": "object",
+        "maxProperties": 8
+      }
+    },
+    "required": [
+      "row",
+      "cursor"
+    ],
+    "additionalProperties": false
+  },
+  "blocks": [
+    {
+      "uuid": "starter",
+      "nextBlock": "target"
+    },
+    {
+      "uuid": "target",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.member",
+        "fields": [
+          "id",
+          "public_id",
+          "employment_status",
+          "account_status"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.row.member_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "departed"
+    },
+    {
+      "uuid": "departed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.target.outputs.data.employment_status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "departed"
+              }
+            }
+          ]
+        },
+        "code": "MEMBER_INACTIVE"
+      },
+      "outputs": [],
+      "nextBlock": "receiver"
+    },
+    {
+      "uuid": "receiver",
+      "functionName": "read",
+      "inputs": {
+        "datasource": "Lark",
+        "table": "feishu_admin.member",
+        "fields": [
+          "id",
+          "account_status",
+          "employment_status",
+          "deleted_at"
+        ],
+        "conditions": [
+          {
+            "group": false,
+            "fieldName": "id",
+            "fieldValue": {
+              "template": "{{params.row.receiver_member_id}}"
+            },
+            "conditionType": "EQ"
+          }
+        ]
+      },
+      "outputs": [
+        "data"
+      ],
+      "nextBlock": "active"
+    },
+    {
+      "uuid": "active",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.receiver.outputs.data.account_status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "active"
+              }
+            }
+          ]
+        },
+        "code": "MEMBER_INACTIVE"
+      },
+      "outputs": [],
+      "nextBlock": "employed"
+    },
+    {
+      "uuid": "employed",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.receiver.outputs.data.employment_status}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "ne",
+                "type": "strict",
+                "value": "departed"
+              }
+            }
+          ]
+        },
+        "code": "MEMBER_INACTIVE"
+      },
+      "outputs": [],
+      "nextBlock": "not_deleted"
+    },
+    {
+      "uuid": "not_deleted",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.receiver.outputs.data.deleted_at}}",
+          "processors": [
+            "not_null",
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "value": false
+              }
+            }
+          ]
+        },
+        "code": "MEMBER_INACTIVE"
+      },
+      "outputs": [],
+      "nextBlock": "account"
+    },
+    {
+      "uuid": "account",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "auth__organization_account_active",
+        "params": {
+          "member_id": {
+            "template": "{{params.row.receiver_member_id}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "account_active"
+    },
+    {
+      "uuid": "account_active",
+      "functionName": "assert",
+      "inputs": {
+        "condition": {
+          "template": "{{blocks.account.outputs.result.active}}"
+        },
+        "code": "MEMBER_INACTIVE"
+      },
+      "outputs": [],
+      "nextBlock": "external"
+    },
+    {
+      "uuid": "owner",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "calendar__offboarding_batch",
+        "params": {
+          "parties": {
+            "offboarding_id": {
+              "template": "{{params.row.public_id}}"
+            },
+            "transfer_id": {
+              "template": "{{params.row.transfer_id}}"
+            },
+            "from_member_id": {
+              "template": "{{params.row.member_id}}"
+            },
+            "to_member_id": {
+              "template": "{{params.row.receiver_member_id}}"
+            },
+            "actor_member_id": {
+              "template": "{{params.row.initiated_by_id}}"
+            }
+          },
+          "cursor": {
+            "template": "{{params.cursor}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": "owner_done"
+    },
+    {
+      "uuid": "external",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{params.cursor.phase}}",
+          "processors": [
+            {
+              "processor": "compare",
+              "param": {
+                "operator": "eq",
+                "type": "strict",
+                "value": "external_wait"
+              }
+            }
+          ]
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "external_yes",
+          "value": true,
+          "nextBlock": "peer"
+        },
+        {
+          "uuid": "external_no",
+          "value": false,
+          "nextBlock": "owner"
+        }
+      ]
+    },
+    {
+      "uuid": "owner_done",
+      "type": "controller",
+      "functionName": "if_controller",
+      "inputs": {
+        "value": {
+          "template": "{{blocks.owner.outputs.result.done}}"
+        }
+      },
+      "nodes": [
+        {
+          "uuid": "owner_done_yes",
+          "value": true,
+          "nextBlock": "peer"
+        },
+        {
+          "uuid": "owner_done_no",
+          "value": false,
+          "nextBlock": null
+        }
+      ]
+    },
+    {
+      "uuid": "peer",
+      "functionName": "executeFragment",
+      "inputs": {
+        "fragmentUuid": "organization__offboarding_peer_calendar",
+        "params": {
+          "row": {
+            "template": "{{params.row}}"
+          },
+          "cursor": {
+            "template": "{{params.cursor}}"
+          }
+        }
+      },
+      "outputs": [
+        "result"
+      ],
+      "nextBlock": null
+    }
+  ],
+  "transaction": {
+    "datasource": "Lark",
+    "isolationLevel": "read committed",
+    "retries": 0,
+    "mode": "savepoint"
+  },
+  "resultSchema": {
+    "type": "object",
+    "properties": {
+      "done": {
+        "type": "boolean"
+      },
+      "cursor": {
+        "type": "object",
+        "maxProperties": 8
+      },
+      "processed": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100
+      },
+      "waiting": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "done",
+      "cursor",
+      "processed",
+      "waiting"
+    ],
+    "additionalProperties": false
+  },
+  "responses": {
+    "owner_done_no": {
+      "done": false,
+      "cursor": {
+        "template": "{{blocks.owner.outputs.result.cursor}}"
+      },
+      "processed": {
+        "template": "{{blocks.owner.outputs.result.processed}}"
+      },
+      "waiting": false
+    },
+    "peer": {
+      "done": {
+        "template": "{{blocks.peer.outputs.result.done}}"
+      },
+      "cursor": {
+        "template": "{{blocks.peer.outputs.result.cursor}}"
+      },
+      "processed": {
+        "template": "{{blocks.peer.outputs.result.processed}}"
+      },
+      "waiting": {
+        "template": "{{blocks.peer.outputs.result.waiting}}"
+      }
+    }
+  }
+}
