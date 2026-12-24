@@ -14,5 +14,5 @@ it('preflights the published import dependency closure through the real host', a
   const app = createLarkApplication({ readAsset: async path => await readFile(resolve(stage, path)) })
   const release = await app.snapshot()
   expect(release.jobDefinitions().filter(j => j.kind.startsWith('organization.member_import')).map(j => j.kind).sort()).toEqual(['organization.member_import','organization.member_import_watch'])
-  expect(release.manifest.http.find(e => e.origin.operationId === 'memberImportCreate')?.uuid).toBe('140acce3-c431-58fc-8400-f09ad162571e')
+  expect(release.manifest.http.find(e => e.origin.operationId === 'memberImportCreate')?.uuid).toBe('organization_member_import_create')
 }, 60_000)

@@ -6,14 +6,51 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { createLarkApplication, larkPublishedAuthMethods } from '../../server/utils/lark/application'
 
-function releaseFixture() {
-  const path = 'apis/release_probe.json', uuid = 'release_probe'
+function releaseFixture(uuid = 'release_probe') {
+  const path = `apis/${uuid}.json`
   const bytes = JSON.stringify({ schemaVersion: 2, module: 'auth', uuid, method: 'GET', blocks: [{ uuid: 'starter', nextBlock: null }], response: { ready: true } })
   const manifest = { schemaVersion: 1, application: 'lark', releaseId: 'fixture_v1', status: 'published', assets: [{ path, uuid, kind: 'endpoint', module: 'auth', sha256: assetDigest(bytes) }], http: [{ uuid, module: 'auth', method: 'GET', path: '/api/lark/' + uuid, auth: 'public', transport: 'json', origin: { method: 'GET', path: '/probe', operationId: 'probe' } }] }
   return { manifest, bytes, path }
 }
 
 describe('Lark release selection', () => {
+  it.each([
+    ['release_probe', 'apis/renamed.json'],
+    ['abcd1234-0000-5000-8000-000000000000', 'apis/abcd1234-0000-5000-8000-000000000000.json'],
+    ['reimbursement_init', 'apis/reimbursement_init.json'],
+  ])('rejects an invalid endpoint binding %s at %s even with a matching digest', async (uuid, path) => {
+    const { manifest, bytes } = releaseFixture(uuid)
+    manifest.assets[0]!.path = path
+    const app = createLarkApplication({ readAsset: async key => key === 'manifest.json' ? JSON.stringify(manifest) : bytes })
+    await expect(app.snapshot()).rejects.toThrow('Lark 接口标识必须与业务文件名一致')
+  })
+
+  it('requires the same path convention for protocol and JSON routes', async () => {
+    const { manifest, bytes } = releaseFixture()
+    Object.assign(manifest.http[0]!, { transport: 'protocol', protocolPolicy: 'auth.sso.oidc', path: '/api/lark/other' })
+    const app = createLarkApplication({ readAsset: async key => key === 'manifest.json' ? JSON.stringify(manifest) : bytes })
+    await expect(app.snapshot()).rejects.toThrow('Lark 路径与接口标识不一致')
+  })
+
+  it('pins each HTTP route to its own named Git asset', async () => {
+    const manifest: import('mokelay-server-core/utils/application-release').ApplicationRelease =
+      JSON.parse(await readFile('server/assets/lark/manifest.json', 'utf8'))
+    const assets = manifest.assets.filter(asset => asset.kind === 'endpoint')
+    const routes = new Map(manifest.http.map(entry => [entry.uuid, entry]))
+    expect(routes.size).toBe(manifest.http.length)
+    expect(assets.length).toBe(routes.size)
+    for (const asset of assets) {
+      const id = asset.uuid!
+      expect(id).toMatch(/^[a-z][a-z0-9_]*$/)
+      expect(asset.path).toBe(`apis/${id}.json`)
+      const bytes = await readFile(resolve('server/assets/lark', asset.path))
+      expect(assetDigest(bytes)).toBe(asset.sha256)
+      const endpoint = JSON.parse(bytes.toString())
+      expect(endpoint.uuid).toBe(id)
+      expect(routes.get(id)).toMatchObject({ module: endpoint.module, method: endpoint.method, path: `/api/lark/${id}` })
+    }
+  })
+
   it('advertises complete configured login paths from the pinned release and removes partial rollback paths', async () => {
     const manifest = JSON.parse(await readFile('server/assets/lark/manifest.json', 'utf8'))
     const configured = ['phone_otp', 'email_otp', 'password', 'qr', 'sso']

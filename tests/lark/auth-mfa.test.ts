@@ -5,7 +5,7 @@ import { authService } from '../helpers/lark-auth'
 import { auditedFetch as fetch, recordLarkEvidence } from '../helpers/lark-evidence'
 
 let service: Awaited<ReturnType<typeof authService>>
-const route='/api/lark/37fbcb7c-d585-5d9a-9f56-2504f92495af',selectRoute='/api/lark/0a2335cc-a256-5a4a-a492-511d6cd5ebe9'
+const route='/api/lark/auth_mfa_verify',selectRoute='/api/lark/auth_account_select'
 const lookupKey=randomBytes(32),recoveryKey=randomBytes(32),otpKey=randomBytes(32)
 const vault=new Map<string,{tenantId:string,secret:Buffer}>(),reads:string[]=[]
 let wrongTenant=false

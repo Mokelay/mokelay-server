@@ -10,7 +10,7 @@ import { singleByteRange } from '../../server/utils/binary-transport'
 import { createLarkMysqlTestDatabase } from '../helpers/lark-mysql'
 import { recordLarkEvidence } from '../helpers/lark-evidence'
 import { assertLarkFileBytes } from '../helpers/lark-file-evidence'
-const root=resolve('server/assets/lark'),ids={meta:'01f4f406-30d2-5603-bd36-0b8847684583',content:'1889a3c5-83e8-52a6-abea-48022886a100'}
+const root=resolve('server/assets/lark'),ids={meta:'files_object_get',content:'files_object_content'}
 const env:Record<string,string|undefined>={},servers:Server[]=[],lookup=randomBytes(32),csrfKey=randomBytes(32)
 const objects=new Map<string,{bytes:Buffer,version:string}>(),calls:string[]=[]
 let db:Awaited<ReturnType<typeof createLarkMysqlTestDatabase>>,base:string,files:Record<string,string>,manifest:ApplicationRelease

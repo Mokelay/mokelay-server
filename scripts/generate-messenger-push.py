@@ -48,8 +48,8 @@ inc=p('integer_add',dict(representation='int64',addend='1'))
 integer=p('integer_add',0)
 now=t('blocks.clock.outputs.data.at')
 identity=[cond('identity_tenant_id',t('identity.tenantId')),cond('member_id',t('identity.memberId')),cond('device_id',t('params.command.device_id'))]
-operations=[('register','devicePushRegister','0e8e5232-93cb-5cce-8713-4678589a43f1',register),
-            ('delete','devicePushDelete','5adae544-edfa-54e3-a32e-3d0d2d016a5c',remove)]
+operations=[('register','devicePushRegister',register),
+            ('delete','devicePushDelete',remove)]
 
 
 def update(name,table,where,**fields):
@@ -91,14 +91,15 @@ for short in ['idempotency_begin','idempotency_finish','receipt_check']:
             b['inputs']['fragmentUuid']='messenger__push_receipt_check'
     save(F/(spec['uuid']+'.json'),spec)
 
-for short,operation,uid,schema in operations:
+for short,operation,schema in operations:
+    uid='messenger_device_push_'+short
     leaf_id='messenger__device_push_'+short
     request=obj(dict(header=obj({'Idempotency-Key':idem}),query=obj({}),body=schema))
     api=dict(schemaVersion=2,module='messenger',uuid=uid,alias=operation,method='POST',
              request=dict(header=['Idempotency-Key'],query=[],body=[dict(key=k) for k in schema['required']]),
              inputSchema=request,resultSchema=mutation,blocks=graph([call('apply',leaf_id,
                 command=t('request.body'),idempotency_key=t('request.header["Idempotency-Key"]'))]),response=result('apply'))
-    save(ROOT/'apis'/('messenger_device_push_'+short+'.json'),api)
+    save(ROOT/'apis'/(uid+'.json'),api)
     save(ROOT/'contracts/messenger'/('device_push_'+short+'.request.json'),request)
     device=t('params.command.device_id')
     digest=t('params.command','canonical_json',p('digest','hex'))

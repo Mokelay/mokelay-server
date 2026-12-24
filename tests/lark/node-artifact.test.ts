@@ -104,23 +104,23 @@ afterAll(async () => {
 })
 
 it('LARK-NODE-001: packaged Web executes the same DSL and bundled dependencies against real PostgreSQL', async () => {
-  const response = await fetch(base + '/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1')
+  const response = await fetch(base + '/api/lark/auth_bootstrap')
   const body = await response.json()
   expect(body, JSON.stringify(body)).toMatchObject({ ok: true, data: { registration_regions: ['CN'] } })
   expect(body.data.csrf_token).toMatch(/^[A-Za-z0-9_-]{43}$/)
   expect(response.headers.get('set-cookie')).toContain('__Host-auth_browser=')
   expect((await db.admin`SELECT count(*)::int AS count FROM feishu_admin.browser_session`)[0]!.count).toBe(1)
-  const agreements = await (await fetch(base + '/api/lark/275a2aeb-3aea-5e07-90a8-1547920fdde2')).json()
+  const agreements = await (await fetch(base + '/api/lark/auth_agreements_list')).json()
   expect(agreements).toEqual({ ok: true, data: { items: [], next_cursor: null } })
 })
 
 it('LARK-NODE-004: packaged Web authenticates the browser and commits cancellation with audit', async () => {
-  const bootstrap = await fetch(base + '/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1')
+  const bootstrap = await fetch(base + '/api/lark/auth_bootstrap')
   const binding = await bootstrap.json(), cookie = bootstrap.headers.get('set-cookie')!.split(';')[0]!
   const [browser] = await db.admin`SELECT id FROM feishu_admin.browser_session ORDER BY id DESC LIMIT 1`
   const [flow] = await db.admin`INSERT INTO feishu_admin.auth_flow(browser_session_id,intent,return_path,expires_at)
     VALUES (${browser!.id},'login','/',now()+interval '10 minutes') RETURNING public_id`
-  const response = await fetch(base + '/api/lark/40a4716c-0fef-5ad0-b1a1-29f9641e4088', {
+  const response = await fetch(base + '/api/lark/auth_flow_cancel', {
     method: 'POST', headers: { 'content-type': 'application/json', cookie, origin: base, 'x-csrf-token': binding.data.csrf_token, 'idempotency-key': 'artifact-cancel-0001' },
     body: JSON.stringify({ flow_id: flow!.public_id }),
   })
@@ -144,7 +144,7 @@ it('LARK-NODE-006: enabling service DSL without TLS credentials leaves packaged 
       await new Promise(done => setTimeout(done, 100))
     }
     expect(response?.status).toBe(503); expect(body).toEqual({ ok: false, service: 'mokelay-server', state: 'failed' })
-    expect((await fetch(`http://127.0.0.1:${port}/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1`)).status).toBe(503)
+    expect((await fetch(`http://127.0.0.1:${port}/api/lark/auth_bootstrap`)).status).toBe(503)
     recordLarkEvidence('worker', { role: 'web', fault: 'missing mandatory service TLS credential', readiness: body.state })
   } finally { await stopLarkProcess(invalid) }
 }, 60000)

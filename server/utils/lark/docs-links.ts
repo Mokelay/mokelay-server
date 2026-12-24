@@ -1,3 +1,4 @@
+import { requestSource } from '../local-development'
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { getCookie, getHeader, readBody, sendStream, setResponseHeader, setResponseStatus, type H3Event } from 'h3'
 import type { ApplicationRelease,ApplicationSnapshot } from 'mokelay-server-core/utils/application-release'
@@ -15,11 +16,11 @@ type Entry=ApplicationRelease['http'][number]
 const root='/api/docs/v1'
 const resource=root+'/resources/{resource_id}/links'
 const entries=[
- ['49073428-4462-5121-9bf0-00473ad74eae','docLinkCreate','POST','POST',resource],
- ['72f924d5-1f0c-528d-9c7b-dbcd76620351','docLinkRevoke','POST','DELETE',resource+'/{link_id}'],
- ['5278cf33-3d45-5a74-b282-3d38bcee12ac','docLinkExchange','POST','POST',root+'/link-sessions'],
- ['f4d4f271-bf11-52a7-a48f-ba7c2c25b67b','docPublicRead','GET','GET',root+'/public/resources/{resource_id}'],
- ['356552b5-678d-5d67-8c23-1ecc1e311bd1','docPublicImage','GET','GET',root+'/public/resources/{resource_id}/files/{binding_id}/image']
+ ['docs_doc_link_create','docLinkCreate','POST','POST',resource],
+ ['docs_doc_link_revoke','docLinkRevoke','POST','DELETE',resource+'/{link_id}'],
+ ['docs_doc_link_exchange','docLinkExchange','POST','POST',root+'/link-sessions'],
+ ['docs_doc_public_read','docPublicRead','GET','GET',root+'/public/resources/{resource_id}'],
+ ['docs_doc_public_image','docPublicImage','GET','GET',root+'/public/resources/{resource_id}/files/{binding_id}/image']
 ] as const
 const registered=(e:Entry)=>e.module==='docs'&&!e.routing&&!e.staffPolicy&&!e.servicePolicy&&!e.accountContext&&e.path==='/api/lark/'+e.uuid
  &&entries.some(([uuid,op,verb,method,path])=>e.uuid===uuid&&e.origin.operationId===op&&e.method===verb&&e.origin.method===method&&e.origin.path===path)
@@ -122,8 +123,7 @@ export async function handleDocsPublic(event:H3Event,entry:Entry,release:Applica
    if(event.method==='POST'&&!/^application\/json(?:\s*;|$)/i.test(getHeader(event,'content-type')??''))return denied()
    const raw=event.method==='POST'?(await readBody(event))?.token:uniqueCookie(event,'__Host-doc_link')
    if(typeof raw!=='string'||raw.length!==80||!uuid.test(raw.slice(0,36))||raw[36]!=='.'||!secret.test(raw.slice(37)))return denied()
-   const ip=event.node.req.socket.remoteAddress
-   const ctx=createExecutionContext({traceId,entrypoint:'http',releaseId:release.releaseId,requestSource:ip?{ip}:undefined,
+   const ctx=createExecutionContext({traceId,entrypoint:'http',releaseId:release.releaseId,requestSource:requestSource(event.node.req.socket.remoteAddress),
      deadline:Date.now()+30000,databaseScope:{authFlow:'pre_auth'}})
    const options={...runtime,loadApiJson:release.loadApiJson}
    const route=await executeFragmentCommand({fragmentUuid:'docs__link_route',params:{tenant_public_id:raw.slice(0,36)}},

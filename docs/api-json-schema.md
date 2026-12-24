@@ -14,6 +14,7 @@
 - R2 object key 默认使用 `mokelay-apis/{API_JSON_UUID}.json`。`npm run sync:mokelay-apis:r2` 只同步根目录普通 API；`{app}/apis/fragment` 中的内置 Fragment 随 server assets 打包，不写入 R2。
 - 请求路径里的 `{API_JSON_UUID}` 只能包含字母、数字、下划线、连字符，长度 `1-128`。
 - 顶层 `uuid` 必须等于请求路径里的 `{API_JSON_UUID}`，否则返回 `API_JSON_UUID_MISMATCH`。
+- Lark 发布清单中的 HTTP 入口以业务文件名去掉 `.json` 作为 `uuid`，由小写字母开头，仅含小写字母、数字和下划线。例如 `apis/tasks_task_list.json` 对应 `GET /api/lark/tasks_task_list`。服务端核对 `assets[].path`、`assets[].uuid`、DSL 顶层 `uuid`、`http[].uuid` 和 `http[].path`，协议及内部服务入口遵循同一规则。旧 UUID 地址直接失效，返回 `API_JSON_NOT_FOUND`。原业务 `operationId`、Fragment 标识和业务数据主键保持不变。
 - 顶层对象、`request`、`block`、`processor` 对象、`condition` 对象都是严格结构，不允许多余字段。
 - `inputs` 和 `response` 是开放对象，允许业务自定义字段；标准 block 只读取自己认识的字段。
 - 成功响应固定为 `{ "ok": true, "data": ... }`。

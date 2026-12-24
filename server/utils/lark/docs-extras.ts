@@ -3,26 +3,26 @@ import type { CapabilityPolicy,ExecutionContext } from 'mokelay-server-core/util
 
 type Entry=ApplicationRelease['http'][number]
 const entries=[
-  ['62dda1cb-2dd0-5ad1-9bda-8e4e0ed410e8', 'docFileUnbind', 'POST', 'DELETE', '/api/docs/v1/resources/{resource_id}/files/{binding_id}'],
-  ['416c1b3e-1449-53cd-8936-3af326cd6c48', 'docCardResolve', 'GET', 'GET', '/api/docs/v1/cards/{resource_id}'],
-  ['925ed184-332e-5b8b-8a6b-15c4dc43c682', 'docJobGet', 'GET', 'GET', '/api/docs/v1/jobs/{job_id}'],
-  ['a37ede5b-3600-5168-9279-ec90a4305cbf', 'docExportDownload', 'GET', 'GET', '/api/docs/v1/jobs/{job_id}/content'],
-  ['78cfa970-8079-5b23-9dce-105ed2dfe1df', 'docNotificationList', 'GET', 'GET', '/api/docs/v1/notifications'],
-  ['403ec8d6-52c8-5c84-a850-7e0ba9eb0df5', 'docFileVersionList', 'GET', 'GET', '/api/docs/v1/resources/{resource_id}/file-versions'],
-  ['7885c6e7-f476-5acd-b2fa-fcc3edd09177', 'docSearch', 'GET', 'GET', '/api/docs/v1/search'],
-  ['c164d448-7e02-5407-bd93-cef9b27b8109', 'docStorageGet', 'GET', 'GET', '/api/docs/v1/storage'],
-  ['8ae0becc-b204-5fbf-ade1-6a7a40b1610d', 'docTemplateList', 'GET', 'GET', '/api/docs/v1/templates'],
-  ['6ad22607-6f4c-5dff-8c99-c8f0f0b9f922', 'docJobRetry', 'POST', 'POST', '/api/docs/v1/jobs/{job_id}/retry'],
-  ['8c6623c0-c045-59c0-a2e0-3a5c7c803ea8', 'docExportCreate', 'POST', 'POST', '/api/docs/v1/resources/{resource_id}/exports'],
-  ['bd00ca8d-0563-54dd-baff-ab50fa868315', 'docFileVersionCreate', 'POST', 'POST', '/api/docs/v1/resources/{resource_id}/file-versions'],
-  ['1764a9be-0a3e-55cf-87e3-5023a1057455', 'docFileVersionRestore', 'POST', 'POST', '/api/docs/v1/resources/{resource_id}/file-versions/{binding_id}/restore'],
-  ['0b2d1159-ec29-5119-8167-67bab296731d', 'docFileBind', 'POST', 'POST', '/api/docs/v1/resources/{resource_id}/files'],
-  ['42ddb6cc-c457-567f-adfa-ae5241217142', 'docImportCreate', 'POST', 'POST', '/api/docs/v1/resources/{resource_id}/imports'],
-  ['7489f4e9-4ecc-56c3-b65e-d1b2a4c0f1b9', 'docTemplateCreate', 'POST', 'POST', '/api/docs/v1/resources/{resource_id}/templates'],
-  ['feb6b611-bc04-5101-936b-2a31d30241d7', 'docTemplateUse', 'POST', 'POST', '/api/docs/v1/templates/{template_id}/use'],
-  ['d9fa41e4-450f-538b-8b16-28dddcdc15b3', 'docNotificationRead', 'POST', 'PUT', '/api/docs/v1/notifications/{notification_id}/read'],
+  ['docs_doc_file_unbind', 'docFileUnbind', 'POST', 'DELETE', '/api/docs/v1/resources/{resource_id}/files/{binding_id}'],
+  ['docs_doc_card_resolve', 'docCardResolve', 'GET', 'GET', '/api/docs/v1/cards/{resource_id}'],
+  ['docs_doc_job_get', 'docJobGet', 'GET', 'GET', '/api/docs/v1/jobs/{job_id}'],
+  ['docs_doc_export_download', 'docExportDownload', 'GET', 'GET', '/api/docs/v1/jobs/{job_id}/content'],
+  ['docs_doc_notification_list', 'docNotificationList', 'GET', 'GET', '/api/docs/v1/notifications'],
+  ['docs_doc_file_version_list', 'docFileVersionList', 'GET', 'GET', '/api/docs/v1/resources/{resource_id}/file-versions'],
+  ['docs_doc_search', 'docSearch', 'GET', 'GET', '/api/docs/v1/search'],
+  ['docs_doc_storage_get', 'docStorageGet', 'GET', 'GET', '/api/docs/v1/storage'],
+  ['docs_doc_template_list', 'docTemplateList', 'GET', 'GET', '/api/docs/v1/templates'],
+  ['docs_doc_job_retry', 'docJobRetry', 'POST', 'POST', '/api/docs/v1/jobs/{job_id}/retry'],
+  ['docs_doc_export_create', 'docExportCreate', 'POST', 'POST', '/api/docs/v1/resources/{resource_id}/exports'],
+  ['docs_doc_file_version_create', 'docFileVersionCreate', 'POST', 'POST', '/api/docs/v1/resources/{resource_id}/file-versions'],
+  ['docs_doc_file_version_restore', 'docFileVersionRestore', 'POST', 'POST', '/api/docs/v1/resources/{resource_id}/file-versions/{binding_id}/restore'],
+  ['docs_doc_file_bind', 'docFileBind', 'POST', 'POST', '/api/docs/v1/resources/{resource_id}/files'],
+  ['docs_doc_import_create', 'docImportCreate', 'POST', 'POST', '/api/docs/v1/resources/{resource_id}/imports'],
+  ['docs_doc_template_create', 'docTemplateCreate', 'POST', 'POST', '/api/docs/v1/resources/{resource_id}/templates'],
+  ['docs_doc_template_use', 'docTemplateUse', 'POST', 'POST', '/api/docs/v1/templates/{template_id}/use'],
+  ['docs_doc_notification_read', 'docNotificationRead', 'POST', 'PUT', '/api/docs/v1/notifications/{notification_id}/read'],
 ] as const
-export const docsExportBinding={ uuid:'a37ede5b-3600-5168-9279-ec90a4305cbf', operationId:'docExportDownload', method:'GET', fields:['job_id'] } as const
+export const docsExportBinding={ uuid:'docs_doc_export_download', operationId:'docExportDownload', method:'GET', fields:['job_id'] } as const
 function registered(e:Entry) {
  return e.module==='docs'&&e.path==='/api/lark/'+e.uuid&&e.auth==='session'
     &&!e.routing&&!e.staffPolicy&&!e.servicePolicy&&!e.accountContext

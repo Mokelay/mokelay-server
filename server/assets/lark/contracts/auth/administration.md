@@ -1,6 +1,6 @@
 # Auth administration
 
-The v25 JSON release binds `ADMIN_EFFECTIVE_POLICY`, `ADMIN_RECOVERY_ADMINS`, `ADMIN_RECOVERY_ADMIN_REGISTER` and `ADMIN_ACCOUNT_RESTRICT` to their fixed operation UUIDs. Actual query/body placement and callable examples are generated in the Auth OpenAPI and `dsl-calls.sh`; source operation identities remain unchanged.
+The release manifest binds `ADMIN_EFFECTIVE_POLICY`, `ADMIN_RECOVERY_ADMINS`, `ADMIN_RECOVERY_ADMIN_REGISTER` and `ADMIN_ACCOUNT_RESTRICT` to their corresponding DSL filenames. Actual query/body placement and callable examples are generated in the Auth OpenAPI and `dsl-calls.sh`; source operation identities remain unchanged.
 
 Read commands require a current `admin_mfa` session, current administrator assignment, and the requested permission within the same role's scope. Permission/scope intersections are unioned only after each role is evaluated. Explicit exclusions take precedence inside each scope. Recovery list visibility is checked per account; an empty list still requires an active permission assignment. Final effective rules reuse the login resolver and may contain an empty method intersection. Matched version identifiers are public UUIDs, never binding/internal IDs.
 

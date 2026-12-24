@@ -11,7 +11,7 @@ import { messengerM1ErrorMap } from '../helpers/messenger-m1-release'
 import { realtimeFixture, type RealtimeTestActor as Actor } from '../helpers/messenger-realtime-fixture'
 import { auditedFetch,assertLarkApiData,recordLarkEvidence } from '../helpers/lark-evidence'
 
-const ids={Preview:'a50af899-8a3d-5c2a-bbef-f66ed531509a',Apply:'9bf29b9b-0199-528c-bb27-ef9e5023abd4',Run:'14eb34d8-cc65-5da3-878b-a74524cfb338'}
+const ids={Preview:'messenger_retention_preview',Apply:'messenger_retention_apply',Run:'messenger_retention_run'}
 const path=(name:keyof typeof ids)=>'/api/lark/'+ids[name]
 const names=['Preview','Apply','Run'] as const
 async function candidate(){

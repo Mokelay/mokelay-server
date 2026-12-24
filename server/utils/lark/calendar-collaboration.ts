@@ -8,21 +8,21 @@ export const calendarEventBinding='calendar.events.ingest'
 export const calendarBookingBinding='calendar.booking.roll_forward'
 export const calendarReminderBinding='calendar.reminder.dispatch'
 const entries=[
-  ['60010672-0e24-57b1-b187-187fd17acc83','attachmentRemove','POST','DELETE','/api/calendar/v1/attachments/{attachment_id}'],
-  ['d2396197-efcf-5335-92d3-de52b4c94f24','subscriptionDelete','POST','DELETE','/api/calendar/v1/subscriptions/{subscription_id}'],
-  ['3070572c-6663-5120-a6e2-c9c0c8a0afab','attachmentGet','GET','GET','/api/calendar/v1/attachments/{attachment_id}'],
-  ['aaefafbd-da50-590e-ba66-af8e51ce9171','cardResolve','GET','GET','/api/calendar/v1/cards/{resource_id}'],
-  ['437eb2f0-c4ce-5a41-9ad0-28ae5526acf0','notificationList','GET','GET','/api/calendar/v1/notifications'],
-  ['6d6a7d10-36d3-5f24-9d15-c2f64c6616bc','subscriptionList','GET','GET','/api/calendar/v1/subscriptions'],
-  ['06801b31-06ef-5382-9999-057f745b29f4','subscriptionUpdate','POST','PATCH','/api/calendar/v1/subscriptions/{subscription_id}'],
-  ['2e8b3f87-3f00-5272-846a-bab159c4351e','cardDispatch','POST','POST','/api/calendar/v1/cards'],
-  ['dd325574-c459-5328-aa2b-be6b96767a4c','deliveryRetry','POST','POST','/api/calendar/v1/deliveries/{delivery_id}/retry'],
-  ['033c3f3d-3b92-5305-809b-63941b018cbe','attachmentBind','POST','POST','/api/calendar/v1/events/{event_id}/attachments'],
-  ['88fe3014-129a-5517-8b28-93a3d7208055','serviceEventIngest','POST','POST','/api/calendar/v1/internal/events'],
-  ['5480c687-332a-53bc-89f8-3ffc9ec903a3','reminderDispatch','POST','POST','/api/calendar/v1/internal/reminders/dispatch'],
-  ['d7b3f5d8-37df-5dcd-a538-c262ed47eac1','subscriptionCreate','POST','POST','/api/calendar/v1/subscriptions'],
-  ['6dff79c0-d870-5de2-96a5-5f1701774af4','notificationSeen','POST','PUT','/api/calendar/v1/notifications/{notification_id}/seen'],
-  ['c6bf931e-cdd2-5d33-9d04-e01ba98a58de','reminderSave','POST','PUT','/api/calendar/v1/occurrences/{occurrence_id}/reminders'],
+  ['calendar_attachment_remove','attachmentRemove','POST','DELETE','/api/calendar/v1/attachments/{attachment_id}'],
+  ['calendar_subscription_delete','subscriptionDelete','POST','DELETE','/api/calendar/v1/subscriptions/{subscription_id}'],
+  ['calendar_attachment_get','attachmentGet','GET','GET','/api/calendar/v1/attachments/{attachment_id}'],
+  ['calendar_card_resolve','cardResolve','GET','GET','/api/calendar/v1/cards/{resource_id}'],
+  ['calendar_notification_list','notificationList','GET','GET','/api/calendar/v1/notifications'],
+  ['calendar_subscription_list','subscriptionList','GET','GET','/api/calendar/v1/subscriptions'],
+  ['calendar_subscription_update','subscriptionUpdate','POST','PATCH','/api/calendar/v1/subscriptions/{subscription_id}'],
+  ['calendar_card_dispatch','cardDispatch','POST','POST','/api/calendar/v1/cards'],
+  ['calendar_delivery_retry','deliveryRetry','POST','POST','/api/calendar/v1/deliveries/{delivery_id}/retry'],
+  ['calendar_attachment_bind','attachmentBind','POST','POST','/api/calendar/v1/events/{event_id}/attachments'],
+  ['calendar_service_event_ingest','serviceEventIngest','POST','POST','/api/calendar/v1/internal/events'],
+  ['calendar_reminder_dispatch','reminderDispatch','POST','POST','/api/calendar/v1/internal/reminders/dispatch'],
+  ['calendar_subscription_create','subscriptionCreate','POST','POST','/api/calendar/v1/subscriptions'],
+  ['calendar_notification_seen','notificationSeen','POST','PUT','/api/calendar/v1/notifications/{notification_id}/seen'],
+  ['calendar_reminder_save','reminderSave','POST','PUT','/api/calendar/v1/occurrences/{occurrence_id}/reminders'],
 ] as const
 function registered(entry:Entry) {
  return entry.module==='calendar'&&entry.transport==='json'&&entry.path==='/api/lark/'+entry.uuid

@@ -14,7 +14,7 @@ import { startServiceListener, closeServiceListener } from '../../server/utils/s
 import { createLarkMysqlTestDatabase } from '../helpers/lark-mysql'
 import { larkCandidateRelease } from '../helpers/lark-candidate-release'
 import { recordLarkEvidence, assertLarkApiData } from '../helpers/lark-evidence'
-const uuid='a592492e-8091-53c0-b01a-8b7becd693ae',path='/api/lark/'+uuid,env:Record<string,string|undefined>={},servers:Server[]=[]
+const uuid='messenger_media_result',path='/api/lark/'+uuid,env:Record<string,string|undefined>={},servers:Server[]=[]
 const blobs=new Map<string,{bytes:Buffer,version:string}>(),reports=new Map<string,any>(),events:any[]=[],calls:any[]=[]
 const digest=(b:Buffer|string)=>createHash('sha256').update(b).digest('hex')
 const contract=JSON.parse(await readFile(resolve('server/assets/lark/contracts/messenger/media-result.json'),'utf8'))

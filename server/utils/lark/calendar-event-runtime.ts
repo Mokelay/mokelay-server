@@ -4,21 +4,21 @@ import type { CapabilityPolicy,ExecutionContext } from 'mokelay-server-core/util
 import { calendarBookingBinding } from './calendar-collaboration'
 
 const entries=[
-  ['6e6a8664-888f-544e-bf6c-e80526a51594','bookingRelease','POST','DELETE','/api/calendar/v1/occurrences/{occurrence_id}/booking'],
-  ['f19ed0de-bfe3-522d-bcb0-56f3d2cf764c','eventSearch','GET','GET','/api/calendar/v1/events/search'],
-  ['bbdcea43-9a12-5a5f-9df4-9fdea75b9c07','eventGet','GET','GET','/api/calendar/v1/events/{event_id}'],
-  ['2b6bd23f-58e5-59d5-899e-0530ea0372cc','bookingWindowGet','GET','GET','/api/calendar/v1/events/{event_id}/bookings'],
-  ['7059bc05-16d3-52d5-a892-695848acb7ec','occurrenceList','GET','GET','/api/calendar/v1/occurrences'],
-  ['0a0f9d15-cf12-541c-881b-0323477f310b','eventUpdate','POST','PATCH','/api/calendar/v1/events/{event_id}'],
-  ['2f9f4c4f-4767-593f-8175-9b10f92e6c5c','changeApply','POST','POST','/api/calendar/v1/change-previews/{preview_id}/apply'],
-  ['cf87c40e-572e-5287-a0fd-a6d8858eae4c','eventCreate','POST','POST','/api/calendar/v1/events'],
-  ['f50eebcc-d955-53e8-8c9f-a31ac6aae927','eventCancel','POST','POST','/api/calendar/v1/events/{event_id}/cancel'],
-  ['91870b1e-54a0-5657-8467-e7c53e78ad1d','changePreview','POST','POST','/api/calendar/v1/events/{event_id}/change-previews'],
-  ['a3f16954-8740-5e5b-9daa-6e35c853bbbd','eventCopy','POST','POST','/api/calendar/v1/events/{event_id}/copy'],
-  ['3b9cf78c-7c6e-5667-a66b-e1ff9031fa66','eventMove','POST','POST','/api/calendar/v1/events/{event_id}/move'],
-  ['3c120d59-b167-558c-8055-e4d655b22ace','organizerTransfer','POST','POST','/api/calendar/v1/events/{event_id}/organizer'],
-  ['4bc0e94a-f209-5c67-aa37-f44fa6ba4782','bookingRollForward','POST','POST','/api/calendar/v1/internal/booking-roll-forward'],
-  ['c86886fa-637e-5f4e-b218-9c8130f973ae','bookingAttempt','POST','POST','/api/calendar/v1/occurrences/{occurrence_id}/booking'],
+  ['calendar_booking_release','bookingRelease','POST','DELETE','/api/calendar/v1/occurrences/{occurrence_id}/booking'],
+  ['calendar_event_search','eventSearch','GET','GET','/api/calendar/v1/events/search'],
+  ['calendar_event_get','eventGet','GET','GET','/api/calendar/v1/events/{event_id}'],
+  ['calendar_booking_window_get','bookingWindowGet','GET','GET','/api/calendar/v1/events/{event_id}/bookings'],
+  ['calendar_occurrence_list','occurrenceList','GET','GET','/api/calendar/v1/occurrences'],
+  ['calendar_event_update','eventUpdate','POST','PATCH','/api/calendar/v1/events/{event_id}'],
+  ['calendar_change_apply','changeApply','POST','POST','/api/calendar/v1/change-previews/{preview_id}/apply'],
+  ['calendar_event_create','eventCreate','POST','POST','/api/calendar/v1/events'],
+  ['calendar_event_cancel','eventCancel','POST','POST','/api/calendar/v1/events/{event_id}/cancel'],
+  ['calendar_change_preview','changePreview','POST','POST','/api/calendar/v1/events/{event_id}/change-previews'],
+  ['calendar_event_copy','eventCopy','POST','POST','/api/calendar/v1/events/{event_id}/copy'],
+  ['calendar_event_move','eventMove','POST','POST','/api/calendar/v1/events/{event_id}/move'],
+  ['calendar_organizer_transfer','organizerTransfer','POST','POST','/api/calendar/v1/events/{event_id}/organizer'],
+  ['calendar_booking_roll_forward','bookingRollForward','POST','POST','/api/calendar/v1/internal/booking-roll-forward'],
+  ['calendar_booking_attempt','bookingAttempt','POST','POST','/api/calendar/v1/occurrences/{occurrence_id}/booking'],
 ] as const
 
 type Entry=ApplicationRelease['http'][number]

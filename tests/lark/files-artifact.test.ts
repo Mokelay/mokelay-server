@@ -16,7 +16,7 @@ import { singleByteRange } from '../../server/utils/binary-transport'
 // Runs only after the release/docs and .output are built together. No source
 // override, candidate manifest, runtime capability overlay or in-process host.
 const docs=resolve(process.env.LARK_SPEC_ROOT??'../../../mokelay-lark-workspace','design/platform/api')
-const ids={fileUploadCreate:'6c7a3490-674d-523a-b663-8c7018975f4d',fileUploadGet:'7ff8a983-d378-5a2d-b2fc-5bef787d71b4',fileUploadContent:'2a348009-3c1e-5526-b1ec-28e4133000b8',fileUploadComplete:'36b25453-0eb8-5438-8fc0-2e5b6457696c',fileUploadCancel:'6f1f3208-d94d-564a-83d4-d36ebc3f7e61',fileObjectGet:'01f4f406-30d2-5603-bd36-0b8847684583',fileObjectContent:'1889a3c5-83e8-52a6-abea-48022886a100',fileScanResult:'ea85e747-2318-53b5-a7f1-f4e710238bb8'}
+const ids={fileUploadCreate:'files_upload_create',fileUploadGet:'files_upload_get',fileUploadContent:'files_upload_content',fileUploadComplete:'files_upload_complete',fileUploadCancel:'files_upload_cancel',fileObjectGet:'files_object_get',fileObjectContent:'files_object_content',fileScanResult:'files_scan_result'}
 type Operation=keyof typeof ids
 const methods:Record<Operation,string>={fileUploadCreate:'POST',fileUploadGet:'GET',fileUploadContent:'PUT',fileUploadComplete:'POST',fileUploadCancel:'POST',fileObjectGet:'GET',fileObjectContent:'GET',fileScanResult:'POST'}
 const bytes=Buffer.from('Packaged Files\0真实字节😀\n'),hash=createHash('sha256').update(bytes).digest('hex'),csrf=randomBytes(32),token='controlled-packaged-scanner-token'

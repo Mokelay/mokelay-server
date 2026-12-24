@@ -1,7 +1,7 @@
 """Rebuild the Auth/Messenger realtime fragments and transport schemas.
 
-The Git JSON files are consumed directly by the release loader. Never generate
-HTTP identifiers from file names or paths.
+The Git JSON files are consumed directly by the release loader. HTTP identifiers
+match the endpoint filename without its .json extension.
 """
 import json
 from pathlib import Path
@@ -11,7 +11,7 @@ from messenger_dsl import (ROOT, F, DB, TX, ROOT_TX, UUID, ID, save, original, o
 
 PROTOCOL = 'mokelay.messenger.v1.json'
 PATH = '/api/messenger/v1/realtime'
-API_ID = 'b8ac8a12-c8ed-5f3e-9a1d-5229765dafd1'
+API_ID = 'messenger_realtime_ticket'
 
 
 session = original('auth__require_session')['resultSchema']
@@ -218,7 +218,7 @@ api = dict(schemaVersion=2,module='messenger',uuid=API_ID,alias='realtimeTicket'
            resultSchema=connection,blocks=graph([call('issue','messenger__realtime_ticket',
              device_id=t('request.body.device_id'),idempotency_key=t('request.header["Idempotency-Key"]'))]),
            response=result('issue'))
-save(ROOT / 'apis/messenger_realtime_ticket.json', api)
+save(ROOT / 'apis' / (API_ID + '.json'), api)
 for name,schema in [('realtime_ticket.request',api['inputSchema']),('realtime_ticket.response',connection),
                     ('realtime_principal',binding)]:
     save(ROOT / 'contracts/messenger' / (name+'.json'),schema)

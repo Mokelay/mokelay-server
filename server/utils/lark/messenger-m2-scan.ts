@@ -1,6 +1,6 @@
 import type { ApplicationRelease } from 'mokelay-server-core/utils/application-release'
 
-const uuid = '0649191a-9339-57b2-a3d9-0425cb5271bf'
+const uuid = 'messenger_scan_result'
 /** Only the registered Files scanner may submit this Messenger upload projection. */
 export function isMessengerScanEntry(entry: ApplicationRelease['http'][number]): boolean {
   return entry.module === 'messenger' && entry.auth === 'service' && entry.servicePolicy === 'files.scan.result'

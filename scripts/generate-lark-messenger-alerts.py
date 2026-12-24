@@ -164,12 +164,9 @@ cid = b('facts.result.conversation.id')
 actor = b('facts.result.actor.id')
 epoch = b('facts.result.actor.membership_version')
 
-ids = {
-    "mentionList": "b80b6c9e-d990-5c64-86d1-88f45dc7507d",
-    "notificationList": "0af188c2-7171-5b38-9007-dc60cdea6ada",
-    "urgentCreate": "04837857-5146-59c5-920b-ff286b3427d2",
-    "urgentAck": "38d25a9c-52de-5694-b519-d3cb623d1024"
-}
+endpoint_operations = (
+    'mentionList', 'notificationList', 'urgentCreate', 'urgentAck',
+)
 timestamp = dict(type='string', format='date-time')
 urgent = obj(dict(id=uuid, message_id=uuid, recipient_id=uuid, last_sent_at=timestamp, acknowledged_at=timestamp),
              ['id', 'message_id', 'recipient_id', 'last_sent_at'])
@@ -180,8 +177,9 @@ cursor = dict(type=['string', 'null'], minLength=1, maxLength=4096)
 limit = dict(type='integer', minimum=1, maximum=100)
 page = obj(dict(items=dict(type='array', items=alert, maxItems=100), next_cursor=cursor))
 commands = {}
-for operation, uid in ids.items():
+for operation in endpoint_operations:
     name = ''.join('_' + c.lower() if c.isupper() else c for c in operation)
+    uid = 'messenger_' + name
     listing = operation.endswith('List')
     header = {} if listing else {'Idempotency-Key': key}
     create_request = obj(dict(message_id=uuid, recipient_ids=dict(type='array', items=uuid, minItems=1, maxItems=20, uniqueItems=True)))
@@ -206,7 +204,7 @@ for operation, uid in ids.items():
     endpoint = dict(schemaVersion=2, module='messenger', uuid=uid, alias=operation, method='GET' if listing else 'POST',
                     request=request, inputSchema=inputs, resultSchema=result, blocks=graph([call('command', name, params)]),
                     response=b('command.result.items' if many else 'command.result'))
-    save(assets / 'apis' / ('messenger_' + name + '.json'), endpoint)
+    save(assets / 'apis' / (uid + '.json'), endpoint)
     contract(name.replace('_', '-') + '.request', inputs)
     contract(name.replace('_', '-') + '.response', result)
 

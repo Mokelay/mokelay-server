@@ -164,10 +164,12 @@ cid = b('facts.result.conversation.id')
 actor = b('facts.result.actor.id')
 epoch = b('facts.result.actor.membership_version')
 
-ids = {'memberRemove': 'c7076e75-2706-5084-aad8-a5954b7353c7', 'memberList': '7b1ac68c-e96a-52dc-b38d-73dbd406344d', 'memberRoleUpdate': 'cba69a7d-203d-5e36-b04b-9c4c31860bad', 'groupDissolve': '2b662e76-fba9-59e2-a0ae-0a58302de15c', 'groupLeave': '63dcc8c1-d531-5dd8-b881-b7efb24b4ba5', 'ownerTransfer': '25b986c8-7bd5-5ba3-9aa1-7a23124e8e64'}
-
-ids.update({"groupSettingsGet":"f9a80936-dd4f-5de0-9a50-405336673eda","groupSettingsUpdate":"e355f03e-224d-53f9-b8a3-89c4b7810f3e","groupUpdate":"9707b291-63b7-504c-9f26-c89c8cad841d"})
-ids.update({"inviteCreate":"75652e9c-c229-5d62-8fce-05d87bffa162","inviteRevoke":"30c08713-0f4e-5ed9-9a99-e8018d4baf4b","joinApply":"8a2c7e9c-4b11-565c-8083-5be293cc0ce6","joinDecide":"fa62fd5e-c768-59ed-9358-d762399105e2"})
+endpoint_operations = (
+    'memberRemove', 'memberList', 'memberRoleUpdate', 'groupDissolve',
+    'groupLeave', 'ownerTransfer', 'groupSettingsGet', 'groupSettingsUpdate',
+    'groupUpdate', 'inviteCreate', 'inviteRevoke', 'joinApply',
+    'joinDecide',
+)
 def load(name):
     return json.loads((frags / ('messenger__' + name + '.json')).read_text())
 
@@ -192,8 +194,9 @@ join_request=obj(dict(id=uuid,state=dict(enum=['pending','joined','approved','re
 invite_token=dict(type='string',minLength=1,maxLength=1536)
 responses.update(inviteCreate=invite,inviteRevoke=mutation,joinApply=join_request,joinDecide=join_request)
 commands = {}
-for operation, uid in ids.items():
+for operation in endpoint_operations:
     name = ''.join('_' + c.lower() if c.isupper() else c for c in operation)
+    uid = 'messenger_' + name
     listing = operation in ('memberList','groupSettingsGet')
     body = dict(conversation_id=uuid)
     if operation=='memberList':
@@ -239,7 +242,7 @@ for operation, uid in ids.items():
         commands[operation]=(name,commands[operation][1],obj(dict(value=result)))
     endpoint = dict(schemaVersion=2,module='messenger',uuid=uid,alias=operation,method='GET' if listing else 'POST',
         inputSchema=inputs,resultSchema=result,request=request,blocks=graph([call('command',name,params)]),response=b('command.result.value' if operation=='inviteCreate' else 'command.result'))
-    save(assets/'apis'/('messenger_'+name+'.json'),endpoint)
+    save(assets/'apis'/(uid+'.json'),endpoint)
     contract(name.replace('_','-')+'.request',inputs)
     contract(name.replace('_','-')+'.response',result)
 
@@ -250,7 +253,7 @@ def command(operation,nodes,**kwargs):
 
 # A group's lifecycle is distinct from a participant's membership epoch. CAS
 # uses msg_participant.row_version; granting admin never resets unread state.
-op = dict(enum=[k for k in ids if k not in ('memberList','groupSettingsGet')])
+op = dict(enum=[k for k in endpoint_operations if k not in ('memberList','groupSettingsGet')])
 receipt = obj(dict(operation=op,id=uuid,version=version,resource_id=uuid),['operation','id','version'])
 saved = obj(dict(saved=dict(const=True)))
 begin_input = obj(dict(operation=op,target_key=uuid,key=key,request_hash=digest))

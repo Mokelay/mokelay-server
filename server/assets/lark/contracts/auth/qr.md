@@ -1,6 +1,6 @@
 # QR login
 
-Five new fixed UUID operations complete the existing QR status/cancel group. Business transitions and authorization are JSON Fragments. Host configuration `LARK_AUTH_QR_AUTHORIZE_URL` is a trusted HTTPS frontend URL without user information/query/fragment. Missing configuration disables creation; the frontend page is outside this backend delivery.
+Five operations named after their DSL files complete the existing QR status/cancel group. Business transitions and authorization are JSON Fragments. Host configuration `LARK_AUTH_QR_AUTHORIZE_URL` is a trusted HTTPS frontend URL without user information/query/fragment. Missing configuration disables creation; the frontend page is outside this backend delivery.
 
 The browser-bound login/admin Flow must be fresh. QR lifetime is at most 120 seconds and never exceeds the Flow. Secrets are 32 random bytes; only SHA-256 is stored. Secret payload uses the URL fragment; receipts never replay the secret. Refresh atomically cancels unconsumed predecessors.
 

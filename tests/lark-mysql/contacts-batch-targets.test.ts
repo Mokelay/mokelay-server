@@ -18,7 +18,7 @@ import {recordLarkEvidence} from '../helpers/lark-evidence'
 // JSON composition, never published APIs and never counted as directCreate or extra operations.
 // Cookie/Bearer promotion and Auth session revalidation use the actual host and
 // production capabilities. Existing groupCreate/visibilityRulePut stay unchanged.
-const ids={batch:'a0079d85-6579-599a-94c2-c5621207d59d',scalar:'a0079d85-6579-599a-94c2-c5621207d59d'}
+const ids={batch:'messenger_direct_create',scalar:'messenger_direct_create'}
 const lookup=randomBytes(32),csrf=randomBytes(32),saved:Record<string,string|undefined>={}
 const caseTenants=new Set<string>(),caseBrowsers=new Set<string>()
 let db:Awaited<ReturnType<typeof createLarkMysqlTestDatabase>>,server:Server,base:string

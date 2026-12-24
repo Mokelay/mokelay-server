@@ -1,9 +1,10 @@
 import type { ApplicationRelease } from 'mokelay-server-core/utils/application-release'
-import type { H3Event } from 'h3'
+import { setResponseHeader, type H3Event } from 'h3'
+import { larkApiOrigin, larkPublicOrigins } from './origins'
 import { prepareProtocolRequest,finishProtocolRedirect,type ProtocolRequestPolicy } from '../protocol-request'
 const policies={
- 'auth.sso.oidc':{uuid:'d4374de8-8b60-56f4-973a-24ecd1acaac7',method:'GET',encoding:'query',maxBytes:16384,fields:['code','state','error'],required:['state']},
- 'auth.sso.saml':{uuid:'e26d890f-32db-58db-bd60-0637a07578ae',method:'POST',encoding:'form',maxBytes:131072,fields:['SAMLResponse','RelayState'],required:['SAMLResponse','RelayState']},
+ 'auth.sso.oidc':{uuid:'auth_sso_oidc_callback',method:'GET',encoding:'query',maxBytes:16384,fields:['code','state','error'],required:['state']},
+ 'auth.sso.saml':{uuid:'auth_sso_saml_callback',method:'POST',encoding:'form',maxBytes:131072,fields:['SAMLResponse','RelayState'],required:['SAMLResponse','RelayState']},
 } as const
 export function larkSsoProtocolPolicy(entry:ApplicationRelease['http'][number]):ProtocolRequestPolicy {
  const policy=policies[entry.protocolPolicy as keyof typeof policies]
@@ -16,4 +17,10 @@ export async function prepareLarkSsoCallback(event:H3Event,entry:ApplicationRele
  // Incoming business cookies/selectors never promote this request to a user.
  return values
 }
-export const finishLarkSsoCallback=(event:H3Event)=>finishProtocolRedirect(event,'/auth/sso/result')
+export function finishLarkSsoCallback(event: H3Event) {
+  const path = '/auth/sso/result'
+  const destination = larkApiOrigin() ? larkPublicOrigins()[0] : undefined
+  const result = finishProtocolRedirect(event, path)
+  if (destination) setResponseHeader(event, 'Location', new URL(path, destination).href)
+  return result
+}

@@ -4,9 +4,9 @@ import { assetDigest, type ApplicationRelease } from 'mokelay-server-core/utils/
 import { messengerM1ErrorMap, messengerM1Ids } from './messenger-m1-release'
 
 const operations = {
-  announcementGet: ['24908d6c-d30c-5219-b9d6-66fe93ad545a','GET','groups/{conversation_id}/announcement'],
-  announcementUpdate: ['f426c92d-baae-5522-8409-e2b38cc2abf9','PUT','groups/{conversation_id}/announcement'],
-  memberExport: ['65ad27fb-0033-5dab-8976-c67d64994055','GET','groups/{conversation_id}/members.csv'],
+  announcementGet: ['messenger_announcement_get','GET','groups/{conversation_id}/announcement'],
+  announcementUpdate: ['messenger_announcement_update','PUT','groups/{conversation_id}/announcement'],
+  memberExport: ['messenger_member_export','GET','groups/{conversation_id}/members.csv'],
   groupCreate: [messengerM1Ids.groupCreate, 'POST', 'groups'],
 } as const
 export type BulletinOperation = keyof typeof operations

@@ -22,11 +22,11 @@ async function fixture(reset=false,intent='step_up'){
  await db`INSERT INTO feishu_admin.tenant_account_credential(tenant_id,tenant_account_id,kind,credential_key,status,verifier,enabled_at) VALUES (${a.tenant.id},${a.account.id},'password',${randomUUID()},'enabled',${verifier},now())`
  const[i]=await db`INSERT INTO feishu_admin.login_identifier(kind,issuer,normalized_hmac,ciphertext,key_ref) VALUES ('email','email:exact-local',${digest},${data},'lark.auth.identifier') RETURNING id`,[seed]=await db`INSERT INTO feishu_admin.auth_flow(browser_session_id,intent,return_path,expires_at) VALUES (${b.id},'login','/',now()+interval '5 minutes') RETURNING id`
  await db`INSERT INTO feishu_admin.tenant_account_identifier(tenant_id,tenant_account_id,identifier_id,verified_at,bound_at,verification_flow_id) VALUES (${a.tenant.id},${a.account.id},${i!.id},now(),now(),${seed!.id})`
- const headers:Record<string,string>=reset?{}:{cookie:a.cookie,'x-account-context':a.session.public_id},flow=await post(b,'/api/lark/77cd1801-6a37-5b5f-b061-3694d022632f',{intent:reset?'reset':intent,return_path:'/'},undefined,headers);expect(flow,JSON.stringify(flow)).toMatchObject({ok:true});const flowId=flow.data.flow_id
+ const headers:Record<string,string>=reset?{}:{cookie:a.cookie,'x-account-context':a.session.public_id},flow=await post(b,'/api/lark/auth_flow_create',{intent:reset?'reset':intent,return_path:'/'},undefined,headers);expect(flow,JSON.stringify(flow)).toMatchObject({ok:true});const flowId=flow.data.flow_id
  if(reset){
   await db`UPDATE feishu_admin.auth_flow SET first_factor_method='otp',first_factor_at=now(),proved_identifier_id=${i!.id},state='account_selected',next_action='COMPLETE',target_account_id=${a.account.id},target_tenant_id=${a.tenant.id} WHERE public_id=${flowId}`
   await db`INSERT INTO feishu_admin.auth_flow_account(flow_id,target_tenant_id,target_account_id,proof_method,auth_version,verified_at,expires_at) SELECT id,${a.tenant.id},${a.account.id},'otp',1,now(),now()+interval '5 minutes' FROM feishu_admin.auth_flow WHERE public_id=${flowId}`
- }else expect(await post(b,'/api/lark/f8a2a825-97e4-56e3-a5d7-418f7cfaf5d5',{flow_id:flowId,identifier:{kind:'email',value:email},password},undefined,headers)).toMatchObject({ok:true,data:{next_action:'COMPLETE'}})
+ }else expect(await post(b,'/api/lark/auth_password_verify',{flow_id:flowId,identifier:{kind:'email',value:email},password},undefined,headers)).toMatchObject({ok:true,data:{next_action:'COMPLETE'}})
  const input=reset?{operation_id:'PASSWORD_RESET',path_parameters:{},parameters:{flow_id:flowId,account_id:a.account.public_id,new_password:'A different reset password with entropy!'}}:{operation_id:'ACCOUNT_PASSWORD_CHANGE',path_parameters:{},parameters:{current_password:password,new_password:'A different new password with entropy!',expected_credential_version:1}}
  const request={flow_id:flowId,purpose:reset?'password_reset':'password_change',operation_input:input}
  return{b,a,flowId,headers,request}
@@ -34,7 +34,7 @@ async function fixture(reset=false,intent='step_up'){
 async function getFlow(b:Browser,flowId:string,query=''){const response=await fetch(service.base+readRoute+'?flow_id='+flowId+query,{headers:{cookie:b.cookie}});return{response,body:await response.json()}}
 it('LARK-AUTH-RESUME-001: reads unproved browser-owned flows without mutation, cookies or account disclosure',async()=>{
  for(const intent of ['login','register','reset']){
-  const b=await service.browser(),created=await post(b,'/api/lark/77cd1801-6a37-5b5f-b061-3694d022632f',{intent,return_path:'/auth'});expect(created.ok).toBe(true)
+  const b=await service.browser(),created=await post(b,'/api/lark/auth_flow_create',{intent,return_path:'/auth'});expect(created.ok).toBe(true)
   const before=await service.db.admin`SELECT state,next_action,row_version,expires_at FROM feishu_admin.auth_flow WHERE public_id=${created.data.flow_id}`,r=await getFlow(b,created.data.flow_id)
   expect(r.body).toMatchObject({ok:true,data:{flow_id:created.data.flow_id,intent,target_account_id:null,action_context:{recovery_batch_id:null}}});expect(r.response.headers.get('set-cookie')).toBeNull();expect(await service.db.admin`SELECT state,next_action,row_version,expires_at FROM feishu_admin.auth_flow WHERE public_id=${created.data.flow_id}`).toEqual(before)
  }
@@ -58,7 +58,7 @@ it('LARK-AUTH-RESUME-005: completed or cancelled flows remain terminal and expos
  for(const state of ['completed','cancelled']){const f=await fixture();await service.db.admin`UPDATE feishu_admin.auth_flow SET state=${state},next_action='ENTER_OTP' WHERE public_id=${f.flowId}`;const r=await getFlow(f.b,f.flowId);expect(r.body).toMatchObject({ok:true,data:{state,next_action:'ENTER_OTP'}});expect(r.response.headers.get('set-cookie')).toBeNull();expect(await service.db.admin`SELECT id FROM feishu_admin.auth_grant`).toHaveLength(0)}
 },30000)
 it('LARK-AUTH-RESUME-006: a source-bound flow can be resumed before password proof while stale source authority is rejected',async()=>{
- const f=await fixture(),created=await post(f.b,'/api/lark/77cd1801-6a37-5b5f-b061-3694d022632f',{intent:'step_up',return_path:'/auth'},undefined,f.headers);expect(created.ok).toBe(true)
+ const f=await fixture(),created=await post(f.b,'/api/lark/auth_flow_create',{intent:'step_up',return_path:'/auth'},undefined,f.headers);expect(created.ok).toBe(true)
  expect((await getFlow(f.b,created.data.flow_id)).body).toMatchObject({ok:true,data:{target_account_id:f.a.account.public_id}})
  await service.db.admin`UPDATE feishu_admin.login_session SET revoked_at=now(),revoked_reason='test' WHERE id=${f.a.session.id}`;expect((await getFlow(f.b,created.data.flow_id)).body.ok).toBe(false)
 },30000)
@@ -69,7 +69,7 @@ async function strongSource(f:Awaited<ReturnType<typeof fixture>>,admin=false){
  await db`UPDATE feishu_admin.tenant_account SET mfa_enabled=true WHERE id=${f.a.account.id}`
  if(admin){const[r]=await db`INSERT INTO feishu_admin.admin_role(tenant_id,code,name) VALUES (${f.a.tenant.id},${randomUUID()},'Grant admin') RETURNING id`;await db`INSERT INTO feishu_admin.admin_assignment(tenant_id,member_id,role_id) VALUES (${f.a.tenant.id},${f.a.member.id},${r!.id})`}
  await db`UPDATE feishu_admin.login_session SET auth_level=${admin?'admin_mfa':'mfa'},auth_method='password+totp',mfa_at=now() WHERE id=${f.a.session.id}`
- return async()=>{const bytes=Buffer.alloc(8);bytes.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)));const h=createHmac('sha1',secret).update(bytes).digest(),offset=h[19]!&15,code=((h.readUInt32BE(offset)&0x7fffffff)%1000000).toString().padStart(6,'0');const result=await post(f.b,'/api/lark/37fbcb7c-d585-5d9a-9f56-2504f92495af',{flow_id:f.flowId,method:'totp',value:code},undefined,f.headers);expect(result,JSON.stringify(result)).toMatchObject({ok:true,data:{next_action:'COMPLETE'}})}
+ return async()=>{const bytes=Buffer.alloc(8);bytes.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)));const h=createHmac('sha1',secret).update(bytes).digest(),offset=h[19]!&15,code=((h.readUInt32BE(offset)&0x7fffffff)%1000000).toString().padStart(6,'0');const result=await post(f.b,'/api/lark/auth_mfa_verify',{flow_id:f.flowId,method:'totp',value:code},undefined,f.headers);expect(result,JSON.stringify(result)).toMatchObject({ok:true,data:{next_action:'COMPLETE'}})}
 }
 
 it('LARK-AUTH-RESUME-007: resumed state follows current MFA requirements and verified factor facts instead of a persisted COMPLETE action',async()=>{

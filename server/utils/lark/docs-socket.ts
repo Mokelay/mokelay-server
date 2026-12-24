@@ -6,7 +6,7 @@ import {toMokelayErrorResponse} from 'mokelay-server-core/utils/mokelay-error'
 import {executeFragmentCommand} from 'mokelay-server-core/utils/orchestration'
 import {checkJsonContract} from 'mokelay-server-core/utils/json-contract'
 import type {MessengerHost} from './messenger-ws-commands'
-import {larkPublicOrigins} from './application'
+import {larkPublicOrigins} from './origins'
 
 export const docsPath='/api/docs/v1/realtime'
 export const docsProtocol='docs.realtime.v1'

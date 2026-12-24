@@ -80,12 +80,18 @@ async function applyRoutingMigration(plan, { connection, migration, model, secur
   fromSecuritySha256: migration.fromSecuritySha256, toSecuritySha256: migration.toSecuritySha256, maintenanceRoles: [], applied: [] }
  let acquired = false, safeToUnlock = true, roles = []
  const locked = [], created = [], grants = new Map()
+ // MySQL binds implicit VARCHAR parameter collations to the current database,
+ // even for a fully qualified routine name. Match the clean runtime installer.
+ async function createRoutine(statement) {
+  await query('USE lark_runtime')
+  try { await query(statement) } finally { await query('USE lark') }
+ }
  async function verifyProcedure(step) {
   const probe = '_mokelay_verify_' + randomBytes(8).toString('hex')
   const statement = qualified(step.sql).replace(qid(step.name) + '(', qid(probe) + '(')
   assert.notEqual(statement, qualified(step.sql))
   try {
-   await query(statement)
+   await createRoutine(statement)
    const [actual] = await query('SHOW CREATE PROCEDURE lark_runtime.' + qid(step.name)), [expected] = await query('SHOW CREATE PROCEDURE lark_runtime.' + qid(probe))
    assert.equal(actual['Create Procedure'].replace(qid(step.name), '`__probe__`'), expected['Create Procedure'].replace(qid(probe), '`__probe__`'), 'Live routing procedure drift')
   } finally { await query('DROP PROCEDURE IF EXISTS lark_runtime.' + qid(probe)) }
@@ -138,7 +144,7 @@ async function applyRoutingMigration(plan, { connection, migration, model, secur
   safeToUnlock = false
   try {
    for (const step of migration.additions) {
-    await query(qualified(step.sql)); created.push(step); await fault?.('create:' + step.name)
+    await createRoutine(qualified(step.sql)); created.push(step); await fault?.('create:' + step.name)
     await query('GRANT EXECUTE ON PROCEDURE lark_runtime.' + qid(step.name) + ' TO ?@?', [roles.find(r => r.role === 'web').user, '127.0.0.1'])
     await fault?.('grant:' + step.name); await verifyProcedure(step)
     await query('INSERT INTO _mokelay_schema_steps(step_key,statement_sha) VALUES (?,?)', [key(step), step.sha256]); report.applied.push(key(step))

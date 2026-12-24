@@ -1,10 +1,10 @@
 import type { ApplicationRelease } from 'mokelay-server-core/utils/application-release'
 
 const entries = new Map([
-  ['b80b6c9e-d990-5c64-86d1-88f45dc7507d', 'mentionList'],
-  ['0af188c2-7171-5b38-9007-dc60cdea6ada', 'notificationList'],
-  ['04837857-5146-59c5-920b-ff286b3427d2', 'urgentCreate'],
-  ['38d25a9c-52de-5694-b519-d3cb623d1024', 'urgentAck'],
+  ['messenger_mention_list', 'mentionList'],
+  ['messenger_notification_list', 'notificationList'],
+  ['messenger_urgent_create', 'urgentCreate'],
+  ['messenger_urgent_ack', 'urgentAck'],
 ])
 
 export function isMessengerAlertEntry(entry: ApplicationRelease['http'][number]): boolean {

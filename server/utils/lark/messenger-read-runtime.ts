@@ -2,15 +2,15 @@ import type { ApplicationRelease } from 'mokelay-server-core/utils/application-r
 import type { CapabilityPolicy, ExecutionContext } from 'mokelay-server-core/utils/execution-context'
 
 const entries = new Map([
-  ['1e44e649-2192-5484-9efb-116960f633f9', ['receiptsGet', 'GET']],
-  ['2d25d090-b250-5362-bf1f-3ee220b7d11d', ['messageSearch', 'GET']],
-  ['59e5a632-d889-5ea7-80ff-c0e390390190', ['messageContext', 'GET']],
-  ['dec1e682-71b1-5eb1-b7a5-2a9f66178973', ['threadList', 'GET']],
-  ['2fa2a80f-8b07-5a60-b6d5-35d42bfd99cb', ['syncSnapshot', 'GET']],
-  ['353ed4ce-01a8-5eec-97cb-515bd3508195', ['readStateGet', 'GET']],
-  ['3d13c67f-a8b3-5aed-9421-aafb62c9171e', ['readUpdate', 'POST']],
-  ['03660a1d-c0a6-56b0-b3a2-f423d9440b97', ['deliveryAck', 'POST']],
-  ['2789de12-d37e-5d87-8993-6001050c0ff2', ['syncBatch', 'POST']],
+  ['messenger_receipts_get', ['receiptsGet', 'GET']],
+  ['messenger_message_search', ['messageSearch', 'GET']],
+  ['messenger_message_context', ['messageContext', 'GET']],
+  ['messenger_thread_list', ['threadList', 'GET']],
+  ['messenger_sync_snapshot', ['syncSnapshot', 'GET']],
+  ['messenger_read_state_get', ['readStateGet', 'GET']],
+  ['messenger_read_update', ['readUpdate', 'POST']],
+  ['messenger_delivery_ack', ['deliveryAck', 'POST']],
+  ['messenger_sync_batch', ['syncBatch', 'POST']],
 ])
 
 export function isMessengerReadEntry(entry: ApplicationRelease['http'][number]): boolean {

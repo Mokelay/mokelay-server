@@ -8,7 +8,7 @@ import { auditedFetch as fetch, assertLarkApiData } from '../helpers/lark-eviden
 import { createLocalMysqlFixture } from '../helpers/lark-mysql-local'
 import { createLarkApplication } from '../../server/utils/lark/application'
 
-const uuid = '5fb67883-9e52-5682-8e2f-3aa275ec8cb1', operation = 'AUTH_BOOTSTRAP'
+const uuid = 'auth_bootstrap', operation = 'AUTH_BOOTSTRAP'
 describe('Auth bootstrap on local MySQL lark through the actual DSL HTTP handler', () => {
   let database: Awaited<ReturnType<typeof createLocalMysqlFixture>>
   let server: Server, base: string, failCredential = false

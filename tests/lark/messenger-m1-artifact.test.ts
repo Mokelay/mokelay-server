@@ -21,7 +21,7 @@ import { recordLarkEvidence,assertLarkApiData } from '../helpers/lark-evidence'
 // Source MSG-M1-016..019 retain controlled RR view, late-commit, overflow and
 // post-commit revocation counterexamples; all complete source cases remain mandatory.
 const docs=resolve(process.env.LARK_SPEC_ROOT??'../../../mokelay-lark-workspace','design/messenger/tech-doc/api')
-const messengerM1Ids={contextGet:'25e9ae27-2f3c-50e8-b4fe-b97b9cc4146f',conversationGet:'77c98922-736d-5fd0-9e61-d0cf0c78fc1c',conversationList:'1e42df4b-2e7c-51c9-ab7b-a051970324c2',memberCandidates:'c8fc9257-e590-5d88-a9cd-e25928a30203',externalCandidates:'b709ff91-0f36-59ee-bad7-358c6b8d8a97',directCreate:'a0079d85-6579-599a-94c2-c5621207d59d',groupCreate:'b57a5d4d-2962-59b8-a8d2-ed2fe94784c3'}as const
+const messengerM1Ids={contextGet:'messenger_context_get',conversationGet:'messenger_conversation_get',conversationList:'messenger_conversation_list',memberCandidates:'messenger_member_candidates',externalCandidates:'messenger_external_candidates',directCreate:'messenger_direct_create',groupCreate:'messenger_group_create'}as const
 type MessengerM1Operation=keyof typeof messengerM1Ids
 const contractNames:Record<MessengerM1Operation,string>={contextGet:'context-get',conversationGet:'conversation-get',conversationList:'conversation-list',memberCandidates:'member-candidates',externalCandidates:'external-candidates',directCreate:'direct-create',groupCreate:'group-create'}
 const lookup=randomBytes(32),csrf=randomBytes(32),cursorKey=randomBytes(32),caseTenants=new Set<string>()

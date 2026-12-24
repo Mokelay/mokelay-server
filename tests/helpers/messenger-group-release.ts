@@ -4,19 +4,19 @@ import { assetDigest, type ApplicationRelease } from 'mokelay-server-core/utils/
 import { messengerM1ErrorMap, messengerM1Ids } from './messenger-m1-release'
 
 const operations = {
-  inviteCreate: ['75652e9c-c229-5d62-8fce-05d87bffa162', 'POST', 'groups/{conversation_id}/invites'],
-  inviteRevoke: ['30c08713-0f4e-5ed9-9a99-e8018d4baf4b', 'DELETE', 'invites/{invite_id}'],
-  joinApply: ['8a2c7e9c-4b11-565c-8083-5be293cc0ce6', 'POST', 'joins'],
-  joinDecide: ['fa62fd5e-c768-59ed-9358-d762399105e2', 'POST', 'joins/{join_id}/decision'],
-  groupSettingsGet: ['f9a80936-dd4f-5de0-9a50-405336673eda', 'GET', 'groups/{conversation_id}/settings'],
-  groupSettingsUpdate: ['e355f03e-224d-53f9-b8a3-89c4b7810f3e', 'PUT', 'groups/{conversation_id}/settings'],
-  groupUpdate: ['9707b291-63b7-504c-9f26-c89c8cad841d', 'PATCH', 'groups/{conversation_id}'],
-  memberRemove: ['c7076e75-2706-5084-aad8-a5954b7353c7', 'DELETE', 'groups/{conversation_id}/members/{participant_id}'],
-  memberList: ['7b1ac68c-e96a-52dc-b38d-73dbd406344d', 'GET', 'groups/{conversation_id}/members'],
-  memberRoleUpdate: ['cba69a7d-203d-5e36-b04b-9c4c31860bad', 'PATCH', 'groups/{conversation_id}/members/{participant_id}/role'],
-  groupDissolve: ['2b662e76-fba9-59e2-a0ae-0a58302de15c', 'POST', 'groups/{conversation_id}/dissolve'],
-  groupLeave: ['63dcc8c1-d531-5dd8-b881-b7efb24b4ba5', 'POST', 'groups/{conversation_id}/leave'],
-  ownerTransfer: ['25b986c8-7bd5-5ba3-9aa1-7a23124e8e64', 'POST', 'groups/{conversation_id}/owner'],
+  inviteCreate: ['messenger_invite_create', 'POST', 'groups/{conversation_id}/invites'],
+  inviteRevoke: ['messenger_invite_revoke', 'DELETE', 'invites/{invite_id}'],
+  joinApply: ['messenger_join_apply', 'POST', 'joins'],
+  joinDecide: ['messenger_join_decide', 'POST', 'joins/{join_id}/decision'],
+  groupSettingsGet: ['messenger_group_settings_get', 'GET', 'groups/{conversation_id}/settings'],
+  groupSettingsUpdate: ['messenger_group_settings_update', 'PUT', 'groups/{conversation_id}/settings'],
+  groupUpdate: ['messenger_group_update', 'PATCH', 'groups/{conversation_id}'],
+  memberRemove: ['messenger_member_remove', 'DELETE', 'groups/{conversation_id}/members/{participant_id}'],
+  memberList: ['messenger_member_list', 'GET', 'groups/{conversation_id}/members'],
+  memberRoleUpdate: ['messenger_member_role_update', 'PATCH', 'groups/{conversation_id}/members/{participant_id}/role'],
+  groupDissolve: ['messenger_group_dissolve', 'POST', 'groups/{conversation_id}/dissolve'],
+  groupLeave: ['messenger_group_leave', 'POST', 'groups/{conversation_id}/leave'],
+  ownerTransfer: ['messenger_owner_transfer', 'POST', 'groups/{conversation_id}/owner'],
   groupCreate: [messengerM1Ids.groupCreate, 'POST', 'groups'],
 } as const
 export type GroupOperation = keyof typeof operations

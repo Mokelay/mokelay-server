@@ -106,7 +106,7 @@ afterAll(async () => {
 it('LARK-DOC-001: generated OpenAPI and curl commands match live GET, POST and JSON failure semantics', async () => {
   const directory = resolve(process.env.LARK_SPEC_ROOT ?? '../../../mokelay-lark-workspace', 'design/auth/tech-doc/api')
   const specification = await readFile(resolve(directory, 'openapi.json'), 'utf8'), commands = await readFile(resolve(directory, 'dsl-calls.sh'), 'utf8')
-  const spec = JSON.parse(specification), post = '/api/lark/40a4716c-0fef-5ad0-b1a1-29f9641e4088'
+  const spec = JSON.parse(specification), post = '/api/lark/auth_flow_cancel'
   const operation = spec.paths[post].post
   expect(operation.operationId).toBe('AUTH_FLOW_CANCEL')
   expect(operation.parameters.some((p: { in: string }) => p.in === 'path')).toBe(false)
@@ -115,14 +115,14 @@ it('LARK-DOC-001: generated OpenAPI and curl commands match live GET, POST and J
   const run = promisify(execFile), env = { ...process.env, LARK_BASE_URL: base }
   const listed = await run('sh', [resolve(directory, 'dsl-calls.sh'), 'AGREEMENTS_LIST'], { env })
   expect(JSON.parse(listed.stdout)).toEqual({ ok: true, data: { items: [], next_cursor: null } })
-  recordLarkEvidence('http', { source: 'generated-curl', operationId: 'AGREEMENTS_LIST', request: { method: 'GET', path: '/api/lark/275a2aeb-3aea-5e07-90a8-1547920fdde2' }, response: { status: 200, body: JSON.parse(listed.stdout) } })
+  recordLarkEvidence('http', { source: 'generated-curl', operationId: 'AGREEMENTS_LIST', request: { method: 'GET', path: '/api/lark/auth_agreements_list' }, response: { status: 200, body: JSON.parse(listed.stdout) } })
   const generatedBootstrap = await run('sh', [resolve(directory, 'dsl-calls.sh'), 'AUTH_BOOTSTRAP'], { env })
   const generatedBinding = JSON.parse(generatedBootstrap.stdout)
   expect(generatedBinding).toMatchObject({ ok: true, data: { csrf_token: expect.any(String) } })
   expect(generatedBinding.data.available_methods).toEqual(['phone_otp', 'email_otp', 'password', 'qr'])
-  recordLarkEvidence('http', { source: 'generated-curl', operationId: 'AUTH_BOOTSTRAP', request: { method: 'GET', path: '/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1' }, response: { status: 200, body: generatedBinding } })
+  recordLarkEvidence('http', { source: 'generated-curl', operationId: 'AUTH_BOOTSTRAP', request: { method: 'GET', path: '/api/lark/auth_bootstrap' }, response: { status: 200, body: generatedBinding } })
   recordLarkEvidence('documentation', { operationIds: ['AUTH_BOOTSTRAP', 'AGREEMENTS_LIST'], openapiSha256: createHash('sha256').update(specification).digest('hex'), callsSha256: createHash('sha256').update(commands).digest('hex') })
-  const bootstrap = await fetch(base + '/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1')
+  const bootstrap = await fetch(base + '/api/lark/auth_bootstrap')
   const binding = await bootstrap.json(), cookie = bootstrap.headers.get('set-cookie')!.split(';')[0]!
   const [browser] = await db.admin`SELECT id FROM feishu_admin.browser_session ORDER BY id DESC LIMIT 1`
   const [flow] = await db.admin`INSERT INTO feishu_admin.auth_flow(browser_session_id,intent,return_path,expires_at)
@@ -147,7 +147,7 @@ it('LARK-DOC-001: generated OpenAPI and curl commands match live GET, POST and J
 
 it('LARK-DOC-002: generated Auth flow, QR query and account mutation commands execute against packaged Web', async () => {
   const directory = resolve(process.env.LARK_SPEC_ROOT ?? '../../../mokelay-lark-workspace', 'design/auth/tech-doc/api')
-  const run = promisify(execFile), bootstrap = await fetch(base + '/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1')
+  const run = promisify(execFile), bootstrap = await fetch(base + '/api/lark/auth_bootstrap')
   const binding = await bootstrap.json(), cookie = bootstrap.headers.get('set-cookie')!.split(';')[0]!
   const env = { ...process.env, LARK_BASE_URL: base, LARK_BROWSER_COOKIE: cookie, LARK_CSRF_TOKEN: binding.data.csrf_token, LARK_ORIGIN: base }
   async function command(name: string, path: string, extra: Record<string,string>, method = 'POST') {
@@ -156,12 +156,12 @@ it('LARK-DOC-002: generated Auth flow, QR query and account mutation commands ex
     recordLarkEvidence('http', { source: 'generated-curl', operationId: name, request: { method, path }, response: { status: 200, body } })
     return body.data
   }
-  const flow = await command('AUTH_FLOW_CREATE', '/api/lark/77cd1801-6a37-5b5f-b061-3694d022632f', { LARK_REQUEST_JSON: JSON.stringify({ intent:'login',return_path:'/docs' }), LARK_IDEMPOTENCY_KEY:randomUUID() })
+  const flow = await command('AUTH_FLOW_CREATE', '/api/lark/auth_flow_create', { LARK_REQUEST_JSON: JSON.stringify({ intent:'login',return_path:'/docs' }), LARK_IDEMPOTENCY_KEY:randomUUID() })
   const [row] = await db.admin`SELECT id,browser_session_id FROM feishu_admin.auth_flow WHERE public_id=${flow.flow_id}`
   const [qr] = await db.admin`INSERT INTO feishu_admin.qr_login_challenge(flow_id,scan_secret_hash,expires_at) VALUES (${row!.id},${randomUUID()},now()+interval '2 minutes') RETURNING public_id`
-  const state = await command('QR_STATUS', '/api/lark/87ad4666-38ea-5b4f-a3c1-214520ccba50', { LARK_QUERY_CHALLENGE_ID: qr!.public_id }, 'GET')
+  const state = await command('QR_STATUS', '/api/lark/auth_qr_status', { LARK_QUERY_CHALLENGE_ID: qr!.public_id }, 'GET')
   expect(state.status).toBe('issued')
-  await command('QR_CANCEL','/api/lark/3876a649-d58a-580b-91b4-e9edf90c7bae',{LARK_REQUEST_JSON:JSON.stringify({challenge_id:qr!.public_id}),LARK_IDEMPOTENCY_KEY:randomUUID()})
+  await command('QR_CANCEL','/api/lark/auth_qr_cancel',{LARK_REQUEST_JSON:JSON.stringify({challenge_id:qr!.public_id}),LARK_IDEMPOTENCY_KEY:randomUUID()})
   const [tenant] = await db.admin`INSERT INTO feishu_admin.tenant(code,name) VALUES (${randomUUID()},'packaged auth') RETURNING id`
   const [member] = await db.admin`INSERT INTO feishu_admin.member(tenant_id,public_id,display_name,account_status) VALUES (${tenant!.id},${randomUUID()},'member','active') RETURNING id`
   const [account] = await db.admin`INSERT INTO feishu_admin.tenant_account(tenant_id,member_id,status) VALUES (${tenant!.id},${member!.id},'active') RETURNING id`
@@ -169,15 +169,15 @@ it('LARK-DOC-002: generated Auth flow, QR query and account mutation commands ex
   const secret = randomBytes(32).toString('base64url')
   const [session] = await db.admin`INSERT INTO feishu_admin.login_session(tenant_id,member_id,tenant_account_id,browser_session_id,token_hash,auth_method,expires_at,token_family_id,auth_version,auth_level,auth_time,absolute_expires_at,idle_expires_at)
     VALUES (${tenant!.id},${member!.id},${account!.id},${row!.browser_session_id},${createHash('sha256').update(secret).digest('hex')},'password',now()+interval '1 hour',${randomUUID()},1,'single',now(),now()+interval '1 day',now()+interval '1 hour') RETURNING public_id`
-  await command('NOTIFICATION_PREFERENCES','/api/lark/4f599fd3-9759-5389-a8cc-933fd973e07f',{LARK_ACCOUNT_COOKIE:`__Host-auth_${session!.public_id}=${secret}`,LARK_X_ACCOUNT_CONTEXT:session!.public_id,LARK_REQUEST_JSON:JSON.stringify({marketing_enabled:false,expected_version:1}),LARK_IDEMPOTENCY_KEY:randomUUID()})
+  await command('NOTIFICATION_PREFERENCES','/api/lark/auth_notification_preferences',{LARK_ACCOUNT_COOKIE:`__Host-auth_${session!.public_id}=${secret}`,LARK_X_ACCOUNT_CONTEXT:session!.public_id,LARK_REQUEST_JSON:JSON.stringify({marketing_enabled:false,expected_version:1}),LARK_IDEMPOTENCY_KEY:randomUUID()})
   const spec = JSON.parse(await readFile(resolve(directory,'openapi.json'),'utf8'))
-  expect(spec.paths['/api/lark/87ad4666-38ea-5b4f-a3c1-214520ccba50'].get.parameters).toContainEqual(expect.objectContaining({name:'challenge_id',in:'query',required:true}))
+  expect(spec.paths['/api/lark/auth_qr_status'].get.parameters).toContainEqual(expect.objectContaining({name:'challenge_id',in:'query',required:true}))
   recordLarkEvidence('documentation',{operationIds:['AUTH_FLOW_CREATE','QR_STATUS','QR_CANCEL','NOTIFICATION_PREFERENCES'],openapiSha256:createHash('sha256').update(await readFile(resolve(directory,'openapi.json'))).digest('hex'),callsSha256:createHash('sha256').update(await readFile(resolve(directory,'dsl-calls.sh'))).digest('hex')})
 })
 
 it('LARK-DOC-003: generated agreement confirmation command preserves body migration and real evidence', async () => {
   const directory = resolve(process.env.LARK_SPEC_ROOT ?? '../../../mokelay-lark-workspace', 'design/auth/tech-doc/api')
-  const run = promisify(execFile), bootstrap = await fetch(base + '/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1')
+  const run = promisify(execFile), bootstrap = await fetch(base + '/api/lark/auth_bootstrap')
   const binding = await bootstrap.json(), cookie = bootstrap.headers.get('set-cookie')!.split(';')[0]!
   const env = { ...process.env, LARK_BASE_URL: base, LARK_BROWSER_COOKIE: cookie, LARK_CSRF_TOKEN: binding.data.csrf_token, LARK_ORIGIN: base }
   const created = await run('sh', [resolve(directory, 'dsl-calls.sh'), 'AUTH_FLOW_CREATE'], { env: { ...env, LARK_IDEMPOTENCY_KEY: randomUUID(), LARK_REQUEST_JSON: JSON.stringify({ intent: 'register', return_path: '/' }) } })
@@ -187,7 +187,7 @@ it('LARK-DOC-003: generated agreement confirmation command preserves body migrat
   const output = await run('sh', [resolve(directory, 'dsl-calls.sh'), 'AGREEMENT_CONSENT'], { env: { ...env, LARK_IDEMPOTENCY_KEY: randomUUID(), LARK_REQUEST_JSON: JSON.stringify(body) } })
   const result = JSON.parse(output.stdout); expect(result).toMatchObject({ ok: true, data: { consent_ids: [expect.any(String)] } })
   expect(await db.admin`SELECT public_id FROM feishu_admin.auth_consent WHERE public_id=${result.data.consent_ids[0]}`).toHaveLength(1)
-  const path = '/api/lark/901ffddd-3ef1-5d55-8ebb-422a3029d393', spec = JSON.parse(await readFile(resolve(directory, 'openapi.json'), 'utf8'))
+  const path = '/api/lark/auth_agreement_consent', spec = JSON.parse(await readFile(resolve(directory, 'openapi.json'), 'utf8'))
   expect(spec.paths[path].post.requestBody.content['application/json'].schema.required).toContain('flow_id')
   recordLarkEvidence('http', { source: 'generated-curl', operationId: 'AGREEMENT_CONSENT', request: { method: 'POST', path, body }, response: { status: 200, body: result } })
   recordLarkEvidence('documentation', { operationIds: ['AGREEMENT_CONSENT'], openapiSha256: createHash('sha256').update(await readFile(resolve(directory, 'openapi.json'))).digest('hex'), callsSha256: createHash('sha256').update(await readFile(resolve(directory, 'dsl-calls.sh'))).digest('hex') })
@@ -204,7 +204,7 @@ it('LARK-DOC-004: generated OTP commands run through packaged Web and Worker to 
     res.writeHead(202, { 'content-type': 'application/json' }); res.end(JSON.stringify({ accepted: true, message_id: 'artifact-delivery-' + payload.event_key }))
   })
   await new Promise<void>(done => provider.listen(0, '127.0.0.1', done))
-  const bootstrap = await fetch(base + '/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1'), binding = await bootstrap.json(), cookie = bootstrap.headers.get('set-cookie')!.split(';')[0]!
+  const bootstrap = await fetch(base + '/api/lark/auth_bootstrap'), binding = await bootstrap.json(), cookie = bootstrap.headers.get('set-cookie')!.split(';')[0]!
   const env = { ...process.env, LARK_BASE_URL: base, LARK_BROWSER_COOKIE: cookie, LARK_CSRF_TOKEN: binding.data.csrf_token, LARK_ORIGIN: base }
   async function command(name: string, path: string, extra: Record<string,string>, method = 'POST') {
     const response = await run('sh', [resolve(directory, 'dsl-calls.sh'), name], { env: { ...env, ...extra } }), body = JSON.parse(response.stdout)
@@ -212,8 +212,8 @@ it('LARK-DOC-004: generated OTP commands run through packaged Web and Worker to 
   }
   let worker: ChildProcess | undefined
   try {
-    const flow = await command('AUTH_FLOW_CREATE', '/api/lark/77cd1801-6a37-5b5f-b061-3694d022632f', { LARK_REQUEST_JSON: JSON.stringify({ intent: 'login', return_path: '/' }), LARK_IDEMPOTENCY_KEY: randomUUID() })
-    const sent = await command('AUTH_OTP_SEND', '/api/lark/0efd61e6-cc56-5985-a2fe-e227995d2404', { LARK_REQUEST_JSON: JSON.stringify({ flow_id: flow.flow_id, identifier: { kind: 'email', value: 'Artifact@example.test' }, purpose: 'login' }), LARK_IDEMPOTENCY_KEY: randomUUID() })
+    const flow = await command('AUTH_FLOW_CREATE', '/api/lark/auth_flow_create', { LARK_REQUEST_JSON: JSON.stringify({ intent: 'login', return_path: '/' }), LARK_IDEMPOTENCY_KEY: randomUUID() })
+    const sent = await command('AUTH_OTP_SEND', '/api/lark/auth_otp_send', { LARK_REQUEST_JSON: JSON.stringify({ flow_id: flow.flow_id, identifier: { kind: 'email', value: 'Artifact@example.test' }, purpose: 'login' }), LARK_IDEMPOTENCY_KEY: randomUUID() })
     expect(sent.status).toBe('pending'); expect(deliveries).toBe(0)
     // Bind this command's durable Job before the Worker creates scheduled Jobs.
     const deliveryRows=await db.admin`SELECT d.public_id FROM feishu_admin.auth_delivery d JOIN feishu_admin.auth_challenge c ON c.id=d.challenge_id WHERE c.public_id=${sent.challenge_id}`
@@ -226,11 +226,11 @@ it('LARK-DOC-004: generated OTP commands run through packaged Web and Worker to 
     let job: Record<string, unknown> | undefined
     for (let i = 0; i < 150; i++) { expect(worker.exitCode).toBeNull(); job = (await db.admin`SELECT public_id,kind,state,attempts FROM feishu_admin.platform_job WHERE public_id=${targetJob.public_id}`)[0]; if (job?.state === 'succeeded' || job?.state === 'dead') break; await new Promise(done => setTimeout(done, 100)) }
     expect(job?.state).toBe('succeeded'); expect(deliveries).toBe(1)
-    const status = await command('AUTH_OTP_STATUS', '/api/lark/87556647-928f-52fe-a428-acca757618a1', { LARK_QUERY_FLOW_ID: flow.flow_id, LARK_QUERY_CHALLENGE_ID: sent.challenge_id }, 'GET')
+    const status = await command('AUTH_OTP_STATUS', '/api/lark/auth_otp_status', { LARK_QUERY_FLOW_ID: flow.flow_id, LARK_QUERY_CHALLENGE_ID: sent.challenge_id }, 'GET')
     expect(status).toMatchObject({ status: 'sent', sent_at: expect.any(String), masked_destination: 'A***@example.test' })
-    const proof = await command('AUTH_OTP_VERIFY', '/api/lark/e0b256de-e8ad-5681-809e-8d3cc3ae5a2b', { LARK_REQUEST_JSON: JSON.stringify({ flow_id: flow.flow_id, challenge_id: sent.challenge_id, code: otpCode }), LARK_IDEMPOTENCY_KEY: randomUUID() })
+    const proof = await command('AUTH_OTP_VERIFY', '/api/lark/auth_otp_verify', { LARK_REQUEST_JSON: JSON.stringify({ flow_id: flow.flow_id, challenge_id: sent.challenge_id, code: otpCode }), LARK_IDEMPOTENCY_KEY: randomUUID() })
     expect(proof).toMatchObject({ state: 'channel_verified', next_action: 'CREATE_OR_JOIN', target_account_id: null })
-    const accounts = await command('AUTH_ACCOUNTS', '/api/lark/d48bdd3e-6dc0-5ac0-aec3-b81e38333f84', { LARK_QUERY_FLOW_ID: flow.flow_id }, 'GET')
+    const accounts = await command('AUTH_ACCOUNTS', '/api/lark/auth_accounts', { LARK_QUERY_FLOW_ID: flow.flow_id }, 'GET')
     expect(accounts).toEqual({ accounts: [] })
     expect(job?.public_id).toBe(targetJob.public_id);expect(delivery).toBeDefined()
     await assertArtifactJobData(String(job!.public_id),'auth.delivery','AUTH_OTP_SEND',{delivery_id:delivery!.public_id})
@@ -244,10 +244,10 @@ it('LARK-DOC-004: generated OTP commands run through packaged Web and Worker to 
 
 it('LARK-DOC-005: generated password and selection commands execute Argon2id and current policy in packaged Web',async()=>{
   const directory=resolve(process.env.LARK_SPEC_ROOT??'../../../mokelay-lark-workspace','design/auth/tech-doc/api'),run=promisify(execFile)
-  const bootstrap=await fetch(base+'/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1'),binding=await bootstrap.json(),cookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
+  const bootstrap=await fetch(base+'/api/lark/auth_bootstrap'),binding=await bootstrap.json(),cookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
   const env={...process.env,LARK_BASE_URL:base,LARK_BROWSER_COOKIE:cookie,LARK_CSRF_TOKEN:binding.data.csrf_token,LARK_ORIGIN:base}
   async function command(operation:string,path:string,input:unknown){const output=await run('sh',[resolve(directory,'dsl-calls.sh'),operation],{env:{...env,LARK_IDEMPOTENCY_KEY:randomUUID(),LARK_REQUEST_JSON:JSON.stringify(input)}});const body=JSON.parse(output.stdout);expect(body,output.stdout).toMatchObject({ok:true});recordLarkEvidence('http',{source:'generated-curl',operationId:operation,request:{method:'POST',path,body:input},response:{status:200,body}});return body.data}
-  const flow=await command('AUTH_FLOW_CREATE','/api/lark/77cd1801-6a37-5b5f-b061-3694d022632f',{intent:'login',return_path:'/docs'})
+  const flow=await command('AUTH_FLOW_CREATE','/api/lark/auth_flow_create',{intent:'login',return_path:'/docs'})
   const[stored]=await db.admin`SELECT id FROM feishu_admin.auth_flow WHERE public_id=${flow.flow_id}`
   const value='artifact-password-'+randomUUID()+'@example.test',password=' Artifact 密码 with spaces ',hash=await hashPassword(password,{algorithm:'argon2id',memoryKiB:19456,iterations:2})
   const digest=createHmac('sha256',Buffer.from(artifactAuthEnv.LARK_AUTH_LOOKUP_KEY_B64!,'base64')).update('auth.identifier.v1:email:email:exact-local:'+value).digest('base64url')
@@ -260,15 +260,15 @@ it('LARK-DOC-005: generated password and selection commands execute Argon2id and
     await db.admin`INSERT INTO feishu_admin.tenant_account_identifier(tenant_id,tenant_account_id,identifier_id,verified_at,bound_at,verification_flow_id) VALUES (${t!.id},${a!.id},${identifier!.id},now(),now(),${stored!.id})`
     await db.admin`INSERT INTO feishu_admin.tenant_account_credential(tenant_id,tenant_account_id,kind,credential_key,status,verifier,enabled_at) VALUES (${t!.id},${a!.id},'password',${randomUUID()},'enabled',${hash},now())`
   }
-  const proved=await command('AUTH_PASSWORD_VERIFY','/api/lark/f8a2a825-97e4-56e3-a5d7-418f7cfaf5d5',{flow_id:flow.flow_id,identifier:{kind:'email',value},password});expect(proved.next_action).toBe('SELECT_ACCOUNT')
-  const selected=await command('AUTH_ACCOUNT_SELECT','/api/lark/0a2335cc-a256-5a4a-a492-511d6cd5ebe9',{flow_id:flow.flow_id,account_id:accounts[1]});expect(selected).toMatchObject({target_account_id:accounts[1],next_action:'COMPLETE'})
+  const proved=await command('AUTH_PASSWORD_VERIFY','/api/lark/auth_password_verify',{flow_id:flow.flow_id,identifier:{kind:'email',value},password});expect(proved.next_action).toBe('SELECT_ACCOUNT')
+  const selected=await command('AUTH_ACCOUNT_SELECT','/api/lark/auth_account_select',{flow_id:flow.flow_id,account_id:accounts[1]});expect(selected).toMatchObject({target_account_id:accounts[1],next_action:'COMPLETE'})
   expect(await db.admin`SELECT id FROM feishu_admin.login_session WHERE tenant_account_id IN (SELECT target_account_id FROM feishu_admin.auth_flow_account WHERE flow_id=${stored!.id})`).toHaveLength(0)
   recordLarkEvidence('documentation',{operationIds:['AUTH_PASSWORD_VERIFY','AUTH_ACCOUNT_SELECT'],openapiSha256:createHash('sha256').update(await readFile(resolve(directory,'openapi.json'))).digest('hex'),callsSha256:createHash('sha256').update(await readFile(resolve(directory,'dsl-calls.sh'))).digest('hex')})
 })
 
 it('LARK-DOC-006: generated MFA command consumes a vault-backed TOTP through packaged Web',async()=>{
   const directory=resolve(process.env.LARK_SPEC_ROOT??'../../../mokelay-lark-workspace','design/auth/tech-doc/api'),run=promisify(execFile)
-  const bootstrap=await fetch(base+'/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1'),binding=await bootstrap.json(),cookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
+  const bootstrap=await fetch(base+'/api/lark/auth_bootstrap'),binding=await bootstrap.json(),cookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
   const[browser]=await db.admin`SELECT id FROM feishu_admin.browser_session ORDER BY id DESC LIMIT 1`
   const[t]=await db.admin`INSERT INTO feishu_admin.tenant(code,name) VALUES (${randomUUID()},'MFA document test') RETURNING id`
   const[m]=await db.admin`INSERT INTO feishu_admin.member(tenant_id,public_id,display_name,account_status) VALUES (${t!.id},${randomUUID()},'MFA document test','active') RETURNING id`
@@ -282,9 +282,9 @@ it('LARK-DOC-006: generated MFA command consumes a vault-backed TOTP through pac
   await db.admin`INSERT INTO feishu_admin.tenant_account_credential(tenant_id,tenant_account_id,kind,credential_key,status,secret_ref,enabled_at) VALUES (${t!.id},${a!.id},'totp',${randomUUID()},'enabled',${reference},now())`
   const env={...process.env,LARK_BASE_URL:base,LARK_BROWSER_COOKIE:cookie,LARK_CSRF_TOKEN:binding.data.csrf_token,LARK_ORIGIN:base}
   async function command(operation:string,path:string,input:unknown){const output=await run('sh',[resolve(directory,'dsl-calls.sh'),operation],{env:{...env,LARK_IDEMPOTENCY_KEY:randomUUID(),LARK_REQUEST_JSON:JSON.stringify(input)}});const body=JSON.parse(output.stdout);expect(body,output.stdout).toMatchObject({ok:true});recordLarkEvidence('http',{source:'generated-curl',operationId:operation,request:{method:'POST',path,body:input},response:{status:200,body}});return body.data}
-  expect(await command('AUTH_ACCOUNT_SELECT','/api/lark/0a2335cc-a256-5a4a-a492-511d6cd5ebe9',{flow_id:f!.public_id,account_id:a!.public_id})).toMatchObject({next_action:'VERIFY_MFA'})
+  expect(await command('AUTH_ACCOUNT_SELECT','/api/lark/auth_account_select',{flow_id:f!.public_id,account_id:a!.public_id})).toMatchObject({next_action:'VERIFY_MFA'})
   const step=Math.floor(Date.now()/30000),counter=Buffer.alloc(8);counter.writeBigUInt64BE(BigInt(step));const hash=createHmac('sha1',secret).update(counter).digest(),offset=hash[19]!&15,value=((hash.readUInt32BE(offset)&0x7fffffff)%1000000).toString().padStart(6,'0')
-  expect(await command('AUTH_MFA_VERIFY','/api/lark/37fbcb7c-d585-5d9a-9f56-2504f92495af',{flow_id:f!.public_id,method:'totp',value})).toMatchObject({next_action:'COMPLETE'})
+  expect(await command('AUTH_MFA_VERIFY','/api/lark/auth_mfa_verify',{flow_id:f!.public_id,method:'totp',value})).toMatchObject({next_action:'COMPLETE'})
   expect((await db.admin`SELECT last_used_step FROM feishu_admin.tenant_account_credential WHERE tenant_account_id=${a!.id} AND kind='totp'`)[0]?.last_used_step).toBe(String(step))
   expect(await db.admin`SELECT id FROM feishu_admin.login_session WHERE tenant_account_id=${a!.id}`).toHaveLength(0)
   recordLarkEvidence('documentation',{operationId:'AUTH_MFA_VERIFY',openapiSha256:createHash('sha256').update(await readFile(resolve(directory,'openapi.json'))).digest('hex'),callsSha256:createHash('sha256').update(await readFile(resolve(directory,'dsl-calls.sh'))).digest('hex')})
@@ -292,10 +292,10 @@ it('LARK-DOC-006: generated MFA command consumes a vault-backed TOTP through pac
 
 it('LARK-DOC-007: generated initial-password command follows real OTP proof and supports later password verification',async()=>{
   const directory=resolve(process.env.LARK_SPEC_ROOT??'../../../mokelay-lark-workspace','design/auth/tech-doc/api'),run=promisify(execFile)
-  const bootstrap=await fetch(base+'/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1'),binding=await bootstrap.json(),cookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
+  const bootstrap=await fetch(base+'/api/lark/auth_bootstrap'),binding=await bootstrap.json(),cookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
   const env={...process.env,LARK_BASE_URL:base,LARK_BROWSER_COOKIE:cookie,LARK_CSRF_TOKEN:binding.data.csrf_token,LARK_ORIGIN:base}
   async function command(operation:string,path:string,input:unknown){const output=await run('sh',[resolve(directory,'dsl-calls.sh'),operation],{env:{...env,LARK_IDEMPOTENCY_KEY:randomUUID(),LARK_REQUEST_JSON:JSON.stringify(input)}});const body=JSON.parse(output.stdout);expect(body,output.stdout).toMatchObject({ok:true});recordLarkEvidence('http',{source:'generated-curl',operationId:operation,request:{method:'POST',path,body:input},response:{status:200,body}});return body.data}
-  const flow=await command('AUTH_FLOW_CREATE','/api/lark/77cd1801-6a37-5b5f-b061-3694d022632f',{intent:'login',return_path:'/'})
+  const flow=await command('AUTH_FLOW_CREATE','/api/lark/auth_flow_create',{intent:'login',return_path:'/'})
   const[f]=await db.admin`SELECT id FROM feishu_admin.auth_flow WHERE public_id=${flow.flow_id}`
   const[t]=await db.admin`INSERT INTO feishu_admin.tenant(code,name) VALUES (${randomUUID()},'Initial password document test') RETURNING id`
   const[m]=await db.admin`INSERT INTO feishu_admin.member(tenant_id,public_id,display_name,account_status) VALUES (${t!.id},${randomUUID()},'Document test','active') RETURNING id`
@@ -305,21 +305,21 @@ it('LARK-DOC-007: generated initial-password command follows real OTP proof and 
   await db.admin`INSERT INTO feishu_admin.tenant_account_identifier(tenant_id,tenant_account_id,identifier_id,verified_at,bound_at,verification_flow_id) VALUES (${t!.id},${a!.id},${i!.id},now(),now(),${f!.id})`
   const challenge=randomUUID(),code='529183',otpDigest=createHmac('sha256',Buffer.from(artifactAuthEnv.LARK_AUTH_OTP_KEY_B64!,'base64')).update(`auth.otp.v1:${challenge}:login:${code}`).digest('base64url')
   await db.admin`INSERT INTO feishu_admin.auth_challenge(public_id,flow_id,identifier_id,purpose,code_digest,key_ref,status,sent_at,resend_after,expires_at) VALUES (${challenge},${f!.id},${i!.id},'login',${otpDigest},'lark.auth.otp','sent',now(),now()+interval '60 seconds',now()+interval '5 minutes')`
-  expect(await command('AUTH_OTP_VERIFY','/api/lark/e0b256de-e8ad-5681-809e-8d3cc3ae5a2b',{flow_id:flow.flow_id,challenge_id:challenge,code})).toMatchObject({next_action:'SELECT_ACCOUNT'})
-  expect(await command('AUTH_ACCOUNT_SELECT','/api/lark/0a2335cc-a256-5a4a-a492-511d6cd5ebe9',{flow_id:flow.flow_id,account_id:a!.public_id})).toMatchObject({next_action:'SET_PASSWORD'})
+  expect(await command('AUTH_OTP_VERIFY','/api/lark/auth_otp_verify',{flow_id:flow.flow_id,challenge_id:challenge,code})).toMatchObject({next_action:'SELECT_ACCOUNT'})
+  expect(await command('AUTH_ACCOUNT_SELECT','/api/lark/auth_account_select',{flow_id:flow.flow_id,account_id:a!.public_id})).toMatchObject({next_action:'SET_PASSWORD'})
   const password='  First document password 👋  '
-  expect(await command('PASSWORD_INITIAL','/api/lark/7d9511a8-54ee-55c0-a2fd-4fab8fee3c3a',{flow_id:flow.flow_id,new_password:password})).toMatchObject({next_action:'COMPLETE'})
-  const fresh=await command('AUTH_FLOW_CREATE','/api/lark/77cd1801-6a37-5b5f-b061-3694d022632f',{intent:'login',return_path:'/'})
-  expect(await command('AUTH_PASSWORD_VERIFY','/api/lark/f8a2a825-97e4-56e3-a5d7-418f7cfaf5d5',{flow_id:fresh.flow_id,identifier:{kind:'email',value},password})).toMatchObject({next_action:'COMPLETE',target_account_id:a!.public_id})
+  expect(await command('PASSWORD_INITIAL','/api/lark/auth_password_initial',{flow_id:flow.flow_id,new_password:password})).toMatchObject({next_action:'COMPLETE'})
+  const fresh=await command('AUTH_FLOW_CREATE','/api/lark/auth_flow_create',{intent:'login',return_path:'/'})
+  expect(await command('AUTH_PASSWORD_VERIFY','/api/lark/auth_password_verify',{flow_id:fresh.flow_id,identifier:{kind:'email',value},password})).toMatchObject({next_action:'COMPLETE',target_account_id:a!.public_id})
   expect(await db.admin`SELECT id FROM feishu_admin.login_session WHERE tenant_account_id=${a!.id}`).toHaveLength(0)
   recordLarkEvidence('documentation',{operationId:'PASSWORD_INITIAL',openapiSha256:createHash('sha256').update(await readFile(resolve(directory,'openapi.json'))).digest('hex'),callsSha256:createHash('sha256').update(await readFile(resolve(directory,'dsl-calls.sh'))).digest('hex')})
 })
 
 it('LARK-DOC-008: generated enrollment commands activate codes and packaged Worker cleans cancelled vault references',async()=>{
   const directory=resolve(process.env.LARK_SPEC_ROOT??'../../../mokelay-lark-workspace','design/auth/tech-doc/api'),run=promisify(execFile)
-  const bootstrap=await fetch(base+'/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1'),binding=await bootstrap.json(),cookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
+  const bootstrap=await fetch(base+'/api/lark/auth_bootstrap'),binding=await bootstrap.json(),cookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
   const env={...process.env,LARK_BASE_URL:base,LARK_BROWSER_COOKIE:cookie,LARK_CSRF_TOKEN:binding.data.csrf_token,LARK_ORIGIN:base}
-  const paths:Record<string,string>={MFA_ENROLL_START:'2325a201-b014-52e2-8f63-375a425ecca6',MFA_ENROLL_CANCEL:'2709b5b3-e1e6-5eb6-9afa-fccff8bf7a42',MFA_ENROLL_CONFIRM:'06c2a9da-61bc-565e-b729-12759c0b55bc',MFA_FLOW_CODES_REGENERATE:'0a603c76-5af7-5185-be31-36062f6c1cd3',MFA_CODES_ACK:'3196b223-4155-5c98-8f98-fbdd33afb972'}
+  const paths:Record<string,string>={MFA_ENROLL_START:'auth_mfa_enroll_start',MFA_ENROLL_CANCEL:'auth_mfa_enroll_cancel',MFA_ENROLL_CONFIRM:'auth_mfa_enroll_confirm',MFA_FLOW_CODES_REGENERATE:'auth_mfa_flow_codes_regenerate',MFA_CODES_ACK:'auth_mfa_codes_ack'}
   async function command(operation:string,input:unknown){const output=await run('sh',[resolve(directory,'dsl-calls.sh'),operation],{env:{...env,LARK_IDEMPOTENCY_KEY:randomUUID(),LARK_REQUEST_JSON:JSON.stringify(input)}});const body=JSON.parse(output.stdout);expect(body,output.stdout).toMatchObject({ok:true});recordLarkEvidence('http',{source:'generated-curl',operationId:operation,request:{method:'POST',path:'/api/lark/'+paths[operation],body:input},response:{status:200,body}});return body.data}
   const[b]=await db.admin`SELECT id FROM feishu_admin.browser_session ORDER BY id DESC LIMIT 1`
   const[t]=await db.admin`INSERT INTO feishu_admin.tenant(code,name) VALUES (${randomUUID()},'Enrollment document test') RETURNING id`
@@ -363,7 +363,7 @@ it('LARK-DOC-008: generated enrollment commands activate codes and packaged Work
 it('LARK-DOC-009: generated session commands carry issued cookies through refresh, contexts, devices and revoke with packaged cleanup Worker',async()=>{
  const directory=resolve(process.env.LARK_SPEC_ROOT??'../../../mokelay-lark-workspace','design/auth/tech-doc/api'),spec=JSON.parse(await readFile(resolve(directory,'openapi.json'),'utf8')),run=promisify(execFile),headersDirectory=await mkdtemp(resolve(tmpdir(),'lark-cookie-headers-'))
  let ordinal=0,worker:ChildProcess|undefined
- const bootstrap=await fetch(base+'/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
+ const bootstrap=await fetch(base+'/api/lark/auth_bootstrap'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
  const env:NodeJS.ProcessEnv={...process.env,LARK_BASE_URL:base,LARK_BROWSER_COOKIE:browserCookie,LARK_CSRF_TOKEN:binding.data.csrf_token,LARK_ORIGIN:base}
  async function command(operationId:string,body?:unknown,extra:Record<string,string>={}){
   const [path,methods]=Object.entries(spec.paths).find(([,v])=>Object.values(v as object).some((o:any)=>o.operationId===operationId))! as [string,any]
@@ -412,7 +412,7 @@ it('LARK-DOC-010: generated security and grant commands change and reset passwor
  const directory=resolve(process.env.LARK_SPEC_ROOT??'../../../mokelay-lark-workspace','design/auth/tech-doc/api'),spec=JSON.parse(await readFile(resolve(directory,'openapi.json'),'utf8')),run=promisify(execFile),privateDirectory=await mkdtemp(resolve(tmpdir(),'lark-security-doc-'))
  const deliveries:any[]=[],provider=createHttpServer(async(req,res)=>{let raw='';for await(const part of req)raw+=part;const message=JSON.parse(raw);deliveries.push(message);res.writeHead(202,{'content-type':'application/json'});res.end(JSON.stringify({accepted:true,message_id:'controlled-security-'+message.event_key}))})
  await new Promise<void>(done=>provider.listen(0,'127.0.0.1',done));let worker:ChildProcess|undefined,ordinal=0
- const bootstrap=await fetch(base+'/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
+ const bootstrap=await fetch(base+'/api/lark/auth_bootstrap'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
  const env:NodeJS.ProcessEnv={...process.env,LARK_BASE_URL:base,LARK_BROWSER_COOKIE:browserCookie,LARK_CSRF_TOKEN:binding.data.csrf_token,LARK_ORIGIN:base}
  async function command(operationId:string,body?:unknown,extra:Record<string,string>={}){
   const[path,methods]=Object.entries(spec.paths).find(([,v])=>Object.values(v as object).some((o:any)=>o.operationId===operationId))! as [string,any],method=Object.keys(methods).find(k=>methods[k].operationId===operationId)!,headerFile=resolve(privateDirectory,String(++ordinal))
@@ -459,7 +459,7 @@ it('LARK-DOC-010: generated security and grant commands change and reset passwor
 it('LARK-DOC-011: generated MFA management commands rotate and acknowledge codes then disable MFA with packaged cleanup and notification Workers',async()=>{
  const directory=resolve(process.env.LARK_SPEC_ROOT??'../../../mokelay-lark-workspace','design/auth/tech-doc/api'),spec=JSON.parse(await readFile(resolve(directory,'openapi.json'),'utf8')),run=promisify(execFile),privateDirectory=await mkdtemp(resolve(tmpdir(),'lark-security-doc-'))
  let worker:ChildProcess|undefined,ordinal=0
- const bootstrap=await fetch(base+'/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
+ const bootstrap=await fetch(base+'/api/lark/auth_bootstrap'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
  const env:NodeJS.ProcessEnv={...process.env,LARK_BASE_URL:base,LARK_BROWSER_COOKIE:browserCookie,LARK_CSRF_TOKEN:binding.data.csrf_token,LARK_ORIGIN:base}
  async function command(operationId:string,body?:unknown,extra:Record<string,string>={}){
   const[path,methods]=Object.entries(spec.paths).find(([,v])=>Object.values(v as object).some((o:any)=>o.operationId===operationId))! as [string,any],method=Object.keys(methods).find(k=>methods[k].operationId===operationId)!,headerFile=resolve(privateDirectory,String(++ordinal))
@@ -506,7 +506,7 @@ it('LARK-DOC-011: generated MFA management commands rotate and acknowledge codes
 it('LARK-DOC-012: generated flow-resume query reports current proof and terminal state without creating a session',async()=>{
  const directory=resolve(process.env.LARK_SPEC_ROOT??'../../../mokelay-lark-workspace','design/auth/tech-doc/api'),spec=JSON.parse(await readFile(resolve(directory,'openapi.json'),'utf8')),run=promisify(execFile),privateDirectory=await mkdtemp(resolve(tmpdir(),'lark-security-doc-'))
  let ordinal=0
- const bootstrap=await fetch(base+'/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
+ const bootstrap=await fetch(base+'/api/lark/auth_bootstrap'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
  const env:NodeJS.ProcessEnv={...process.env,LARK_BASE_URL:base,LARK_BROWSER_COOKIE:browserCookie,LARK_CSRF_TOKEN:binding.data.csrf_token,LARK_ORIGIN:base}
  async function command(operationId:string,body?:unknown,extra:Record<string,string>={}){
   const[path,methods]=Object.entries(spec.paths).find(([,v])=>Object.values(v as object).some((o:any)=>o.operationId===operationId))! as [string,any],method=Object.keys(methods).find(k=>methods[k].operationId===operationId)!,headerFile=resolve(privateDirectory,String(++ordinal))
@@ -536,7 +536,7 @@ it('LARK-DOC-012: generated flow-resume query reports current proof and terminal
 it('LARK-DOC-013: generated binding command preserves actor proof, renews cookies and delivers old-channel notice through packaged Worker',async()=>{
  const directory=resolve(process.env.LARK_SPEC_ROOT??'../../../mokelay-lark-workspace','design/auth/tech-doc/api'),spec=JSON.parse(await readFile(resolve(directory,'openapi.json'),'utf8')),run=promisify(execFile),privateDirectory=await mkdtemp(resolve(tmpdir(),'lark-security-doc-'))
  let ordinal=0,worker:ChildProcess|undefined
- const bootstrap=await fetch(base+'/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
+ const bootstrap=await fetch(base+'/api/lark/auth_bootstrap'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
  const env:NodeJS.ProcessEnv={...process.env,LARK_BASE_URL:base,LARK_BROWSER_COOKIE:browserCookie,LARK_CSRF_TOKEN:binding.data.csrf_token,LARK_ORIGIN:base}
  async function command(operationId:string,body?:unknown,extra:Record<string,string>={}){
   const[path,methods]=Object.entries(spec.paths).find(([,v])=>Object.values(v as object).some((o:any)=>o.operationId===operationId))! as [string,any],method=Object.keys(methods).find(k=>methods[k].operationId===operationId)!,headerFile=resolve(privateDirectory,String(++ordinal))
@@ -576,7 +576,7 @@ it('LARK-DOC-013: generated binding command preserves actor proof, renews cookie
 it('LARK-DOC-014: generated administrator calls use real password and TOTP, register a verified recovery administrator and restrict only the selected account',async()=>{
  const directory=resolve(process.env.LARK_SPEC_ROOT??'../../../mokelay-lark-workspace','design/auth/tech-doc/api'),spec=JSON.parse(await readFile(resolve(directory,'openapi.json'),'utf8')),run=promisify(execFile),privateDirectory=await mkdtemp(resolve(tmpdir(),'lark-security-doc-'))
  let ordinal=0
- const bootstrap=await fetch(base+'/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
+ const bootstrap=await fetch(base+'/api/lark/auth_bootstrap'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
  const env:NodeJS.ProcessEnv={...process.env,LARK_BASE_URL:base,LARK_BROWSER_COOKIE:browserCookie,LARK_CSRF_TOKEN:binding.data.csrf_token,LARK_ORIGIN:base}
  async function command(operationId:string,body?:unknown,extra:Record<string,string>={}){
   const[path,methods]=Object.entries(spec.paths).find(([,v])=>Object.values(v as object).some((o:any)=>o.operationId===operationId))! as [string,any],method=Object.keys(methods).find(k=>methods[k].operationId===operationId)!,headerFile=resolve(privateDirectory,String(++ordinal))
@@ -619,7 +619,7 @@ it('LARK-DOC-014: generated administrator calls use real password and TOTP, regi
 it('LARK-DOC-015: generated registration calls create a tenant through packaged Web and Worker and finish password and TOTP onboarding',async()=>{
  const directory=resolve(process.env.LARK_SPEC_ROOT??'../../../mokelay-lark-workspace','design/auth/tech-doc/api'),spec=JSON.parse(await readFile(resolve(directory,'openapi.json'),'utf8')),run=promisify(execFile),privateDirectory=await mkdtemp(resolve(tmpdir(),'lark-security-doc-'))
  let ordinal=0,worker:ChildProcess|undefined
- const bootstrap=await fetch(base+'/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
+ const bootstrap=await fetch(base+'/api/lark/auth_bootstrap'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
  const env:NodeJS.ProcessEnv={...process.env,LARK_BASE_URL:base,LARK_BROWSER_COOKIE:browserCookie,LARK_CSRF_TOKEN:binding.data.csrf_token,LARK_ORIGIN:base}
  async function command(operationId:string,body?:unknown,extra:Record<string,string>={}){
   const[path,methods]=Object.entries(spec.paths).find(([,v])=>Object.values(v as object).some((o:any)=>o.operationId===operationId))! as [string,any],method=Object.keys(methods).find(k=>methods[k].operationId===operationId)!,headerFile=resolve(privateDirectory,String(++ordinal))
@@ -659,7 +659,7 @@ it('LARK-DOC-015: generated registration calls create a tenant through packaged 
 it('LARK-DOC-016: generated invitation calls use packaged Web and Worker for scoped creation, approval, verified joining and revocation',async()=>{
  const directory=resolve(process.env.LARK_SPEC_ROOT??'../../../mokelay-lark-workspace','design/auth/tech-doc/api'),spec=JSON.parse(await readFile(resolve(directory,'openapi.json'),'utf8')),run=promisify(execFile),privateDirectory=await mkdtemp(resolve(tmpdir(),'lark-security-doc-'))
  let ordinal=0,worker:ChildProcess|undefined
- const bootstrap=await fetch(base+'/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
+ const bootstrap=await fetch(base+'/api/lark/auth_bootstrap'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
  const env:NodeJS.ProcessEnv={...process.env,LARK_BASE_URL:base,LARK_BROWSER_COOKIE:browserCookie,LARK_CSRF_TOKEN:binding.data.csrf_token,LARK_ORIGIN:base}
  async function command(operationId:string,body?:unknown,extra:Record<string,string>={}){
   const[path,methods]=Object.entries(spec.paths).find(([,v])=>Object.values(v as object).some((o:any)=>o.operationId===operationId))! as [string,any],method=Object.keys(methods).find(k=>methods[k].operationId===operationId)!,headerFile=resolve(privateDirectory,String(++ordinal))
@@ -688,7 +688,7 @@ it('LARK-DOC-016: generated invitation calls use packaged Web and Worker for sco
 
   const invitation=await command('ADMIN_INVITATION_CREATE',{kind:'general',approval_required:true,max_uses:1}),invitationId=invitation.data.invitation.invitation_id
   expect((await command('ADMIN_INVITATION_LIST')).data.items.map((i:any)=>i.invitation_id)).toContain(invitationId)
-  const adminEnv={...env},fresh=await fetch(base+'/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1'),freshBody=await fresh.json();env.LARK_BROWSER_COOKIE=fresh.headers.get('set-cookie')!.split(';')[0]!;env.LARK_CSRF_TOKEN=freshBody.data.csrf_token;delete env.LARK_ACCOUNT_COOKIE;delete env.LARK_X_ACCOUNT_CONTEXT
+  const adminEnv={...env},fresh=await fetch(base+'/api/lark/auth_bootstrap'),freshBody=await fresh.json();env.LARK_BROWSER_COOKIE=fresh.headers.get('set-cookie')!.split(';')[0]!;env.LARK_CSRF_TOKEN=freshBody.data.csrf_token;delete env.LARK_ACCOUNT_COOKIE;delete env.LARK_X_ACCOUNT_CONTEXT
   expect((await command('INVITATION_PREVIEW',{invitation_secret:invitation.data.invitation_secret})).data.invitation_id).toBe(invitationId)
   for(const code of ['terms','privacy'])await db.admin`INSERT INTO feishu_admin.agreement_version(code,version,content_url,content_sha256,published_at) VALUES (${code},${randomUUID()},'https://legal.example.test/join',${'a'.repeat(64)},now())`
   const agreements=await db.admin`SELECT public_id FROM (SELECT public_id,code,ROW_NUMBER() OVER(PARTITION BY code ORDER BY published_at DESC,id DESC) AS position FROM feishu_admin.agreement_version WHERE locale='zh-CN' AND code IN ('terms','privacy') AND published_at<=now()) AS current_agreements WHERE position=1 ORDER BY code`,joinFlow=await command('AUTH_FLOW_CREATE',{intent:'join',return_path:'/admin'}),consent=await command('AGREEMENT_CONSENT',{flow_id:joinFlow.data.flow_id,purpose:'join',accepted:true,agreement_ids:agreements.map(r=>r.public_id)})
@@ -711,7 +711,7 @@ it('LARK-DOC-016: generated invitation calls use packaged Web and Worker for sco
 it('LARK-DOC-017: generated QR calls bind the original browser, reuse one authorized account and complete through packaged Web and Worker',async()=>{
  const directory=resolve(process.env.LARK_SPEC_ROOT??'../../../mokelay-lark-workspace','design/auth/tech-doc/api'),spec=JSON.parse(await readFile(resolve(directory,'openapi.json'),'utf8')),run=promisify(execFile),privateDirectory=await mkdtemp(resolve(tmpdir(),'lark-security-doc-'))
  let ordinal=0,worker:ChildProcess|undefined
- const bootstrap=await fetch(base+'/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
+ const bootstrap=await fetch(base+'/api/lark/auth_bootstrap'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
  const env:NodeJS.ProcessEnv={...process.env,LARK_BASE_URL:base,LARK_BROWSER_COOKIE:browserCookie,LARK_CSRF_TOKEN:binding.data.csrf_token,LARK_ORIGIN:base}
  async function command(operationId:string,body?:unknown,extra:Record<string,string>={}){
   const[path,methods]=Object.entries(spec.paths).find(([,v])=>Object.values(v as object).some((o:any)=>o.operationId===operationId))! as [string,any],method=Object.keys(methods).find(k=>methods[k].operationId===operationId)!,headerFile=resolve(privateDirectory,String(++ordinal))
@@ -731,7 +731,7 @@ it('LARK-DOC-017: generated QR calls bind the original browser, reuse one author
 
   await command('AUTH_PASSWORD_VERIFY',{flow_id:first.data.flow_id,identifier:{kind:'email',value:email},password})
   const source=await command('AUTH_COMPLETE',{flow_id:first.data.flow_id});env.LARK_ACCOUNT_COOKIE=source.cookie;env.LARK_X_ACCOUNT_CONTEXT=source.data.context_id
-  const sourceEnv={...env},fresh=await fetch(base+'/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1'),freshBody=await fresh.json();env.LARK_BROWSER_COOKIE=fresh.headers.get('set-cookie')!.split(';')[0]!;env.LARK_CSRF_TOKEN=freshBody.data.csrf_token;delete env.LARK_ACCOUNT_COOKIE;delete env.LARK_X_ACCOUNT_CONTEXT
+  const sourceEnv={...env},fresh=await fetch(base+'/api/lark/auth_bootstrap'),freshBody=await fresh.json();env.LARK_BROWSER_COOKIE=fresh.headers.get('set-cookie')!.split(';')[0]!;env.LARK_CSRF_TOKEN=freshBody.data.csrf_token;delete env.LARK_ACCOUNT_COOKIE;delete env.LARK_X_ACCOUNT_CONTEXT
   const target=await command('AUTH_FLOW_CREATE',{intent:'login',return_path:'/docs'}),created=await command('QR_CREATE',{flow_id:target.data.flow_id}),scanSecret=new URL(created.data.scan_payload).hash.slice(1),challenge=created.data.challenge.challenge_id,targetEnv={...env}
   expect(created.cookies).toHaveLength(0);expect((await command('QR_STATUS',undefined,{LARK_QUERY_CHALLENGE_ID:challenge})).data.status).toBe('issued')
   Object.assign(env,sourceEnv);expect((await command('QR_SCAN',{scan_secret:scanSecret})).data.account.account_id).toBe(a!.public_id)
@@ -756,7 +756,7 @@ it('LARK-DOC-017: generated QR calls bind the original browser, reuse one author
 it('LARK-DOC-018: generated Native calls execute PKCE, Bearer, phone QR, rotation and revocation through packaged Web and Worker',async()=>{
  const directory=resolve(process.env.LARK_SPEC_ROOT??'../../../mokelay-lark-workspace','design/auth/tech-doc/api'),spec=JSON.parse(await readFile(resolve(directory,'openapi.json'),'utf8')),run=promisify(execFile),privateDirectory=await mkdtemp(resolve(tmpdir(),'lark-security-doc-'))
  let ordinal=0,worker:ChildProcess|undefined
- const bootstrap=await fetch(base+'/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
+ const bootstrap=await fetch(base+'/api/lark/auth_bootstrap'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
  const env:NodeJS.ProcessEnv={...process.env,LARK_BASE_URL:base,LARK_BROWSER_COOKIE:browserCookie,LARK_CSRF_TOKEN:binding.data.csrf_token,LARK_ORIGIN:base}
  async function command(operationId:string,body?:unknown,extra:Record<string,string>={}){
   const[path,methods]=Object.entries(spec.paths).find(([,v])=>Object.values(v as object).some((o:any)=>o.operationId===operationId))! as [string,any],method=Object.keys(methods).find(k=>methods[k].operationId===operationId)!,headerFile=resolve(privateDirectory,String(++ordinal))
@@ -788,7 +788,7 @@ it('LARK-DOC-018: generated Native calls execute PKCE, Bearer, phone QR, rotatio
   env.LARK_NATIVE_ACCESS_TOKEN=token.data.access_token;env.LARK_AUTH_MODE='bearer'
   expect((await command('NATIVE_SESSION_GET')).data.context_id).toBe(token.data.context_id)
   expect((await command('DEVICES_LIST')).data).toHaveProperty('items')
-  const sourceEnv={...env},fresh=await fetch(base+'/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1'),freshBody=await fresh.json();env.LARK_BROWSER_COOKIE=fresh.headers.get('set-cookie')!.split(';')[0]!;env.LARK_CSRF_TOKEN=freshBody.data.csrf_token;delete env.LARK_ACCOUNT_COOKIE;delete env.LARK_X_ACCOUNT_CONTEXT
+  const sourceEnv={...env},fresh=await fetch(base+'/api/lark/auth_bootstrap'),freshBody=await fresh.json();env.LARK_BROWSER_COOKIE=fresh.headers.get('set-cookie')!.split(';')[0]!;env.LARK_CSRF_TOKEN=freshBody.data.csrf_token;delete env.LARK_ACCOUNT_COOKIE;delete env.LARK_X_ACCOUNT_CONTEXT
   const target=await command('AUTH_FLOW_CREATE',{intent:'login',return_path:'/docs'}),created=await command('QR_CREATE',{flow_id:target.data.flow_id}),scanSecret=new URL(created.data.scan_payload).hash.slice(1),challenge=created.data.challenge.challenge_id,targetEnv={...env}
   Object.assign(env,sourceEnv);expect((await command('QR_SCAN',{scan_secret:scanSecret})).data.account.account_id).toBe(a!.public_id)
   expect((await command('QR_APPROVE',{challenge_id:challenge,scan_secret:scanSecret,account_id:a!.public_id,confirmed:true})).data.status).toBe('approved')
@@ -815,7 +815,7 @@ it('LARK-DOC-018: generated Native calls execute PKCE, Bearer, phone QR, rotatio
 it('LARK-DOC-019: generated policy calls create, update, preview and publish a real version through packaged Web',async()=>{
  const directory=resolve(process.env.LARK_SPEC_ROOT??'../../../mokelay-lark-workspace','design/auth/tech-doc/api'),spec=JSON.parse(await readFile(resolve(directory,'openapi.json'),'utf8')),run=promisify(execFile),privateDirectory=await mkdtemp(resolve(tmpdir(),'lark-security-doc-'))
  let ordinal=0
- const bootstrap=await fetch(base+'/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
+ const bootstrap=await fetch(base+'/api/lark/auth_bootstrap'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
  const env:NodeJS.ProcessEnv={...process.env,LARK_BASE_URL:base,LARK_BROWSER_COOKIE:browserCookie,LARK_CSRF_TOKEN:binding.data.csrf_token,LARK_ORIGIN:base}
  async function command(operationId:string,body?:unknown,extra:Record<string,string>={}){
   const[path,methods]=Object.entries(spec.paths).find(([,v])=>Object.values(v as object).some((o:any)=>o.operationId===operationId))! as [string,any],method=Object.keys(methods).find(k=>methods[k].operationId===operationId)!,headerFile=resolve(privateDirectory,String(++ordinal))
@@ -861,7 +861,7 @@ it('LARK-DOC-019: generated policy calls create, update, preview and publish a r
 it('LARK-DOC-020: generated audit query reads real login and factor projections with request-bound filtering',async()=>{
  const directory=resolve(process.env.LARK_SPEC_ROOT??'../../../mokelay-lark-workspace','design/auth/tech-doc/api'),spec=JSON.parse(await readFile(resolve(directory,'openapi.json'),'utf8')),run=promisify(execFile),privateDirectory=await mkdtemp(resolve(tmpdir(),'lark-security-doc-'))
  let ordinal=0
- const bootstrap=await fetch(base+'/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
+ const bootstrap=await fetch(base+'/api/lark/auth_bootstrap'),binding=await bootstrap.json(),browserCookie=bootstrap.headers.get('set-cookie')!.split(';')[0]!
  const env:NodeJS.ProcessEnv={...process.env,LARK_BASE_URL:base,LARK_BROWSER_COOKIE:browserCookie,LARK_CSRF_TOKEN:binding.data.csrf_token,LARK_ORIGIN:base}
  async function command(operationId:string,body?:unknown,extra:Record<string,string>={}){
   const[path,methods]=Object.entries(spec.paths).find(([,v])=>Object.values(v as object).some((o:any)=>o.operationId===operationId))! as [string,any],method=Object.keys(methods).find(k=>methods[k].operationId===operationId)!,headerFile=resolve(privateDirectory,String(++ordinal))

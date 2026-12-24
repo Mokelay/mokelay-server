@@ -62,13 +62,13 @@ def digest(path):
     return t(path,'canonical_json',p('digest','hex'))
 
 
-def endpoint(op, uuid, req, response, service=False):
+def endpoint(op, req, response, service=False):
     path='messenger_retention_'+op.lower()
     header=obj({'Idempotency-Key':KEY})
     apply=call('apply','messenger__retention_'+op.lower(),command=t('request.body'),idempotency_key=t('request.header["Idempotency-Key"]'))
     if service:
         apply['inputs']['routing']=dict(fragmentUuid='messenger__retention_route',params=dict(tenant_id=t('request.body.tenant_id')))
-    api=dict(schemaVersion=2,module='messenger',uuid=uuid,alias='retention'+op,method='POST',
+    api=dict(schemaVersion=2,module='messenger',uuid=path,alias='retention'+op,method='POST',
              request=dict(header=list(header['properties']),query=[],body=[dict(key=k) for k in req['properties']]),
              inputSchema=obj(dict(header=header,query=obj({}),body=req)),resultSchema=response,
              blocks=graph([apply]),response=result('apply'))
@@ -224,8 +224,8 @@ leaf('messenger__retention_apply_commit',dict(command=apply_req),policy,[
 
 administrator('Preview',preview_req,preview)
 administrator('Apply',apply_req,policy)
-endpoint('Preview','a50af899-8a3d-5c2a-bbef-f66ed531509a',preview_req,preview)
-endpoint('Apply','9bf29b9b-0199-528c-bb27-ef9e5023abd4',apply_req,policy)
+endpoint('Preview',preview_req,preview)
+endpoint('Apply',apply_req,policy)
 
 # The restricted listener authenticates the service. Routing may only discover
 # an exact public tenant identifier. Domain, code, context and member hints
@@ -386,7 +386,7 @@ leaf('messenger__retention_run',dict(command=run_req,idempotency_key=KEY),mutati
            after_id=after_id,batch_size=limit,**values('batch',batch_result['properties'])))],
     responses=dict(receipt_exists=dict(id=original_id,version=t('blocks.receipt.outputs.data.details.version'),replayed=True),
                    audit=dict(id=request_id,version=applied_version,replayed=False)),tx=ROOT_TX)
-endpoint('Run','14eb34d8-cc65-5da3-878b-a74524cfb338',run_req,mutation,True)
+endpoint('Run',run_req,mutation,True)
 
 
 # v2's bare parameter names reject null before schema validation. Nullable

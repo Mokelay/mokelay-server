@@ -13,7 +13,7 @@ import {assertLarkFileBytes} from '../helpers/lark-file-evidence'
 // Real fixed-UUID HTTP operations, real Auth cookies and restricted MySQL.
 // Actual create/PUT/complete pipeline with controlled S3 and scanner adapters.
 // Provider sandboxes and Worker outcomes remain separate acceptance evidence.
-const ids={content:'2a348009-3c1e-5526-b1ec-28e4133000b8',create:'6c7a3490-674d-523a-b663-8c7018975f4d',get:'7ff8a983-d378-5a2d-b2fc-5bef787d71b4',complete:'36b25453-0eb8-5438-8fc0-2e5b6457696c',cancel:'6f1f3208-d94d-564a-83d4-d36ebc3f7e61'}
+const ids={content:'files_upload_content',create:'files_upload_create',get:'files_upload_get',complete:'files_upload_complete',cancel:'files_upload_cancel'}
 const env:Record<string,string|undefined>={},csrf=randomBytes(32),servers:Server[]=[],hash=createHash('sha256').update('hello').digest('hex')
 const objects=new Map<string,{bytes:Buffer,version:string}>();let putHook:undefined|((key:string)=>Promise<void>)
 let db:Awaited<ReturnType<typeof createLarkMysqlTestDatabase>>,base:string,scans=0,inspectHook:undefined|((key:string)=>Promise<void>),inspectOverride:undefined|Record<string,unknown>,inspectStatus=200

@@ -4,7 +4,7 @@ import { authService } from '../helpers/lark-auth'
 import { auditedFetch as fetch, assertLarkApiData, recordTestRelease } from '../helpers/lark-evidence'
 let service:Awaited<ReturnType<typeof authService>>
 const key=randomBytes(32),saved=process.env.LARK_AUTH_LOOKUP_KEY_B64
-const route='/api/lark/0a2335cc-a256-5a4a-a492-511d6cd5ebe9'
+const route='/api/lark/auth_account_select'
 beforeAll(async()=>{process.env.LARK_AUTH_LOOKUP_KEY_B64=key.toString('base64');service=await authService();const release=await service.application.snapshot()
  if(service.db.dialect==='mysql'){
    const {readFile}=await import('node:fs/promises')

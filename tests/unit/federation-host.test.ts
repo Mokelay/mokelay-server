@@ -21,7 +21,7 @@ it('resolves exact tenant-approved issuer, endpoints and client credentials over
  const context=createExecutionContext({entrypoint:'http',protocol:{binding:'auth.sso.oidc'},databaseScope:{authFlow:'pre_auth',routingTenantId:'17'}})
  try{
   const approved=await resolveLarkFederationProfile(profile,'auth',context)
-  expect(approved.redirectUri).toBe(base+'/api/lark/d4374de8-8b60-56f4-973a-24ecd1acaac7');expect(approved.clientSecret).toBe('controlled-client-secret')
+  expect(approved.redirectUri).toBe(base+'/api/lark/auth_sso_oidc_callback');expect(approved.clientSecret).toBe('controlled-client-secret')
   expect(JSON.parse(Buffer.from(await resolveLarkSsoMaterial(material,context)).toString()).state).toHaveLength(43)
   expect(requests).toEqual([{reference:idp,tenant_id:'17'},{reference:material,tenant_id:'17'}])
   for(const change of [{clientId:'other'},{credentialRef:'vault://lark/auth/idp/'+randomUUID()},{tokenEndpoint:base+'/not-approved'},{issuer:'https://other.example.test'}])await expect(resolveLarkFederationProfile({...profile,...change},'auth',context)).rejects.toMatchObject({data:{code:'RUNTIME_CAPABILITY_DENIED'}})

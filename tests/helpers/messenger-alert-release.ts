@@ -5,10 +5,10 @@ import { messengerM2Ids } from './messenger-m2-release'
 import { messengerM1ErrorMap, messengerM1Ids } from './messenger-m1-release'
 
 const operations = {
-  mentionList: ['b80b6c9e-d990-5c64-86d1-88f45dc7507d', 'GET', 'mentions'],
-  notificationList: ['0af188c2-7171-5b38-9007-dc60cdea6ada', 'GET', 'notifications'],
-  urgentCreate: ['04837857-5146-59c5-920b-ff286b3427d2', 'POST', 'messages/{message_id}/urgent'],
-  urgentAck: ['38d25a9c-52de-5694-b519-d3cb623d1024', 'PUT', 'urgent/{urgent_id}/ack'],
+  mentionList: ['messenger_mention_list', 'GET', 'mentions'],
+  notificationList: ['messenger_notification_list', 'GET', 'notifications'],
+  urgentCreate: ['messenger_urgent_create', 'POST', 'messages/{message_id}/urgent'],
+  urgentAck: ['messenger_urgent_ack', 'PUT', 'urgent/{urgent_id}/ack'],
   messageSend: [messengerM2Ids.messageSend,'POST','conversations/{conversation_id}/messages'],
   groupCreate: [messengerM1Ids.groupCreate, 'POST', 'groups'],
 } as const

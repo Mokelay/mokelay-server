@@ -15,9 +15,9 @@ async function setup(status = 'issued', expired = false) {
     VALUES (${flow!.id},${randomUUID()},${status},${approved ? a.tenant.id : null},${approved ? a.account.id : null},${approved ? new Date() : null},${approved ? 1 : null},${status === 'consumed' ? new Date() : null},now()+${expired ? '-1 second' : '2 minutes'}::interval) RETURNING id,public_id`
   return { b, a, flow: flow!, qr: qr! }
 }
-async function status(b: Awaited<ReturnType<typeof service.browser>>, challengeId: string) { return await (await fetch(service.base + '/api/lark/87ad4666-38ea-5b4f-a3c1-214520ccba50?challenge_id=' + challengeId, { headers: { cookie: b.cookie } })).json() }
+async function status(b: Awaited<ReturnType<typeof service.browser>>, challengeId: string) { return await (await fetch(service.base + '/api/lark/auth_qr_status?challenge_id=' + challengeId, { headers: { cookie: b.cookie } })).json() }
 async function cancel(b: Awaited<ReturnType<typeof service.browser>>, challengeId: string, key = randomUUID(), headers = {}) {
-  return await (await fetch(service.base + '/api/lark/3876a649-d58a-580b-91b4-e9edf90c7bae', { method: 'POST', headers: { 'content-type':'application/json', cookie:b.cookie, 'x-csrf-token':b.csrf, origin:service.base, 'idempotency-key':key, ...headers }, body:JSON.stringify({ challenge_id:challengeId }) })).json()
+  return await (await fetch(service.base + '/api/lark/auth_qr_cancel', { method: 'POST', headers: { 'content-type':'application/json', cookie:b.cookie, 'x-csrf-token':b.csrf, origin:service.base, 'idempotency-key':key, ...headers }, body:JSON.stringify({ challenge_id:challengeId }) })).json()
 }
 describe('QR observation and cancellation DSL', () => {
   it('LARK-AUTH-QR-STATUS-001: reports persisted lifecycle states without returning secrets, account ids or issuing cookies', async () => {

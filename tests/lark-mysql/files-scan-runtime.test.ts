@@ -13,7 +13,7 @@ import { MysqlWorkerDatabase } from '../../server/utils/lark/mysql-worker-databa
 import { DslWorker } from '../../server/utils/lark/worker'
 import { resolveJobReceipt } from 'mokelay-server-core/utils/job-receipt'
 import type { ApplicationRelease } from 'mokelay-server-core/utils/application-release'
-const id='ea85e747-2318-53b5-a7f1-f4e710238bb8',path='/api/lark/'+id,env:Record<string,string|undefined>={},servers:Server[]=[]
+const id='files_scan_result',path='/api/lark/'+id,env:Record<string,string|undefined>={},servers:Server[]=[]
 const bytesByKey=new Map<string,Buffer>(),reports=new Map<string,any>(),requests:any[]=[],events:any[]=[]
 let db:Awaited<ReturnType<typeof createLarkMysqlTestDatabase>>,sql:MysqlWorkerDatabase,app:ReturnType<typeof createLarkApplication>,worker:DslWorker,tls:Awaited<ReturnType<typeof startServiceListener>>,serviceBase:string,webBase:string
 let mode='ok',onScan:((report:any)=>Promise<void>)|undefined

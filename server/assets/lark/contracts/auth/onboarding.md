@@ -1,6 +1,6 @@
 # 企业注册 DSL
 
-`ONBOARDING_TENANT_CREATE` 使用固定入口 `POST /api/lark/d1dffac2-0948-5c3e-8794-d8e45d10d9e6`，调用 `auth__registration`。JSON 为权威资产；生成后的实际请求见 Lark Auth `dsl-calls.sh`，原 operationId 不变。
+`ONBOARDING_TENANT_CREATE` 使用固定入口 `POST /api/lark/auth_onboarding_tenant_create`，调用 `auth__registration`。JSON 为权威资产；生成后的实际请求见 Lark Auth `dsl-calls.sh`，原 operationId 不变。
 
 浏览器 Cookie、CSRF、register Flow、精确已消费的 +86 手机证明及当前协议缺一不可。企业名去首尾空白后 2–100 个 Unicode 字符，创建人 1–50 个字符，拒绝控制字符。资料规范化后计算幂等摘要；同键同参返回已建企业/账号和当前 Flow，同键异参拒绝，成功后新键不能重复创建。客户端不能传内部租户 ID 或身份。
 

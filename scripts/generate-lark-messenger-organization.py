@@ -157,7 +157,7 @@ def load(name):
     return json.loads((frags / ('messenger__' + name + '.json')).read_text())
 
 
-uid='42dbcfa4-379f-5119-9cf1-5c3f3aa6d5e2'
+uid='messenger_organization_sync'
 name='organizationSync'
 binding='messenger.organization.sync'
 denied='SERVICE_FORBIDDEN'
@@ -171,7 +171,7 @@ endpoint=dict(schemaVersion=2,module='messenger',uuid=uid,alias=name,method='POS
   inputSchema=inputs,resultSchema=mutation,request=dict(header=['Idempotency-Key'],query=[],body=[dict(key=k) for k in request['properties']]),
   blocks=graph([call('command','organization_sync',dict(body=t('request.body'),key=t('request.header["Idempotency-Key"]')))]),
   response=b('command.result'))
-save(assets/'apis/messenger_organization_sync.json',endpoint)
+save(assets/'apis'/(uid+'.json'),endpoint)
 contract('organization-sync.request',inputs)
 contract('organization-sync.response',mutation)
 

@@ -22,7 +22,7 @@ afterEach(async () => recordLarkEvidence('database', {
   receipts: await service.db.admin`SELECT status,result_type FROM feishu_admin.auth_idempotency ORDER BY id`,
 }))
 afterAll(async () => { if (service) await service.close() })
-const endpoint = '/api/lark/4f599fd3-9759-5389-a8cc-933fd973e07f'
+const endpoint = '/api/lark/auth_notification_preferences'
 async function setup() { const browser = await service.browser(); const account = await service.account(browser, { provenPassword: true }); transactions = 0; return { browser, ...account } }
 async function update(a: Awaited<ReturnType<typeof setup>>, body: unknown = { marketing_enabled: true, expected_version: 1 }, key = randomUUID(), headers = {}) {
   const response = await fetch(service.base + endpoint, { method: 'POST', headers: { 'content-type': 'application/json', cookie: a.cookie, 'x-csrf-token': a.browser.csrf, origin: service.base, 'x-account-context': a.session.public_id, 'idempotency-key': key, ...headers }, body: JSON.stringify(body) })

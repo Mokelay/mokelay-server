@@ -7,7 +7,7 @@ import { tasksFixture,type TasksActor } from '../helpers/tasks-fixture'
 import { assertLarkApiData,auditedFetch } from '../helpers/lark-evidence'
 import { startServiceListener,closeServiceListener } from '../../server/utils/service-listener'
 import { tasksErrorMap } from '../helpers/tasks-fixture'
-const syncId='e138dcf0-07a1-50f9-b7c3-40b620b77e34',syncPath='/api/lark/'+syncId
+const syncId='tasks_sync_event_consume',syncPath='/api/lark/'+syncId
 const current=JSON.parse(readFileSync('server/assets/lark/manifest.json','utf8')) as ApplicationRelease
 const entries=current.http.filter(x=>['groupCreate','serviceMessageIngest'].includes(x.origin.operationId))
 entries.push({uuid:syncId,module:'tasks',auth:'service',transport:'json',servicePolicy:'tasks.sync.consume',errorMap:tasksErrorMap,method:'POST',path:syncPath,

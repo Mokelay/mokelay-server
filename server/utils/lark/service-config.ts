@@ -33,12 +33,12 @@ export function larkServicePolicy(entry: ServiceEntry): ServiceRequestPolicy {
   const messengerScan = isMessengerScanEntry(entry)
   if (entry.auth !== 'service' || !policy || (policy.module !== entry.module && !messengerScan) || entry.method !== 'POST'
     || entry.transport !== 'json') throw mokelayError('APPLICATION_RELEASE_INVALID', '服务认证策略没有获宿主登记。', 503)
-  if (entry.servicePolicy === 'files.scan.result' && !messengerScan && (entry.uuid !== 'ea85e747-2318-53b5-a7f1-f4e710238bb8'
-    || entry.path !== '/api/lark/ea85e747-2318-53b5-a7f1-f4e710238bb8' || entry.origin.operationId !== 'fileScanResult')) {
+  if (entry.servicePolicy === 'files.scan.result' && !messengerScan && (entry.uuid !== 'files_scan_result'
+    || entry.path !== '/api/lark/files_scan_result' || entry.origin.operationId !== 'fileScanResult')) {
     throw mokelayError('APPLICATION_RELEASE_INVALID', '扫描回调必须使用已登记的固定操作入口。', 503)
   }
-  if (entry.servicePolicy === 'messenger.media.result' && (entry.uuid !== 'a592492e-8091-53c0-b01a-8b7becd693ae'
-    || entry.path !== '/api/lark/a592492e-8091-53c0-b01a-8b7becd693ae' || entry.origin.operationId !== 'mediaResult')) {
+  if (entry.servicePolicy === 'messenger.media.result' && (entry.uuid !== 'messenger_media_result'
+    || entry.path !== '/api/lark/messenger_media_result' || entry.origin.operationId !== 'mediaResult')) {
     throw mokelayError('APPLICATION_RELEASE_INVALID', '媒体回调必须使用已登记的固定操作入口。', 503)
   }
   if (entry.servicePolicy === retentionBinding && !isMessengerRetentionServiceEntry(entry)) {

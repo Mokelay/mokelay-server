@@ -6,7 +6,7 @@ let service:Awaited<ReturnType<typeof authService>>
 beforeAll(async()=>{service=await authService();await service.application.snapshot()},120_000)
 beforeEach(async()=>{await service.db.admin`TRUNCATE feishu_admin.tenant,feishu_admin.browser_session,feishu_admin.login_identifier,feishu_admin.auth_event,feishu_admin.auth_idempotency CASCADE`})
 afterAll(async()=>{if(service)await service.close()})
-const route='/api/lark/d48bdd3e-6dc0-5ac0-aec3-b81e38333f84'
+const route='/api/lark/auth_accounts'
 async function fixture(){
  const b=await service.browser(),db=service.db.admin
  const [identifier]=await db`INSERT INTO feishu_admin.login_identifier(kind,issuer,normalized_hmac,ciphertext,key_ref) VALUES ('email','email:exact-local',${randomUUID()},${Buffer.from('fixture')},'lark.auth.identifier') RETURNING id`

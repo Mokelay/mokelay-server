@@ -8,8 +8,8 @@ import { createExecutionContext } from 'mokelay-server-core/utils/execution-cont
 import { larkFileProtocolPolicy,prepareLarkFileProtocol } from '../../server/utils/lark/file-protocol'
 
 it('validates raw file bindings and preserves one-use HTTP bytes', async () => {
-const upload={uuid:'2a348009-3c1e-5526-b1ec-28e4133000b8',method:'PUT',auth:'session',module:'files',transport:'protocol',protocolPolicy:'files.upload',credentialKinds:['cookie','bearer'],origin:{operationId:'fileUploadContent'}}
-const download={...upload,uuid:'1889a3c5-83e8-52a6-abea-48022886a100',method:'GET',protocolPolicy:'files.download',origin:{operationId:'fileObjectContent'}}
+const upload={uuid:'files_upload_content',method:'PUT',auth:'session',module:'files',transport:'protocol',protocolPolicy:'files.upload',credentialKinds:['cookie','bearer'],origin:{operationId:'fileUploadContent'}}
+const download={...upload,uuid:'files_object_content',method:'GET',protocolPolicy:'files.download',origin:{operationId:'fileObjectContent'}}
 const entry=(row:typeof upload)=>({...row,path:'/api/lark/'+row.uuid}) as ApplicationRelease['http'][number]
 const cases:string[]=[],id=randomUUID(),bytes=Buffer.from('raw\u0000bytes\n中文😀')
 for(const patch of[{method:'POST'},{auth:'public'},{module:'auth'},{uuid:randomUUID()},{protocolPolicy:'auth.sso.oidc'},{credentialKinds:['cookie']},{origin:{operationId:'fileUploadGet'}},{routing:{fragmentUuid:'forged',parameter:'tenant_id',location:'query'}}])assert.throws(()=>larkFileProtocolPolicy(entry({...upload,...patch} as typeof upload)))

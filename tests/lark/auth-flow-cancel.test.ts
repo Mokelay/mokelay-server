@@ -9,7 +9,7 @@ import { createLarkApplication } from '../../server/utils/lark/application'
 import { createLarkTestDatabase } from '../helpers/lark-postgres'
 import { auditedFetch as fetch, recordLarkEvidence } from '../helpers/lark-evidence'
 
-const uuid = '40a4716c-0fef-5ad0-b1a1-29f9641e4088'
+const uuid = 'auth_flow_cancel'
 let db: Awaited<ReturnType<typeof createLarkTestDatabase>>, server: Server, base: string
 let revokeBeforeBusiness: string | undefined, transactions = 0
 const saved = { key: process.env.LARK_AUTH_CSRF_KEY_B64, origins: process.env.LARK_PUBLIC_ORIGINS }
@@ -45,7 +45,7 @@ afterAll(async () => {
   }
 })
 async function browser() {
-  const r = await fetch(base + '/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1'); const body = await r.json()
+  const r = await fetch(base + '/api/lark/auth_bootstrap'); const body = await r.json()
   expect(body, JSON.stringify(body)).toMatchObject({ ok: true })
   const cookie = r.headers.get('set-cookie')!.split(';')[0]!
   const [row] = await db.admin`SELECT id,public_id FROM feishu_admin.browser_session WHERE binding_hash=${createHash('sha256').update(cookie.split('=')[1]!).digest('hex')}`

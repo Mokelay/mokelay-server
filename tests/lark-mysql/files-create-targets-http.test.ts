@@ -10,7 +10,7 @@ import { auditedFetch as fetch,recordLarkEvidence } from '../helpers/lark-eviden
 // Each case makes several real authenticated requests and database assertions.
 // This is a case budget, not an API latency/SLO assertion.
 const scenario=(name:string,run:()=>Promise<void>)=>it(name,run,30_000)
-const uuid='6c7a3490-674d-523a-b663-8c7018975f4d',cancelUuid='6f1f3208-d94d-564a-83d4-d36ebc3f7e61',csrf=randomBytes(32),env:Record<string,string|undefined>={}
+const uuid='files_upload_create',cancelUuid='files_upload_cancel',csrf=randomBytes(32),env:Record<string,string|undefined>={}
 let db:Awaited<ReturnType<typeof createLarkMysqlTestDatabase>>,server:Server,base:string
 beforeAll(async()=>{
  db=await createLarkMysqlTestDatabase()

@@ -10,7 +10,7 @@ import { auditedFetch as fetch,recordLarkEvidence } from '../helpers/lark-eviden
 // Each case makes several real authenticated requests and database assertions.
 // This is a case budget, not an API latency/SLO assertion.
 const scenario=(name:string,run:()=>Promise<void>)=>it(name,run,30_000)
-const uuid='6c7a3490-674d-523a-b663-8c7018975f4d',cancelUuid='6f1f3208-d94d-564a-83d4-d36ebc3f7e61',csrf=randomBytes(32),env:Record<string,string|undefined>={}
+const uuid='files_upload_create',cancelUuid='files_upload_cancel',csrf=randomBytes(32),env:Record<string,string|undefined>={}
 let db:Awaited<ReturnType<typeof createLarkMysqlTestDatabase>>,server:Server,base:string
 beforeAll(async()=>{
  db=await createLarkMysqlTestDatabase()
@@ -40,7 +40,7 @@ scenario('FILES-HTTP-CREATE-001: actual Cookie session creates safe public proje
  const p=await person(),before=await snapshot(),r=await request(p);expect(r.body,JSON.stringify(r)).toMatchObject({ok:true,data:{state:'issued',object:{name:'验收.txt',bytes:0,scan_state:'pending',object_state:'uploading'}}});expect(r.status).toBe(200)
  const after=await snapshot();expect(after.resources.length-before.resources.length).toBe(1);expect(after.objects.length-before.objects.length).toBe(1);expect(after.uploads.length-before.uploads.length).toBe(1)
  expect(after.objects.at(-1)).toMatchObject({public_id:r.body.data.object.object_id,tenant_id:p.tenant,bucket:'private-files',size_bytes:'0',sha256:null});expect(after.uploads.at(-1)).toMatchObject({public_id:r.body.data.upload_id,uploader_tenant_id:p.tenant,uploader_member_id:p.member,expected_bytes:'7',expected_sha256:'a'.repeat(64),state:'issued'})
- expect(r.body.data.upload_url).toBe('/api/lark/2a348009-3c1e-5526-b1ec-28e4133000b8?upload_id='+r.body.data.upload_id);expect(JSON.stringify(r.body)).not.toMatch(/private-files|object_key|owner_member_id|bucket/)
+ expect(r.body.data.upload_url).toBe('/api/lark/files_upload_content?upload_id='+r.body.data.upload_id);expect(JSON.stringify(r.body)).not.toMatch(/private-files|object_key|owner_member_id|bucket/)
 })
 scenario('FILES-HTTP-CREATE-002: concurrent actual same-key requests replay one allocation; changed body retains conflict and exact rows',async()=>{
  const p=await person(),key=randomUUID(),before=await snapshot(),rs=await Promise.all([request(p,body(),key),request(p,body(),key)])

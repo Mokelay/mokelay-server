@@ -1,6 +1,6 @@
 # Auth 租户审计查询
 
-`ADMIN_AUDIT_LIST` 使用迁移清单中固定 UUID 的 GET 入口；实际地址和 curl 由 Auth API 文档生成器提供。需要有效的 `admin_mfa` Cookie 会话、`X-Account-Context` 和当前 `auth.audit.read` 权限。身份、租户与成员来自宿主认证，不接受查询参数构造。
+`ADMIN_AUDIT_LIST` 使用 `GET /api/lark/auth_admin_audit_list`。Auth API 文档生成器提供对应的 curl 示例。需要有效的 `admin_mfa` Cookie 会话、`X-Account-Context` 和当前 `auth.audit.read` 权限。身份、租户与成员来自宿主认证，不接受查询参数构造。
 
 查询参数：`limit` 默认 20、最大 100；`from` 包含起点，`to` 排除终点；可按 `outcome`、`request_id` 筛选。两个时间同时提供时必须满足 `from < to`。`cursor` 与当前账号、会话、租户、全部筛选条件和页大小绑定，15 分钟过期。修改条件需要从第一页重新开始。
 

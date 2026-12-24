@@ -4,7 +4,7 @@ import { mokelayError } from 'mokelay-server-core/utils/mokelay-error'
 import type { ServiceRegistry } from '../service-identity'
 
 export const ingestBinding = 'messenger.service.ingest'
-const uuid = 'fa1eeec5-c5e5-5642-96a4-2696b5c0e702'
+const uuid = 'messenger_service_message_ingest'
 const providers = ['mokelay.tasks','mokelay.calendar','mokelay.docs'] as const
 type Subject = Readonly<{ serviceId:string; provider:typeof providers[number]; tenantId:string; memberId:string }>
 const denied: CapabilityPolicy = Object.freeze({ blocks:[], modules:[], datasources:{} })

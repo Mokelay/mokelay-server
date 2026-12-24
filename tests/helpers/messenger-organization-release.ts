@@ -3,7 +3,7 @@ import type { ApplicationRelease } from 'mokelay-server-core/utils/application-r
 import { larkCandidateRelease } from './lark-candidate-release'
 import { messengerM1ErrorMap } from './messenger-m1-release'
 
-const uuid='42dbcfa4-379f-5119-9cf1-5c3f3aa6d5e2'
+const uuid='messenger_organization_sync'
 export const orgEntry: ApplicationRelease['http'][number]={
   uuid,module:'messenger',method:'POST',path:'/api/lark/'+uuid,transport:'json',auth:'service',
   servicePolicy:'messenger.organization.sync',

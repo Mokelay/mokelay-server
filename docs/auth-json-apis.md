@@ -62,12 +62,14 @@ Provider callback URL：
 | Google | `https://api.mokelay.com/api/mokelay/oauth_google_callback` |
 | GitHub | `https://api.mokelay.com/api/mokelay/oauth_github_callback` |
 
-本地开发可使用：
+在工作区执行 `npm run dev` 时，授权请求和换码请求都使用本地 HTTPS API 作为回调基址。请在对应的 OAuth Web 客户端中登记完整的重定向 URI。Google Cloud 的配置位置为 **Google Auth Platform → 客户端 → 对应的 Web 应用 → 已获授权的重定向 URI**。
 
 | Provider | Callback URL |
 | --- | --- |
-| Google | `http://127.0.0.1:8787/api/mokelay/oauth_google_callback` |
-| GitHub | `http://127.0.0.1:8787/api/mokelay/oauth_github_callback` |
+| Google | `https://127.0.0.1:8787/api/mokelay/oauth_google_callback` |
+| GitHub | `https://127.0.0.1:8787/api/mokelay/oauth_github_callback` |
+
+如果通过 `LARK_API_PORT` 更换了工作区端口，登记的 URI 也要使用相同端口。协议、主机、端口、路径和末尾斜杠必须完全一致。官网和编辑器的页面地址只决定登录完成后的去向。旧的 `http://localhost` 回调无法接收当前 HTTPS API 在 `127.0.0.1` 设置的临时会话 Cookie。
 
 ## GET /api/mokelay/oauth_google_start
 

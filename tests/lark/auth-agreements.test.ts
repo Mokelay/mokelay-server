@@ -10,7 +10,7 @@ import { auditedFetch as fetch, recordLarkEvidence } from '../helpers/lark-evide
 import { createLarkApplication } from '../../server/utils/lark/application'
 import { createLarkTestDatabase } from '../helpers/lark-postgres'
 
-const uuid = '275a2aeb-3aea-5e07-90a8-1547920fdde2'
+const uuid = 'auth_agreements_list'
 let db: Awaited<ReturnType<typeof createLarkTestDatabase>>, server: Server, base: string
 beforeAll(async () => {
   db = await createLarkTestDatabase()

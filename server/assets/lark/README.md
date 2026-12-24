@@ -2,11 +2,17 @@
 
 本目录的 `manifest.json` 是应用执行入口与依赖版本的权威清单。`published` 表示此本地发布制品可被运行时装载，不表示已部署生产。
 
-当前候选发布 `lark-mysql-files-v122` 登记 198 个 HTTP 入口：Auth 87 个、Organization 56 个、Contacts 46 个，以及本批待验收的 Files 8 个与 Messenger 媒体回调 1 个。前三个模块合计 189 个 HTTP 已完成各自整批 MySQL 验收；本批新增入口仍须以实际运行证据登记，不能把发布登记当成验收通过。API 文件按模块与业务动作命名，例如 `apis/auth_flow_create.json`、`apis/files_upload_create.json`；路由 UUID 保持不变，运行时由清单解析文件路径。
+当前发布 `lark-mysql-api-names-v159` 登记 497 个 HTTP 入口。API 文件名去掉 `.json` 后就是 DSL 的 `uuid` 和 URL 末段。例如 `apis/tasks_task_list.json` 使用 `tasks_task_list`，通过 `GET /api/lark/tasks_task_list` 调用。旧 UUID 地址已停用，不提供别名或重定向。WSS 和 Job 保留原有入口。
+
+全部入口、所属模块和测试证据见 Lark 工作区的 `design/platform/dsl/coverage.html`。旧地址按原方法调用时，检查响应体中的 `ok: false` 和 `error.code: API_JSON_NOT_FOUND`。普通 JSON 仍可能返回 HTTP 200。生产环境的第三方回调登记与内部签名路径需要一起切换。
+
+## 历史模块验收
+
+下文按版本记录的测试结果和当时的开发进度仅适用于对应的历史发布。
 
 本地测试使用 MySQL 的 `lark` 数据库，完整 229 张业务表和受限运行身份已建好。Auth 在 `lark-mysql-auth-v44` 上完成 87 个 HTTP 操作及 6 类 Job 的 MySQL 验收：46 个测试文件、452 项测试通过，零失败、零跳过；另对同一打包制品复验全部 24 项文档调用用例，补齐 Job 载荷、租约释放和收据的数据断言。复验不重复计入 452 项覆盖数。
 
-可浏览报告位于 Lark 文档工作区 `design/platform/dsl/validation-mysql-auth.html`，对应 JSON 记录发布、制品和数据库摘要。已验证的 Node 制品归档在 `artifacts/releases/lark-mysql-auth-v44.node.tar.gz`。其余模块仍在实施；历史 PostgreSQL 证据和失败尝试独立保留，不计入本次 MySQL 通过数。
+可浏览报告位于 Lark 文档工作区 `design/platform/dsl/validation-mysql-auth.html`，对应 JSON 记录发布、制品和数据库摘要。已验证的 Node 制品归档在 `artifacts/releases/lark-mysql-auth-v44.node.tar.gz`。历史 PostgreSQL 证据和失败尝试独立保留，不计入本次 MySQL 通过数。
 
 Organization 在 `lark-mysql-organization-v69` 完成 56 项 HTTP 和 5 类 Job 验收：35 个测试文件、423 项测试通过，零失败、零跳过。包含全部 56 条实际文档调用与 MySQL 数据断言、2,000 行导入、真实 Web／Worker 离职交接、跨租户并发与受限身份检查；6 项离职交接 IDE 保存重载另行通过。报告见 `design/platform/dsl/validation-mysql-organization.html`，对应制品归档为 `artifacts/releases/lark-mysql-organization-v69.node.tar.gz`。本模块没有单独声明 WS 协议，其他模块的 WS 和公共 HTTP 仍按原计划实施。
 
@@ -22,113 +28,113 @@ Contacts 在 `lark-mysql-contacts-v121` 已完成全部 46 个 HTTP 与 2 类 Jo
 
 | 原 operationId | 实际入口 | Fragment |
 |---|---|---|
-| AUTH_BOOTSTRAP | `GET /api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1` | `auth__bootstrap` |
-| AGREEMENTS_LIST | `GET /api/lark/275a2aeb-3aea-5e07-90a8-1547920fdde2` | `auth__agreements` |
-| AUTH_FLOW_CANCEL | `POST /api/lark/40a4716c-0fef-5ad0-b1a1-29f9641e4088` | `auth__flow_cancel` |
-| NOTIFICATION_PREFERENCES | `POST /api/lark/4f599fd3-9759-5389-a8cc-933fd973e07f` | `auth__notification_preferences` |
-| AUTH_FLOW_CREATE | `POST /api/lark/77cd1801-6a37-5b5f-b061-3694d022632f` | `auth__flow_create` |
-| QR_CANCEL | `POST /api/lark/3876a649-d58a-580b-91b4-e9edf90c7bae` | `auth__qr_cancel` |
-| QR_STATUS | `GET /api/lark/87ad4666-38ea-5b4f-a3c1-214520ccba50` | `auth__qr_status` |
-| AGREEMENT_CONSENT | `POST /api/lark/901ffddd-3ef1-5d55-8ebb-422a3029d393` | `auth__consent` |
-| AUTH_OTP_STATUS | `GET /api/lark/87556647-928f-52fe-a428-acca757618a1` | `auth__otp_status` |
-| AUTH_OTP_SEND | `POST /api/lark/0efd61e6-cc56-5985-a2fe-e227995d2404` | `auth__otp_send` |
-| AUTH_OTP_VERIFY | `POST /api/lark/e0b256de-e8ad-5681-809e-8d3cc3ae5a2b` | `auth__otp_verify` |
-| AUTH_ACCOUNTS | `GET /api/lark/d48bdd3e-6dc0-5ac0-aec3-b81e38333f84` | `auth__accounts` |
-| AUTH_PASSWORD_VERIFY | `POST /api/lark/f8a2a825-97e4-56e3-a5d7-418f7cfaf5d5` | `auth__password_verify` |
-| AUTH_ACCOUNT_SELECT | `POST /api/lark/0a2335cc-a256-5a4a-a492-511d6cd5ebe9` | `auth__account_select` |
-| AUTH_MFA_VERIFY | `POST /api/lark/37fbcb7c-d585-5d9a-9f56-2504f92495af` | `auth__mfa_verify` |
-| PASSWORD_INITIAL | `POST /api/lark/7d9511a8-54ee-55c0-a2fd-4fab8fee3c3a` | `auth__password_initial` |
-| MFA_ENROLL_START | `POST /api/lark/2325a201-b014-52e2-8f63-375a425ecca6` | `auth__mfa_enroll_start` |
-| MFA_ENROLL_CONFIRM | `POST /api/lark/06c2a9da-61bc-565e-b729-12759c0b55bc` | `auth__mfa_enroll_confirm` |
-| MFA_ENROLL_CANCEL | `POST /api/lark/2709b5b3-e1e6-5eb6-9afa-fccff8bf7a42` | `auth__mfa_enroll_cancel` |
-| MFA_CODES_ACK | `POST /api/lark/3196b223-4155-5c98-8f98-fbdd33afb972` | `auth__mfa_codes_ack` |
-| MFA_FLOW_CODES_REGENERATE | `POST /api/lark/0a603c76-5af7-5185-be31-36062f6c1cd3` | `auth__mfa_flow_codes_regenerate` |
-| SESSION_REFRESH | `POST /api/lark/ed9c1a1f-3a8d-5924-acd3-b43a8b98f1e3` | `auth__session_refresh` |
-| AUTH_COMPLETE | `POST /api/lark/df505403-00e9-5d2f-acb8-6851aa55b20e` | `auth__complete` |
-| SESSION_CONTEXTS | `GET /api/lark/1187d1fe-7687-5d75-98d5-82ddf73c7d70` | `auth__session_contexts` |
-| DEVICES_LIST | `GET /api/lark/c53f2fcf-b8a3-5ab9-b615-be1d049f2dd7` | `auth__devices_list` |
-| SESSION_REVOKE | `POST /api/lark/20b3f472-bce2-5b15-bf20-39e3a965ba50` | `auth__session_revoke` |
-| PASSWORD_RESET | `POST /api/lark/401da00a-3d07-59ac-9f94-7263e22d0b5c` | `auth__password_reset` |
-| ACCOUNT_SECURITY_GET | `GET /api/lark/efafd1da-82b3-5da7-baab-c52d43bb0492` | `auth__security_overview` |
-| AUTH_GRANT_CREATE | `POST /api/lark/8d53367a-17e3-5693-93e3-a35b5b053a7c` | `auth__grant_create` |
-| ACCOUNT_PASSWORD_CHANGE | `POST /api/lark/729ac924-6ab5-5fc1-93de-3965536a9e4c` | `auth__password_change` |
-| MFA_DISABLE | `POST /api/lark/d384ff90-d201-5cbd-85dd-fa3baae7fdbc` | `auth__mfa_disable` |
-| MFA_CODES_REGENERATE | `POST /api/lark/bd0aef84-75b2-5b29-8463-caeb4aa84e5a` | `auth__account_codes_regenerate` |
-| ACCOUNT_CODES_ACK | `POST /api/lark/9244207e-f86f-5807-aebb-6328ad2dc855` | `auth__account_codes_ack` |
-| AUTH_FLOW_GET | `GET /api/lark/be65f136-3c74-57be-941e-e55f48049831` | `auth__flow_get` |
-| BINDING_CHANGE | `POST /api/lark/1b3e9465-529d-5651-a71e-385e701cf997` | `auth__binding_change` |
-| ADMIN_EFFECTIVE_POLICY | `GET /api/lark/73375b59-713c-584c-9a9a-e8a0c6053ea4` | `auth__admin_effective_policy` |
-| ADMIN_RECOVERY_ADMINS | `GET /api/lark/a319ab1b-bbb7-5eb7-93e1-7a753bb2f444` | `auth__admin_recovery_admins` |
-| ADMIN_RECOVERY_ADMIN_REGISTER | `POST /api/lark/f6c96d4b-6f45-5267-b86c-e595fbcc72f4` | `auth__admin_recovery_admin_register` |
-| ADMIN_ACCOUNT_RESTRICT | `POST /api/lark/1d8e398a-fb68-5e73-a8fd-87795f2df641` | `auth__admin_account_restrict` |
-| ONBOARDING_TENANT_CREATE | `POST /api/lark/d1dffac2-0948-5c3e-8794-d8e45d10d9e6` | `auth__registration` |
-| ADMIN_INVITATION_CREATE | `POST /api/lark/a8b22321-31c8-5582-815e-af4e032a75a9` | `auth__admin_invitation_create` |
-| INVITATION_PREVIEW | `POST /api/lark/2979b23d-50dd-550f-abdd-b9ff52c641de` | `auth__invitation_preview` |
-| ADMIN_INVITATION_REVOKE | `POST /api/lark/ca96151e-eb5f-5437-9568-705e2c3773e3` | `auth__admin_invitation_revoke` |
-| ADMIN_INVITATION_LIST | `GET /api/lark/d7cd8e3a-1e2f-52d1-beda-5bd596aa3747` | `auth__admin_invitations_list` |
-| ADMIN_JOIN_LIST | `GET /api/lark/e8b516ad-d11f-5db1-8ceb-4ca8ff10b797` | `auth__admin_requests_list` |
-| ADMIN_JOIN_DECIDE | `POST /api/lark/0f6c6b72-9901-51ec-9e8c-d316284990b0` | `auth__admin_join_decide` |
-| INVITATION_JOIN | `POST /api/lark/9a730d77-3684-50b7-ad29-b7e6dffc6b68` | `auth__invitation_join` |
-| JOIN_STATUS | `GET /api/lark/c797eeec-815d-553a-8e73-589384dac2f6` | `auth__join_status` |
-| QR_CREATE | `POST /api/lark/a6a245b3-e9aa-517e-aa39-4f7998b264b5` | `auth__qr_create` |
-| QR_SCAN | `POST /api/lark/23dd8d34-1d47-5a62-a991-14b600933aaf` | `auth__qr_scan` |
-| QR_APPROVE | `POST /api/lark/590513fd-ac07-5f0a-87a8-88846def4bcf` | `auth__qr_approve` |
-| QR_REJECT | `POST /api/lark/07465b94-2e6e-5fa5-b976-88c948951942` | `auth__qr_reject` |
-| QR_CONSUME | `POST /api/lark/fe921a8a-5d44-5dfa-9e24-164d65d84559` | `auth__qr_consume` |
-| NATIVE_AUTH_START | `POST /api/lark/17f9c48a-8067-50a6-bde8-435a54e91ed3` | `auth__native_start` |
-| NATIVE_AUTH_AUTHORIZE | `GET /api/lark/70dee7e8-6dd1-53ac-b194-e5b1134fee22` | `auth__native_authorize` |
-| NATIVE_AUTH_APPROVE | `POST /api/lark/680ee8fa-f4ff-517e-835a-4878104088e6` | `auth__native_approve` |
-| NATIVE_TOKEN | `POST /api/lark/d58135f1-0413-5a10-8ed0-7f84d4934ee0` | `auth__native_token` |
-| NATIVE_SESSION_GET | `GET /api/lark/88489bfc-99f0-5860-b45f-6f6b44025657` | `auth__native_session_get` |
-| NATIVE_SESSION_REVOKE | `POST /api/lark/14137738-dab6-5d02-8a6f-3ef0fcbada05` | `auth__native_session_revoke` |
-| ADMIN_POLICY_DRAFT | `POST /api/lark/0506d975-22fc-5403-a847-0b21d4e02231` | `auth__policy_draft` |
-| ADMIN_POLICY_UPDATE | `POST /api/lark/f7532324-53b6-575a-aa4e-1c8172c44055` | `auth__policy_update` |
-| ADMIN_POLICY_PREVIEW | `POST /api/lark/aa9dfe1e-014f-5556-8d18-f2527cf38557` | `auth__policy_preview` |
-| ADMIN_POLICY_PUBLISH | `POST /api/lark/1e6aeca2-8878-53e0-8bda-833bc8e21229` | `auth__policy_publish` |
-| ADMIN_POLICY_LIST | `GET /api/lark/ab668a66-9b41-5e90-b8bf-7c0877354c07` | `auth__policy_list` |
-| ADMIN_AUDIT_LIST | `GET /api/lark/876b71ce-575b-5964-b50b-b17bd2349317` | `auth__audit_list` |
-| DELIVERY_RECEIPT | `POST /api/lark/314622d6-4bca-5c7f-b22e-a227947308e8`（mTLS） | `auth__delivery_receipt` |
-| DELIVERY_RETRY | `POST /api/lark/80550901-e6cb-545a-bd47-49ad421bae9c`（mTLS） | `auth__delivery_retry` |
-| RECOVERY_SUBMIT | `POST /api/lark/19d44c9d-7d1d-5db5-bac2-8f9e9764b271` | `auth__recovery_submit` |
-| RECOVERY_STATUS | `POST /api/lark/8f606ce4-6092-56b3-8220-26ab598b552a` | `auth__recovery_status` |
-| SUPPORT_RECOVERY_LIST | `GET /api/lark/c1a00136-ef29-554b-a928-2519fc50b50d`（工作人员 SSO） | `auth__recovery_list` |
-| SUPPORT_RECOVERY_DETAIL | `GET /api/lark/65bb591d-3fd7-5fc0-a34c-4ffa8abab4c8`（工作人员 SSO） | `auth__recovery_detail` |
-| SUPPORT_RECOVERY_PREPARE | `POST /api/lark/0c4b61f1-ddce-5f9b-8db1-375ac8cd868b`（工作人员 SSO） | `auth__recovery_prepare` |
-| SUPPORT_RECOVERY_DECIDE | `POST /api/lark/65234231-ba9d-5c50-bfa3-d8e7f7493466`（工作人员 SSO） | `auth__recovery_decide` |
-| RECOVERY_GRANT | `POST /api/lark/d20be71e-eba1-5768-9c55-634d8cba7758` | `auth__recovery_grant` |
-| RECOVERY_EXECUTE | `POST /api/lark/cf98ef40-e9b1-59bc-bdbb-a69d9f017799` | `auth__recovery_execute` |
-| ADMIN_PROVIDER_LIST | `GET /api/lark/857ef64d-220a-51e7-9581-b40360775b31` | `auth__provider_list` |
-| ADMIN_PROVIDER_CREATE | `POST /api/lark/1b45d3c2-739f-57a3-a8c2-4e841efac9ca` | `auth__provider_create` |
-| ADMIN_PROVIDER_UPDATE | `POST /api/lark/f2e2a787-8318-5e52-80fb-127a33a1e638` | `auth__provider_update` |
-| ADMIN_PROVIDER_TEST | `POST /api/lark/baf75e9d-02a3-5145-94e3-c49e5b215f31` | `auth__provider_test` |
-| ADMIN_PROVIDER_TEST_START | `POST /api/lark/ad41f7de-3b25-52de-87e2-3c0617a71104` | `auth__provider_test_start` |
-| ADMIN_PROVIDER_ENABLE | `POST /api/lark/afd25bfe-5b5b-59e7-a8bf-723ba727bb40` | `auth__provider_enable` |
-| ADMIN_PROVIDER_DISABLE | `POST /api/lark/587eeda0-b102-568f-8f73-befd1a164412` | `auth__provider_disable` |
-| ADMIN_FEDERATED_BIND | `POST /api/lark/e389bf99-425b-511f-bc40-9d612def4b50` | `auth__provider_bind` |
-| SSO_START | `POST /api/lark/58f55229-702c-54c4-ab3b-20c88f7af1ea` | `auth__sso_start` |
-| SSO_CANCEL | `POST /api/lark/b0c38e5d-bc8c-54e1-9943-25fc54192b50` | `auth__sso_cancel` |
-| SSO_OIDC_CALLBACK | `GET /api/lark/d4374de8-8b60-56f4-973a-24ecd1acaac7`（协议回调，固定 303） | `auth__sso_callback` |
-| SSO_SAML_CALLBACK | `POST /api/lark/e26d890f-32db-58db-bd60-0637a07578ae`（协议回调，固定 303） | `auth__sso_callback` |
-| tenantGet | `GET /api/lark/c665631c-6671-539f-89f1-87c646a64383` | `organization__tenant_read` |
-| tenantUpdate | `POST /api/lark/c96a5d6f-aaf0-5c82-99ee-b5ae9153b22a` | `organization__tenant_update` |
-| orgContextGet | `GET /api/lark/e285730e-68b5-5047-b0c1-7a7d7116528f` | `organization__context` |
-| tenantSettingPut | `POST /api/lark/b91260c3-879b-5c1f-b8fd-cd64a83791fd` | `organization__setting_put` |
-| dictionaryItemUpsert | `POST /api/lark/6e984912-1860-57fd-85c5-4c22b500ef82` | `organization__dictionary_item_upsert` |
-| dictionaryList | `GET /api/lark/6302ed32-dc7f-57aa-8118-f35054c0b3ad` | `organization__dictionary_list` |
-| domainCreate | `POST /api/lark/476af8f9-3ae6-5a96-92d1-4d8651a8b416` | `organization__domain_create` |
-| domainList | `GET /api/lark/0acaea9c-0da0-5558-9330-b47620184aa1` | `organization__domain_list` |
-| domainDelete | `POST /api/lark/5423a310-765d-5d3e-ab5a-e19e551d2b45` | `organization__domain_delete` |
-| domainVerify | `POST /api/lark/62c2a12d-348f-5523-9f4d-e01124f498b0` | `organization__domain_verify` |
-| departmentTree | `GET /api/lark/332dade4-ff45-5f85-af62-0232ebbd7248` | `organization__department_tree` |
-| departmentCreate | `POST /api/lark/832501b6-0c5c-5b60-8315-4d43cf79cf89` | `organization__department_create` |
-| departmentUpdate | `POST /api/lark/67dbc33a-1578-5d49-99e3-4e309d8a6dc2` | `organization__department_update` |
-| departmentLeadersSet | `POST /api/lark/df3aa936-81ee-5f64-b590-baf0000c9677` | `organization__department_leaders` |
-| departmentMove | `POST /api/lark/8a15ef2f-c76b-50ef-ad9d-4e37284b3da7` | `organization__department_move` |
-| departmentArchive | `POST /api/lark/5e334a89-11f4-5150-a3f1-99ceeeb92745` | `organization__department_archive` |
-| customFieldCreate | `POST /api/lark/3dcc2845-d008-5e48-8270-2414d3285783` | `organization__field_create` |
-| customFieldUpdate | `POST /api/lark/cea97294-35c8-5d70-b0d4-148b26a61d50` | `organization__field_update` |
-| customFieldList | `GET /api/lark/3cf03138-5101-59c4-b75e-76701e504c8a` | `organization__field_list` |
-| permissionCatalogList | `GET /api/lark/05eb93c6-8c7d-52e0-8573-da98797007c7` | `organization__permission_catalog` |
+| AUTH_BOOTSTRAP | `GET /api/lark/auth_bootstrap` | `auth__bootstrap` |
+| AGREEMENTS_LIST | `GET /api/lark/auth_agreements_list` | `auth__agreements` |
+| AUTH_FLOW_CANCEL | `POST /api/lark/auth_flow_cancel` | `auth__flow_cancel` |
+| NOTIFICATION_PREFERENCES | `POST /api/lark/auth_notification_preferences` | `auth__notification_preferences` |
+| AUTH_FLOW_CREATE | `POST /api/lark/auth_flow_create` | `auth__flow_create` |
+| QR_CANCEL | `POST /api/lark/auth_qr_cancel` | `auth__qr_cancel` |
+| QR_STATUS | `GET /api/lark/auth_qr_status` | `auth__qr_status` |
+| AGREEMENT_CONSENT | `POST /api/lark/auth_agreement_consent` | `auth__consent` |
+| AUTH_OTP_STATUS | `GET /api/lark/auth_otp_status` | `auth__otp_status` |
+| AUTH_OTP_SEND | `POST /api/lark/auth_otp_send` | `auth__otp_send` |
+| AUTH_OTP_VERIFY | `POST /api/lark/auth_otp_verify` | `auth__otp_verify` |
+| AUTH_ACCOUNTS | `GET /api/lark/auth_accounts` | `auth__accounts` |
+| AUTH_PASSWORD_VERIFY | `POST /api/lark/auth_password_verify` | `auth__password_verify` |
+| AUTH_ACCOUNT_SELECT | `POST /api/lark/auth_account_select` | `auth__account_select` |
+| AUTH_MFA_VERIFY | `POST /api/lark/auth_mfa_verify` | `auth__mfa_verify` |
+| PASSWORD_INITIAL | `POST /api/lark/auth_password_initial` | `auth__password_initial` |
+| MFA_ENROLL_START | `POST /api/lark/auth_mfa_enroll_start` | `auth__mfa_enroll_start` |
+| MFA_ENROLL_CONFIRM | `POST /api/lark/auth_mfa_enroll_confirm` | `auth__mfa_enroll_confirm` |
+| MFA_ENROLL_CANCEL | `POST /api/lark/auth_mfa_enroll_cancel` | `auth__mfa_enroll_cancel` |
+| MFA_CODES_ACK | `POST /api/lark/auth_mfa_codes_ack` | `auth__mfa_codes_ack` |
+| MFA_FLOW_CODES_REGENERATE | `POST /api/lark/auth_mfa_flow_codes_regenerate` | `auth__mfa_flow_codes_regenerate` |
+| SESSION_REFRESH | `POST /api/lark/auth_session_refresh` | `auth__session_refresh` |
+| AUTH_COMPLETE | `POST /api/lark/auth_complete` | `auth__complete` |
+| SESSION_CONTEXTS | `GET /api/lark/auth_session_contexts` | `auth__session_contexts` |
+| DEVICES_LIST | `GET /api/lark/auth_devices_list` | `auth__devices_list` |
+| SESSION_REVOKE | `POST /api/lark/auth_session_revoke` | `auth__session_revoke` |
+| PASSWORD_RESET | `POST /api/lark/auth_password_reset` | `auth__password_reset` |
+| ACCOUNT_SECURITY_GET | `GET /api/lark/auth_account_security_get` | `auth__security_overview` |
+| AUTH_GRANT_CREATE | `POST /api/lark/auth_grant_create` | `auth__grant_create` |
+| ACCOUNT_PASSWORD_CHANGE | `POST /api/lark/auth_account_password_change` | `auth__password_change` |
+| MFA_DISABLE | `POST /api/lark/auth_mfa_disable` | `auth__mfa_disable` |
+| MFA_CODES_REGENERATE | `POST /api/lark/auth_mfa_codes_regenerate` | `auth__account_codes_regenerate` |
+| ACCOUNT_CODES_ACK | `POST /api/lark/auth_account_codes_ack` | `auth__account_codes_ack` |
+| AUTH_FLOW_GET | `GET /api/lark/auth_flow_get` | `auth__flow_get` |
+| BINDING_CHANGE | `POST /api/lark/auth_binding_change` | `auth__binding_change` |
+| ADMIN_EFFECTIVE_POLICY | `GET /api/lark/auth_admin_effective_policy` | `auth__admin_effective_policy` |
+| ADMIN_RECOVERY_ADMINS | `GET /api/lark/auth_admin_recovery_admins` | `auth__admin_recovery_admins` |
+| ADMIN_RECOVERY_ADMIN_REGISTER | `POST /api/lark/auth_admin_recovery_admin_register` | `auth__admin_recovery_admin_register` |
+| ADMIN_ACCOUNT_RESTRICT | `POST /api/lark/auth_admin_account_restrict` | `auth__admin_account_restrict` |
+| ONBOARDING_TENANT_CREATE | `POST /api/lark/auth_onboarding_tenant_create` | `auth__registration` |
+| ADMIN_INVITATION_CREATE | `POST /api/lark/auth_admin_invitation_create` | `auth__admin_invitation_create` |
+| INVITATION_PREVIEW | `POST /api/lark/auth_invitation_preview` | `auth__invitation_preview` |
+| ADMIN_INVITATION_REVOKE | `POST /api/lark/auth_admin_invitation_revoke` | `auth__admin_invitation_revoke` |
+| ADMIN_INVITATION_LIST | `GET /api/lark/auth_admin_invitation_list` | `auth__admin_invitations_list` |
+| ADMIN_JOIN_LIST | `GET /api/lark/auth_admin_join_list` | `auth__admin_requests_list` |
+| ADMIN_JOIN_DECIDE | `POST /api/lark/auth_admin_join_decide` | `auth__admin_join_decide` |
+| INVITATION_JOIN | `POST /api/lark/auth_invitation_join` | `auth__invitation_join` |
+| JOIN_STATUS | `GET /api/lark/auth_join_status` | `auth__join_status` |
+| QR_CREATE | `POST /api/lark/auth_qr_create` | `auth__qr_create` |
+| QR_SCAN | `POST /api/lark/auth_qr_scan` | `auth__qr_scan` |
+| QR_APPROVE | `POST /api/lark/auth_qr_approve` | `auth__qr_approve` |
+| QR_REJECT | `POST /api/lark/auth_qr_reject` | `auth__qr_reject` |
+| QR_CONSUME | `POST /api/lark/auth_qr_consume` | `auth__qr_consume` |
+| NATIVE_AUTH_START | `POST /api/lark/auth_native_auth_start` | `auth__native_start` |
+| NATIVE_AUTH_AUTHORIZE | `GET /api/lark/auth_native_auth_authorize` | `auth__native_authorize` |
+| NATIVE_AUTH_APPROVE | `POST /api/lark/auth_native_auth_approve` | `auth__native_approve` |
+| NATIVE_TOKEN | `POST /api/lark/auth_native_token` | `auth__native_token` |
+| NATIVE_SESSION_GET | `GET /api/lark/auth_native_session_get` | `auth__native_session_get` |
+| NATIVE_SESSION_REVOKE | `POST /api/lark/auth_native_session_revoke` | `auth__native_session_revoke` |
+| ADMIN_POLICY_DRAFT | `POST /api/lark/auth_admin_policy_draft` | `auth__policy_draft` |
+| ADMIN_POLICY_UPDATE | `POST /api/lark/auth_admin_policy_update` | `auth__policy_update` |
+| ADMIN_POLICY_PREVIEW | `POST /api/lark/auth_admin_policy_preview` | `auth__policy_preview` |
+| ADMIN_POLICY_PUBLISH | `POST /api/lark/auth_admin_policy_publish` | `auth__policy_publish` |
+| ADMIN_POLICY_LIST | `GET /api/lark/auth_admin_policy_list` | `auth__policy_list` |
+| ADMIN_AUDIT_LIST | `GET /api/lark/auth_admin_audit_list` | `auth__audit_list` |
+| DELIVERY_RECEIPT | `POST /api/lark/auth_delivery_receipt`（mTLS） | `auth__delivery_receipt` |
+| DELIVERY_RETRY | `POST /api/lark/auth_delivery_retry`（mTLS） | `auth__delivery_retry` |
+| RECOVERY_SUBMIT | `POST /api/lark/auth_recovery_submit` | `auth__recovery_submit` |
+| RECOVERY_STATUS | `POST /api/lark/auth_recovery_status` | `auth__recovery_status` |
+| SUPPORT_RECOVERY_LIST | `GET /api/lark/auth_support_recovery_list`（工作人员 SSO） | `auth__recovery_list` |
+| SUPPORT_RECOVERY_DETAIL | `GET /api/lark/auth_support_recovery_detail`（工作人员 SSO） | `auth__recovery_detail` |
+| SUPPORT_RECOVERY_PREPARE | `POST /api/lark/auth_support_recovery_prepare`（工作人员 SSO） | `auth__recovery_prepare` |
+| SUPPORT_RECOVERY_DECIDE | `POST /api/lark/auth_support_recovery_decide`（工作人员 SSO） | `auth__recovery_decide` |
+| RECOVERY_GRANT | `POST /api/lark/auth_recovery_grant` | `auth__recovery_grant` |
+| RECOVERY_EXECUTE | `POST /api/lark/auth_recovery_execute` | `auth__recovery_execute` |
+| ADMIN_PROVIDER_LIST | `GET /api/lark/auth_admin_provider_list` | `auth__provider_list` |
+| ADMIN_PROVIDER_CREATE | `POST /api/lark/auth_admin_provider_create` | `auth__provider_create` |
+| ADMIN_PROVIDER_UPDATE | `POST /api/lark/auth_admin_provider_update` | `auth__provider_update` |
+| ADMIN_PROVIDER_TEST | `POST /api/lark/auth_admin_provider_test` | `auth__provider_test` |
+| ADMIN_PROVIDER_TEST_START | `POST /api/lark/auth_admin_provider_test_start` | `auth__provider_test_start` |
+| ADMIN_PROVIDER_ENABLE | `POST /api/lark/auth_admin_provider_enable` | `auth__provider_enable` |
+| ADMIN_PROVIDER_DISABLE | `POST /api/lark/auth_admin_provider_disable` | `auth__provider_disable` |
+| ADMIN_FEDERATED_BIND | `POST /api/lark/auth_admin_federated_bind` | `auth__provider_bind` |
+| SSO_START | `POST /api/lark/auth_sso_start` | `auth__sso_start` |
+| SSO_CANCEL | `POST /api/lark/auth_sso_cancel` | `auth__sso_cancel` |
+| SSO_OIDC_CALLBACK | `GET /api/lark/auth_sso_oidc_callback`（协议回调，固定 303） | `auth__sso_callback` |
+| SSO_SAML_CALLBACK | `POST /api/lark/auth_sso_saml_callback`（协议回调，固定 303） | `auth__sso_callback` |
+| tenantGet | `GET /api/lark/organization_tenant_get` | `organization__tenant_read` |
+| tenantUpdate | `POST /api/lark/organization_tenant_update` | `organization__tenant_update` |
+| orgContextGet | `GET /api/lark/organization_org_context_get` | `organization__context` |
+| tenantSettingPut | `POST /api/lark/organization_tenant_setting_put` | `organization__setting_put` |
+| dictionaryItemUpsert | `POST /api/lark/organization_dictionary_item_upsert` | `organization__dictionary_item_upsert` |
+| dictionaryList | `GET /api/lark/organization_dictionary_list` | `organization__dictionary_list` |
+| domainCreate | `POST /api/lark/organization_domain_create` | `organization__domain_create` |
+| domainList | `GET /api/lark/organization_domain_list` | `organization__domain_list` |
+| domainDelete | `POST /api/lark/organization_domain_delete` | `organization__domain_delete` |
+| domainVerify | `POST /api/lark/organization_domain_verify` | `organization__domain_verify` |
+| departmentTree | `GET /api/lark/organization_department_tree` | `organization__department_tree` |
+| departmentCreate | `POST /api/lark/organization_department_create` | `organization__department_create` |
+| departmentUpdate | `POST /api/lark/organization_department_update` | `organization__department_update` |
+| departmentLeadersSet | `POST /api/lark/organization_department_leaders_set` | `organization__department_leaders` |
+| departmentMove | `POST /api/lark/organization_department_move` | `organization__department_move` |
+| departmentArchive | `POST /api/lark/organization_department_archive` | `organization__department_archive` |
+| customFieldCreate | `POST /api/lark/organization_custom_field_create` | `organization__field_create` |
+| customFieldUpdate | `POST /api/lark/organization_custom_field_update` | `organization__field_update` |
+| customFieldList | `GET /api/lark/organization_custom_field_list` | `organization__field_list` |
+| permissionCatalogList | `GET /api/lark/organization_permission_catalog_list` | `organization__permission_catalog` |
 
 协议接口可选 query：`purpose=register|join|reconfirm`（默认 register）、`locale`（默认 zh-CN）。重复、空串和未知参数拒绝执行。JSON 响应使用 `{ok:true,data}` / `{ok:false,error:{code,message,details?}}`，同时返回服务端生成的 `X-Request-Id` 和 `Cache-Control: no-store`。
 
@@ -210,7 +216,7 @@ python3 scripts/build-dsl-operation-manifest.py --check
 python3 design/auth/tech-doc/api/verify.py
 ```
 
-文档生成需要 `design/auth/tech-doc/api/requirements.txt` 中的依赖。`operation-manifest.json` 固定原方法、路径、operationId 和 UUID；已验证地址由生成链投影，未完成接口继续标为待实现。规格校验结果与真实服务报告分开，原始 UI 用例不因后端子断言通过而被标记通过。
+文档生成需要 `design/auth/tech-doc/api/requirements.txt` 中的依赖。`operation-manifest.json` 记录原方法、路径、operationId 及当前文件名标识；已验证地址由生成链投影，未完成接口继续标为待实现。规格校验结果与真实服务报告分开，原始 UI 用例不因后端子断言通过而被标记通过。
 
 TOTP 保险库接收 `POST {reference,tenant_id}`，仅返回相同引用、租户及规范 Base64 的 `secret_base64`（16–64 字节）。引用格式为 `vault://lark/auth/totp/<UUID>`。宿主拒绝重定向，设置 5 秒和 4 KiB 响应上限；密钥不进入 DSL 变量。TOTP 校验组件仅返回匹配结果与时间步，时间步及恢复码的防重放由事务内 JSON DSL 更新负责。
 
@@ -230,12 +236,12 @@ MFA 确认提升账号安全版本，使旧会话失效。当前原流程凭版�
 
 | 原 operationId | 实际入口 | Fragment |
 |---|---|---|
-| ADMIN_EFFECTIVE_POLICY | `GET /api/lark/73375b59-713c-584c-9a9a-e8a0c6053ea4` | `auth__admin_effective_policy` |
-| ADMIN_RECOVERY_ADMINS | `GET /api/lark/a319ab1b-bbb7-5eb7-93e1-7a753bb2f444` | `auth__admin_recovery_admins` |
-| ADMIN_RECOVERY_ADMIN_REGISTER | `POST /api/lark/f6c96d4b-6f45-5267-b86c-e595fbcc72f4` | `auth__admin_recovery_admin_register` |
-| ADMIN_ACCOUNT_RESTRICT | `POST /api/lark/1d8e398a-fb68-5e73-a8fd-87795f2df641` | `auth__admin_account_restrict` |
+| ADMIN_EFFECTIVE_POLICY | `GET /api/lark/auth_admin_effective_policy` | `auth__admin_effective_policy` |
+| ADMIN_RECOVERY_ADMINS | `GET /api/lark/auth_admin_recovery_admins` | `auth__admin_recovery_admins` |
+| ADMIN_RECOVERY_ADMIN_REGISTER | `POST /api/lark/auth_admin_recovery_admin_register` | `auth__admin_recovery_admin_register` |
+| ADMIN_ACCOUNT_RESTRICT | `POST /api/lark/auth_admin_account_restrict` | `auth__admin_account_restrict` |
 
-企业注册：`POST /api/lark/d1dffac2-0948-5c3e-8794-d8e45d10d9e6` → `auth__registration`。执行约束及通用组件升级见 `contracts/auth/onboarding.md`；需先完成 register Flow、当前协议确认与手机号 OTP，注册后继续首次设密、TOTP 和恢复码确认。
+企业注册：`POST /api/lark/auth_onboarding_tenant_create` → `auth__registration`。执行约束及通用组件升级见 `contracts/auth/onboarding.md`；需先完成 register Flow、当前协议确认与手机号 OTP，注册后继续首次设密、TOTP 和恢复码确认。
 
 邀请创建、预览、列表、撤销、审批及加入：8 项实际入口与事务规则见 [invitations.md](contracts/auth/invitations.md)。同版本报告通过后才更新验证计数。
 
@@ -243,11 +249,11 @@ MFA 确认提升账号安全版本，使旧会话失效。当前原流程凭版�
 
 | 原 operationId | 实际入口 | Fragment |
 |---|---|---|
-| QR_CREATE | `POST /api/lark/a6a245b3-e9aa-517e-aa39-4f7998b264b5` | `auth__qr_create` |
-| QR_SCAN | `POST /api/lark/23dd8d34-1d47-5a62-a991-14b600933aaf` | `auth__qr_scan` |
-| QR_APPROVE | `POST /api/lark/590513fd-ac07-5f0a-87a8-88846def4bcf` | `auth__qr_approve` |
-| QR_REJECT | `POST /api/lark/07465b94-2e6e-5fa5-b976-88c948951942` | `auth__qr_reject` |
-| QR_CONSUME | `POST /api/lark/fe921a8a-5d44-5dfa-9e24-164d65d84559` | `auth__qr_consume` |
+| QR_CREATE | `POST /api/lark/auth_qr_create` | `auth__qr_create` |
+| QR_SCAN | `POST /api/lark/auth_qr_scan` | `auth__qr_scan` |
+| QR_APPROVE | `POST /api/lark/auth_qr_approve` | `auth__qr_approve` |
+| QR_REJECT | `POST /api/lark/auth_qr_reject` | `auth__qr_reject` |
+| QR_CONSUME | `POST /api/lark/auth_qr_consume` | `auth__qr_consume` |
 
 `LARK_AUTH_QR_AUTHORIZE_URL` 必须显式配置为可信 HTTPS 授权页，不含用户名、查询参数或片段；不从请求 Host 推导。前端页面不在本次后端交付范围。二维码秘密只在 URL 片段首次返回，数据库仅存摘要。授权端支持真实 H5 Cookie 或 Native Bearer 会话，禁止混用凭据；消费端仍是原始浏览器。详细生命周期见 `contracts/auth/qr.md`。
 
@@ -255,12 +261,12 @@ MFA 确认提升账号安全版本，使旧会话失效。当前原流程凭版�
 
 | 原 operationId | 实际入口 | Fragment |
 |---|---|---|
-| NATIVE_AUTH_START | `POST /api/lark/17f9c48a-8067-50a6-bde8-435a54e91ed3` | `auth__native_start` |
-| NATIVE_AUTH_AUTHORIZE | `GET /api/lark/70dee7e8-6dd1-53ac-b194-e5b1134fee22` | `auth__native_authorize` |
-| NATIVE_AUTH_APPROVE | `POST /api/lark/680ee8fa-f4ff-517e-835a-4878104088e6` | `auth__native_approve` |
-| NATIVE_TOKEN | `POST /api/lark/d58135f1-0413-5a10-8ed0-7f84d4934ee0` | `auth__native_token` |
-| NATIVE_SESSION_GET | `GET /api/lark/88489bfc-99f0-5860-b45f-6f6b44025657` | `auth__native_session_get` |
-| NATIVE_SESSION_REVOKE | `POST /api/lark/14137738-dab6-5d02-8a6f-3ef0fcbada05` | `auth__native_session_revoke` |
+| NATIVE_AUTH_START | `POST /api/lark/auth_native_auth_start` | `auth__native_start` |
+| NATIVE_AUTH_AUTHORIZE | `GET /api/lark/auth_native_auth_authorize` | `auth__native_authorize` |
+| NATIVE_AUTH_APPROVE | `POST /api/lark/auth_native_auth_approve` | `auth__native_approve` |
+| NATIVE_TOKEN | `POST /api/lark/auth_native_token` | `auth__native_token` |
+| NATIVE_SESSION_GET | `GET /api/lark/auth_native_session_get` | `auth__native_session_get` |
+| NATIVE_SESSION_REVOKE | `POST /api/lark/auth_native_session_revoke` | `auth__native_session_revoke` |
 
 客户端注册、PKCE、Cookie/Bearer 选择、撤销与 Worker 边界见 [native.md](contracts/auth/native.md)。文档工作区生成的 `dsl-calls.sh` 使用 `LARK_NATIVE_ACCESS_TOKEN`；双入口操作通过 `LARK_AUTH_MODE=cookie|bearer` 选择一种凭据。
 
@@ -270,17 +276,17 @@ MFA 确认提升账号安全版本，使旧会话失效。当前原流程凭版�
 
 | operationId | 实际调用 | 业务 Fragment |
 |---|---|---|
-| ADMIN_POLICY_DRAFT | `POST /api/lark/0506d975-22fc-5403-a847-0b21d4e02231` | `auth__policy_draft` |
-| ADMIN_POLICY_UPDATE | `POST /api/lark/f7532324-53b6-575a-aa4e-1c8172c44055` | `auth__policy_update` |
-| ADMIN_POLICY_PREVIEW | `POST /api/lark/aa9dfe1e-014f-5556-8d18-f2527cf38557` | `auth__policy_preview` |
-| ADMIN_POLICY_PUBLISH | `POST /api/lark/1e6aeca2-8878-53e0-8bda-833bc8e21229` | `auth__policy_publish` |
-| ADMIN_POLICY_LIST | `GET /api/lark/ab668a66-9b41-5e90-b8bf-7c0877354c07` | `auth__policy_list` |
+| ADMIN_POLICY_DRAFT | `POST /api/lark/auth_admin_policy_draft` | `auth__policy_draft` |
+| ADMIN_POLICY_UPDATE | `POST /api/lark/auth_admin_policy_update` | `auth__policy_update` |
+| ADMIN_POLICY_PREVIEW | `POST /api/lark/auth_admin_policy_preview` | `auth__policy_preview` |
+| ADMIN_POLICY_PUBLISH | `POST /api/lark/auth_admin_policy_publish` | `auth__policy_publish` |
+| ADMIN_POLICY_LIST | `GET /api/lark/auth_admin_policy_list` | `auth__policy_list` |
 
 新注册租户在创建事务内获得可编辑的 `auth.default` 发布基线。修改范围、新旧有效版本覆盖范围、CAS、幂等重放、300 秒预览、独立恢复路径及同事务撤销/审计/Outbox 由 DSL 完成。预认证路由只设置 RLS 分区，发布使用批准的路由租户与 grant 校验账号，不能伪造可信身份。预算、协议及限制见 [策略契约](contracts/auth/policy.md)。
 
 整批服务测试通过 `npm run test:lark` 执行。每个用例可能包含多个真实 HTTP 请求、密码散列及数据库断言，默认场景总时限为 30 秒；Auth 每个文件创建完整 229 表、受限角色并完成发布预校验的初始化阶段单独允许 120 秒；包含 Worker 启动或真实 TOTP 时间步的用例显式声明更长时限。此时限不修改运行时单请求 deadline、事务预算、Worker 领取规则或任务处理等待上限。报告记录测试并发数及场景时限，负载目标仍须独立验证。
 
-认证审计实际入口：`GET /api/lark/876b71ce-575b-5964-b50b-b17bd2349317`，调用 `auth__audit_list`。需要当前后台会话及 `auth.audit.read`；按目标成员权限裁剪两个租户日志源，游标与会话、筛选条件绑定。详细分页、公开字段、时间精度及事务投影规则见 [审计契约](contracts/auth/audit.md)。
+认证审计实际入口：`GET /api/lark/auth_admin_audit_list`，调用 `auth__audit_list`。需要当前后台会话及 `auth.audit.read`；按目标成员权限裁剪两个租户日志源，游标与会话、筛选条件绑定。详细分页、公开字段、时间精度及事务投影规则见 [审计契约](contracts/auth/audit.md)。
 
 SSO 调用、固定回调地址、宿主 IdP 白名单、凭据保险库及材料清理契约见 Lark 工作区 `design/auth/tech-doc/api/sso-runtime.json`。回调 303 本身不证明登录成功；原浏览器继续领取流程。管理员 SSO 仍需本地 TOTP。
 

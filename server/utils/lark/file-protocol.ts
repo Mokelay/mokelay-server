@@ -7,19 +7,19 @@ import { mokelayError } from 'mokelay-server-core/utils/mokelay-error'
 import { requestByteSource, BinaryTransportError } from '../binary-transport'
 
 const bindings = {
- 'files.upload': { uuid:'2a348009-3c1e-5526-b1ec-28e4133000b8',operationId:'fileUploadContent',method:'PUT',fields:['upload_id'] },
- 'files.download': { uuid:'1889a3c5-83e8-52a6-abea-48022886a100',operationId:'fileObjectContent',method:'GET',fields:['object_id','resource_kind','resource_id'] },
+ 'files.upload': { uuid:'files_upload_content',operationId:'fileUploadContent',method:'PUT',fields:['upload_id'] },
+ 'files.download': { uuid:'files_object_content',operationId:'fileObjectContent',method:'GET',fields:['object_id','resource_kind','resource_id'] },
 } as const
 type Binding = keyof typeof bindings
 type Entry = ApplicationRelease['http'][number]
 const messengerBindings = {
- 'files.upload': { uuid:'5f374f2a-770d-5a62-88ff-c02dbd355838', operationId:'uploadContent', method:'PUT', fields:['upload_id'] },
- 'files.download': { uuid:'48db0ffb-80ae-5d2a-851a-c6e2359e8705', operationId:'attachmentGet', method:'GET', fields:['attachment_id'] },
+ 'files.upload': { uuid:'messenger_upload_content', operationId:'uploadContent', method:'PUT', fields:['upload_id'] },
+ 'files.download': { uuid:'messenger_attachment_get', operationId:'attachmentGet', method:'GET', fields:['attachment_id'] },
 } as const
 const messengerJson = [
- { uuid:'48e2fead-9bdf-567c-9abc-323547662859', operationId:'uploadCreate', method:'POST' },
- { uuid:'be552d3c-364b-54d8-b962-b61db0af823a', operationId:'uploadComplete', method:'POST' },
- { uuid:'70da5d69-6ca2-5291-b309-b8e968753f45', operationId:'uploadStatus', method:'GET' },
+ { uuid:'messenger_upload_create', operationId:'uploadCreate', method:'POST' },
+ { uuid:'messenger_upload_complete', operationId:'uploadComplete', method:'POST' },
+ { uuid:'messenger_upload_status', operationId:'uploadStatus', method:'GET' },
 ] as const
 const invalid = (): never => { throw new BinaryTransportError('BINARY_REQUEST_INVALID',400) }
 export function isLarkFileProtocolPath(path:string) {

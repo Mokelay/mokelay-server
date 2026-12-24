@@ -18,7 +18,7 @@ async function fixture(kind = 'email', value = 'User+Tag@example.test') {
   return { b, flow: flow!, challenge: challenge! }
 }
 async function status(f: Awaited<ReturnType<typeof fixture>>, extra = '', cookie = f.b.cookie) {
-  const response = await fetch(service.base + '/api/lark/87556647-928f-52fe-a428-acca757618a1?flow_id='+f.flow.public_id+'&challenge_id='+f.challenge.public_id+extra,{headers:{cookie}})
+  const response = await fetch(service.base + '/api/lark/auth_otp_status?flow_id='+f.flow.public_id+'&challenge_id='+f.challenge.public_id+extra,{headers:{cookie}})
   return { response, body: await response.json() }
 }
 describe('Auth challenge status through the actual HTTP DSL', () => {

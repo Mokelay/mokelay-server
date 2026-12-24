@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { beforeAll, afterAll, afterEach, describe, expect, it } from 'vitest'
 import { authService } from '../helpers/lark-auth'
 import { auditedFetch, recordLarkEvidence } from '../helpers/lark-evidence'
-const receiptPath = '/api/lark/314622d6-4bca-5c7f-b22e-a227947308e8'
-const retryPath = '/api/lark/80550901-e6cb-545a-bd47-49ad421bae9c'
+const receiptPath = '/api/lark/auth_delivery_receipt'
+const retryPath = '/api/lark/auth_delivery_retry'
 let service: Awaited<ReturnType<typeof authService>>
 beforeAll(async () => { service = await authService() }, 120_000)
 afterAll(async () => { if (service) await service.close() })

@@ -1,3 +1,4 @@
+import { requestSource } from '../local-development'
 import { messengerContentError } from './messenger-content-error'
 import { isCalendarBookingEntry, resolveCalendarBookingCapabilities, isCalendarEventEntry, augmentCalendarEventCapabilities } from './calendar-event-runtime'
 import { isCalendarCollaborationEntry, augmentCalendarCollaborationCapabilities, isCalendarEventsEntry, resolveCalendarCollaborationCapabilities, calendarServiceActor } from './calendar-collaboration'
@@ -71,6 +72,8 @@ import { resolveLarkFederationProfile, resolveLarkSsoMaterial } from './federati
 import { larkSsoProtocolPolicy, prepareLarkSsoCallback, finishLarkSsoCallback } from './sso-protocol'
 import { larkServicePolicy, larkServiceRegistry } from './service-config'
 import { verifyServiceRequest } from '../service-identity'
+import { handleLarkPreflight, isLarkApi } from './cors'
+import { larkApiOrigin, larkPublicOrigins } from './origins'
 import { larkStaffConfiguration, larkStaffPolicy } from './staff-config'
 import { verifyStaffRequest } from '../staff-event'
 import { defineEventHandler, getCookie, getHeader, getQuery, readBody, getRouterParam, setResponseHeader, setResponseStatus } from 'h3'
@@ -347,7 +350,7 @@ const isFileEntry = (entry: ApplicationSnapshot['manifest']['http'][number]) =>
 
 function docsSocketUrl(origin:string|undefined) {
   if(!origin||!larkPublicOrigins().includes(origin))throw moduleError('CSRF_INVALID', authErrors.CSRF_INVALID)
-  const url=new URL('/api/docs/v1/realtime',origin)
+  const url=new URL('/api/docs/v1/realtime',larkApiOrigin() ?? origin)
   if(url.protocol==='https:')url.protocol='wss:'
   else if(url.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(url.hostname))url.protocol='ws:'
   else throw moduleError('CSRF_INVALID', authErrors.CSRF_INVALID)
@@ -561,17 +564,6 @@ export function larkPublishedAuthMethods(manifest: ApplicationSnapshot['manifest
   return configured.filter(method => complete[method])
 }
 
-export function larkPublicOrigins(): string[] {
-  const origins = (process.env.LARK_PUBLIC_ORIGINS ?? '').split(',').map(value => value.trim()).filter(Boolean)
-  if (!origins.length || origins.some(origin => {
-    try {
-      const url = new URL(origin)
-      return !['https:', 'http:'].includes(url.protocol) || url.origin !== origin || Boolean(url.username || url.password)
-    } catch { return true }
-  })) throw mokelayError('RUNTIME_CONTEXT_INVALID', 'LARK_PUBLIC_ORIGINS 必须登记完整且无路径的可信 Origin。', 503)
-  return origins
-}
-
 /** Host-registered frontend destination. Never derive an authorization URL from request headers. */
 export function larkQrAuthorizeUrl(): string | null {
   const value = process.env.LARK_AUTH_QR_AUTHORIZE_URL
@@ -696,7 +688,17 @@ export function createLarkApplication(options: {
       // Core hands out detached copies. Keep one private view per immutable
       // snapshot, never shared with the DSL or returned to callers.
       const manifest = release.manifest
+      // Core verifies DSL identity and route uniqueness. Lark also pins the
+      // filename, including binary, callback and private service endpoints.
+      for (const asset of manifest.assets) {
+        if (asset.kind !== 'endpoint') continue
+        if (!asset.uuid || !/^[a-z][a-z0-9_]*$/.test(asset.uuid) || !isLarkApi(asset.uuid)
+          || asset.path !== `apis/${asset.uuid}.json`) {
+          throw mokelayError('APPLICATION_RELEASE_INVALID', `Lark 接口标识必须与业务文件名一致：${asset.path}`, 503)
+        }
+      }
       for (const entry of manifest.http) {
+        if (entry.path !== `/api/lark/${entry.uuid}`) throw mokelayError('APPLICATION_RELEASE_INVALID', 'Lark 路径与接口标识不一致。', 503)
         if (entry.transport === 'protocol' && !isMessengerCsvEntry(entry) && !isDocsPublicEntry(entry)) isFileEntry(entry) ? larkFileProtocolPolicy(entry) : larkSsoProtocolPolicy(entry)
         if (entry.auth === 'service') larkServicePolicy(entry)
         if (entry.auth === 'staff') larkStaffPolicy(entry)
@@ -743,6 +745,8 @@ export function createLarkApplication(options: {
       const manifest = manifests.get(release)!
       const entry = manifest.http.find(item => item.uuid === uuid)
       if (!entry) throw mokelayError('API_JSON_NOT_FOUND', '此发布没有登记该 HTTP 入口。', 404)
+      const staffConfiguration = entry.auth === 'staff' ? larkStaffConfiguration() : undefined
+      if (handleLarkPreflight(event, entry, staffConfiguration?.allowedOrigins)) return ''
       await ensureLarkMysqlRuntime()
       if (isDocsPublicEntry(entry)) return await handleDocsPublic(event, entry, release, runtime, traceId, larkPublicOrigins())
       if (entry.transport === 'protocol' && !isFileEntry(entry) && !isMessengerCsvEntry(entry)) {
@@ -751,7 +755,7 @@ export function createLarkApplication(options: {
           await prepareLarkSsoCallback(event, entry)
           const context = createExecutionContext({ traceId, entrypoint: 'http', releaseId: release.releaseId,
             protocol: { binding: entry.protocolPolicy! }, databaseScope: { authFlow: 'pre_auth' },
-            requestSource: event.node.req.socket.remoteAddress ? { ip: event.node.req.socket.remoteAddress } : undefined })
+            requestSource: requestSource(event.node.req.socket.remoteAddress) })
           await executeApiJson(event, await release.loadApiJson(entry.uuid), { ...runtime, context, loadApiJson: release.loadApiJson })
         } catch { /* Protocol errors are stored by the owning DSL when the state is valid. */ }
         return finishLarkSsoCallback(event)
@@ -762,10 +766,10 @@ export function createLarkApplication(options: {
         || (['organization', 'contacts'].includes(entry.module) && entry.auth === 'session' && !entry.routing && !entry.protocolPolicy)
         || isCalendarBookingEntry(entry) || isCalendarDeviceEntry(entry) || isCalendarEventsEntry(entry) || isDocsSessionEntry(entry) || isCalendarSessionEntry(entry) || isTasksSessionEntry(entry) || isTasksSyncEntry(entry) || isMessengerSessionEntry(entry) || isMessengerOrganizationEntry(entry) || isMessengerScanEntry(entry) || isMessengerIngestEntry(entry) || isMessengerRetentionServiceEntry(entry)
         || (entry.module === 'messenger' && entry.auth === 'service' && entry.servicePolicy === 'messenger.media.result'
-          && entry.uuid === 'a592492e-8091-53c0-b01a-8b7becd693ae' && entry.origin.operationId === 'mediaResult'
+          && entry.uuid === 'messenger_media_result' && entry.origin.operationId === 'mediaResult'
           && !entry.routing && !entry.protocolPolicy && !entry.staffPolicy && !entry.accountContext)
         || (isFileEntry(entry) && !entry.routing && !entry.staffPolicy && !entry.accountContext && (entry.auth === 'session' || entry.auth === 'service')))) throw mokelayError('RUNTIME_CAPABILITY_DENIED', '此入口尚未装配身份适配器。', 403)
-      let context = createExecutionContext({ traceId, entrypoint: 'http', releaseId: release.releaseId, requestSource: event.node.req.socket.remoteAddress ? { ip: event.node.req.socket.remoteAddress } : undefined, databaseScope: { authFlow: 'pre_auth' } })
+      let context = createExecutionContext({ traceId, entrypoint: 'http', releaseId: release.releaseId, requestSource: requestSource(event.node.req.socket.remoteAddress), databaseScope: { authFlow: 'pre_auth' } })
       let calendarActor: ReturnType<typeof calendarServiceActor> | undefined
       let deviceActor: ReturnType<typeof calendarDeviceActor> | undefined
       let tasksActor: ReturnType<typeof tasksEventActor> | undefined
@@ -785,9 +789,9 @@ export function createLarkApplication(options: {
             ...(tasksActor ? { routingTenantId: tasksActor.tenantId } : {}),
             ...(ingestActor ? { routingTenantId: ingestActor.tenantId } : {}) } })
       }
-      if (entry.auth === 'staff') {
+      if (staffConfiguration) {
         larkStaffPolicy(entry)
-        const configuration = larkStaffConfiguration()
+        const configuration = staffConfiguration
         try {
           const staff = await verifyStaffRequest(event.node.req, configuration.verify, configuration.introspect, configuration.allowedOrigins)
           context = createExecutionContext({ traceId, entrypoint: 'http', releaseId: release.releaseId, requestSource: context.requestSource,

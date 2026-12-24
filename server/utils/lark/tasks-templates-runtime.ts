@@ -2,9 +2,9 @@ import type {ApplicationRelease} from 'mokelay-server-core/utils/application-rel
 import type {CapabilityPolicy,ExecutionContext} from 'mokelay-server-core/utils/execution-context'
 
 const entries=new Map([
- ['b6b352a5-5a15-5217-9a35-217b79d466ba','templateList'],
- ['217e4fb4-f346-55cc-9d16-3f97027efcd8','templatePreview'],
- ['e3c6ec56-7884-5bf4-a715-0abbbc486847','templateInstantiate'],
+ ['tasks_template_list','templateList'],
+ ['tasks_template_preview','templatePreview'],
+ ['tasks_template_instantiate','templateInstantiate'],
 ])
 export function isTasksTemplateEntry(entry:ApplicationRelease['http'][number]) {
  const op=entries.get(entry.uuid)

@@ -18,7 +18,7 @@ core release containing this loader change together with the reorganized assets.
 
 ## API
 
-- `GET|POST /api/{app}/{API_JSON_UUID}` (platform: `mokelay`, reimbursement: `lark`)
+- `GET|POST /api/{app}/{API_JSON_UUID}` (platform `mokelay`, Lark `lark` including the reimbursement example)
 - `GET /api/database/schema`
 - `POST /api/mokelay/analyze-data-source`
 - `POST /api/mokelay/ai-generate-dsl`
@@ -35,14 +35,14 @@ Read public database table metadata with `GET /api/database/schema`. The respons
 `POST /api/mokelay/analyze-data-source` recognizes data sources from an image or text through the generic OpenAI JSON block. Send image files as multipart data in the `image` field as JPEG, PNG, or WebP up to 10MB:
 
 ```bash
-curl -X POST http://127.0.0.1:8787/api/mokelay/analyze-data-source \
+curl --cacert "${LARK_DEV_TLS_CERT:-$HOME/.local/share/mokelay/lark-dev/localhost.crt}" -X POST https://127.0.0.1:8787/api/mokelay/analyze-data-source \
   -F "image=@./source.png"
 ```
 
 Send text as JSON with a non-empty `userInput` field:
 
 ```bash
-curl -X POST http://127.0.0.1:8787/api/mokelay/analyze-data-source \
+curl --cacert "${LARK_DEV_TLS_CERT:-$HOME/.local/share/mokelay/lark-dev/localhost.crt}" -X POST https://127.0.0.1:8787/api/mokelay/analyze-data-source \
   -H "Content-Type: application/json" \
   -d '{ "userInput": "GET https://api.mokelay.com/api/mokelay/me?debug=true" }'
 ```
@@ -52,7 +52,7 @@ When the input contains JSON data, `data` is `{ "type": "JSON", "rawData": ... }
 `POST /api/mokelay/ai-generate-dsl` generates Mokelay page DSL, API DSL, and capability upgrade specifications from a requirement document. See `docs/ai-dsl-generation.md` for the response contract.
 
 ```bash
-curl -X POST http://127.0.0.1:8787/api/mokelay/ai-generate-dsl \
+curl --cacert "${LARK_DEV_TLS_CERT:-$HOME/.local/share/mokelay/lark-dev/localhost.crt}" -X POST https://127.0.0.1:8787/api/mokelay/ai-generate-dsl \
   -H "Content-Type: application/json" \
   -d '{ "requirementDocument": "客户管理：需要客户列表、创建客户、删除客户，删除前需要确认。" }'
 ```
@@ -60,7 +60,7 @@ curl -X POST http://127.0.0.1:8787/api/mokelay/ai-generate-dsl \
 `POST /api/mokelay/ai-translate` translates an ordered string array:
 
 ```bash
-curl -X POST http://127.0.0.1:8787/api/mokelay/ai-translate \
+curl --cacert "${LARK_DEV_TLS_CERT:-$HOME/.local/share/mokelay/lark-dev/localhost.crt}" -X POST https://127.0.0.1:8787/api/mokelay/ai-translate \
   -H "Content-Type: application/json" \
   -d '{ "texts": ["Hello", "Welcome, {{name}}"], "sourceLanguage": "English", "targetLanguage": "中文" }'
 ```
@@ -71,11 +71,12 @@ The response data is `{ "translations": ["你好", "欢迎，{{name}}"] }` and p
 
 ```bash
 npm install
-cp .env.example .env
+test -f .env || cp .env.example .env
+# Configure the platform and complete the one-time local setup below.
 npm run dev
 ```
 
-The dev server listens on `http://127.0.0.1:8787`. Mokelay orchestration JSON examples use `Mokelay_DATABASE_URL`.
+Follow [Lark development](#lark-development) to provision MySQL and local keys before the first launch. The dev server listens on `https://127.0.0.1:8787`. Mokelay orchestration JSON examples use `Mokelay_DATABASE_URL`.
 
 ## Mokelay API JSON on R2
 
@@ -123,7 +124,7 @@ NODE_ENV=production
 Mokelay_DATABASE_URL=your-production-postgres-url
 SESSION_SECRET=use-a-strong-random-string-at-least-32-chars
 COOKIE_DOMAIN=.mokelay.com
-CORS_ORIGINS=https://www.mokelay.com,https://mokelay.com,https://editor.mokelay.com,http://localhost:5173
+CORS_ORIGINS=https://www.mokelay.com,https://mokelay.com,https://editor.mokelay.com
 OPENAI_API_KEY=your-openai-api-key
 OPENAI_MODEL=gpt-4.1-mini
 OAUTH_CALLBACK_BASE_URL=https://api.mokelay.com
@@ -153,7 +154,56 @@ npm run test
 npm run build
 ```
 
-## Local Lark database
+## Lark development
+
+Run `npm run dev` from `mokelay-workspace` for all clients. In this repository the same command starts one loopback HTTPS Nitro Web process serving the platform and Lark, plus an independent Node Worker and local providers. The existing `dev:lark` command is an alias. Run only one launcher.
+
+Lark HTTP routes use the filename of the published API without `.json`. For example, `server/assets/lark/apis/tasks_task_list.json` has `uuid: "tasks_task_list"` and accepts `GET /api/lark/tasks_task_list?limit=50&status=open&sort=created_desc&category=all`. API names start with a lowercase letter and use lowercase letters, digits and underscores. A release must bind each filename, DSL identifier, manifest identifier and URL to the same name. The old UUID paths are unregistered and return `API_JSON_NOT_FOUND` without redirection.
+
+Register `GET /api/lark/auth_sso_oidc_callback` and `POST /api/lark/auth_sso_saml_callback` on the API origin with the respective identity providers before switching environments. Use the new path when signing internal requests. Existing HTTP methods, credential requirements, protocol formats and WSS paths remain unchanged.
+
+Nitro reloads Web routes and server modules on save. The platform routes remain available while Lark initializes. The Worker loads a Node build, rebuilt on launch when stale. Restart for Worker code, credentials or port changes. Both roles read the local Lark asset directory. Publish a fresh manifest with a new release ID and matching digests to apply DSL changes.
+
+| Process | Local endpoint | Purpose |
+|---|---|---|
+| Lark client | [Password sign-in](https://127.0.0.1:5188/auth/login?method=password) | Vite, with only `/api/workforce/` proxied to the development identity service |
+| Web | [HTTPS health](https://127.0.0.1:8787/health) | Platform and Lark HTTPS, upload/download, Messenger and Docs WSS |
+| Worker | [HTTP health](http://127.0.0.1:8793/health) | Background tasks with a separate MySQL identity |
+| Internal services | `127.0.0.1:8794` | Mutual TLS, never exposed by Vite |
+| Local workforce | `127.0.0.1:8792` | Development staff login and legal pages |
+
+Both `wss://127.0.0.1:8787/api/messenger/v1/realtime` and `wss://127.0.0.1:8787/api/docs/v1/realtime` use the same listener as the HTTPS API. The optional `LARK_API_PORT` shell override changes it for all workspace clients. The launcher adds the editor and website origins to platform CORS, keeps Lark CORS separate and presents the local HTTPS host for the built-in `mokelay` domain without modifying database rows.
+
+Use Node.js 22+, OpenSSL 3 and a local MySQL installation. Keep the matching design repository at `../../../mokelay-lark-workspace`, or set `LARK_SPEC_ROOT` for database tools. Keep `Lark_DATABASE_URL` in the ignored server `.env` pointed at a dedicated local `lark` database for installation. Lark APIs and jobs use the separate restricted identities in the private `artifacts/lark-mysql-local.env`. The platform still uses its own `Mokelay_DATABASE_URL`. For the original reimbursement sample, configure `Reimbursement_DATABASE_URL` for its tables. Older local MySQL installations using the same login as the platform for the `lark` database are recognized automatically. Neither a database reset nor a migration runs on startup.
+
+### One-time local setup
+
+For an existing installation, check its version with `node scripts/upgrade-lark-mysql-local.mjs`. Older incremental installs may have inherited the wrong collation for procedure parameters. With Web and Worker stopped, run `node scripts/repair-lark-mysql-routine-collations.mjs` to inspect. If it reports mismatches, repeat with `--apply`. This verifies the installed SQL and grants against the manifest, saves a private backup under `artifacts/mysql-migrations/` and recreates only the affected procedures under `lark_runtime`.
+
+For a **fresh, empty** local database, provision the schema and roles once from this directory. The validators require access to create their own temporary databases. Installation uses a local administration socket, configurable via `LARK_MYSQL_ADMIN_SOCKET` and `LARK_MYSQL_ADMIN_USER`. The local installation account in `.env` needs access to the business tables for the explicit seed step.
+
+```sh
+node scripts/validate-lark-mysql-schema.mjs
+node scripts/validate-lark-mysql-security.mjs
+node scripts/install-lark-mysql-model.mjs
+node scripts/install-lark-mysql-runtime.mjs
+node scripts/seed-lark-mysql.mjs
+npm run db:lark:dev-seed
+```
+
+The last command creates synthetic tenants, members, an administrator, service bots and two support reviewers. It refuses to overwrite accounts or seed nonempty business tables. For local use only, sign in as `alice@example.test` or `bob@example.test` with the initial password `Lark.Web.Example.2026!`. Use `npm run dev:lark:code -- admin` for the initial administrator's TOTP and `npm run dev:lark:code -- otp` for the latest local delivery code. The controlled workforce service accepts `reviewer-a` and `reviewer-b` with the development password and the local second factor `123456`.
+
+Local keys, credentials and object bytes persist in `~/.local/share/mokelay/lark-dev` (override with an absolute `LARK_DEV_DIR` at setup and launch). Treat this directory and the database as a pair. The launcher generates one local certificate for the editor, website, Lark client and API. Visit the API health page before sign-in, or set `LARK_DEV_TLS_KEY` and `LARK_DEV_TLS_CERT` to trusted local PEM paths for 127.0.0.1. Keep the front end and API on the same hostname. The loopback identity, vault, delivery, object storage, document conversion and scan services use synthetic data only. They do not connect to real providers or perform production security scanning.
+
+### Deployed origins
+
+Build with `npm run build:lark`. Launch the Web and Worker separately using `npm run start:lark:web` and `npm run start:lark:worker` with their own ports and environment settings. Only the Web role belongs behind the public TLS gateway. Supply production service identities, storage, secrets, database roles, staff identity provider and external adapters separately. Keep the private listener and Worker internal. Do not use the development launcher in production.
+
+- Set `LARK_API_ORIGIN=https://api.mokelay.com` on the server and `VITE_LARK_API_ORIGIN=https://api.mokelay.com` in the client build. Configure the gateway to pass through OPTIONS, cookies and WebSocket Upgrade on both realtime routes.
+- Set `LARK_PUBLIC_ORIGINS` to comma-separated, exact trusted frontend origins without paths or wildcards. Put the SSO result page's frontend first. Keep frontend and API on the same HTTPS site for cookie and CSRF checks. The server uses the public API origin for SSO callbacks and Docs tickets. Any explicit `LARK_AUTH_SSO_CALLBACK_ORIGIN` must match it.
+- Register staff UI origins independently in `LARK_STAFF_IDENTITY_JSON.allowedOrigins`. The staff client uses Bearer credentials without collaboration cookies. Set `VITE_LARK_WORKFORCE_ORIGIN` if staff login uses another host. Internal service endpoints require their own mTLS credentials.
+
+## Local reimbursement example database
 
 Configure `Lark_DATABASE_URL` with a separate `lark` database on your local MySQL or PostgreSQL instance. Keep `Mokelay_DATABASE_URL` for platform accounts and tenants. The database user needs permission to create/use the target database; a local administrator can create it and grant privileges on `lark.*` first.
 
@@ -206,7 +256,7 @@ The cache key includes the initializer source, schema/security/seed manifests, M
 
 ### Files host adapters (development, not yet a complete Files release)
 
-Files JSON endpoints reuse the registered Cookie/Bearer Auth Fragments. After authentication, the host removes the pre-auth database scope and preserves the original identity. The fixed `files.upload` PUT and `files.download` GET bindings then select a byte stream adapter; Cookie writes still require the configured Origin and CSRF proof. Invalid binary requests retain their HTTP status, and failures after response bytes begin terminate the stream. The `files.scan.result` callback accepts only its fixed migration UUID through the independently registered mTLS listener.
+Files JSON endpoints reuse the registered Cookie/Bearer Auth Fragments. After authentication, the host removes the pre-auth database scope and preserves the original identity. The fixed `files.upload` PUT and `files.download` GET bindings then select a byte stream adapter; Cookie writes still require the configured Origin and CSRF proof. Invalid binary requests retain their HTTP status, and failures after response bytes begin terminate the stream. The `files.scan.result` callback uses `POST /api/lark/files_scan_result` through the independently registered mTLS listener.
 
 Configure `LARK_FILES_ACCESS_KEY_B64` as a canonical base64 32-byte host key, `LARK_FILES_S3_CONFIG` with the existing approved private S3 settings, and `LARK_FILES_SCANNER_CONFIG` with `url`, `token`, `storageProfile`, `bucket` and optional `timeoutMs` (1–30000). Scanner URLs use HTTPS; `allowLoopbackTest: true` permits only explicit localhost test addresses. These settings are read only when a Files adapter is invoked. Storage locations and credentials never enter public configuration variables. Scoped authorization Fragments issue request-bound read/head/write/inspect proofs; the host verifies the proof before contacting private storage or a scanner.
 

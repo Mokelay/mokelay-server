@@ -37,7 +37,7 @@ export async function releaseInfo() {
   function route(name: string) {
     const module = name === 'NATIVE_AUTH_AUTHORIZE' ? 'auth' : 'messenger'
     const entry = manifest.http.find(e => e.module === module && e.origin.operationId === name)
-    if (!entry || !/^\/api\/lark\/[a-f0-9-]{36}$/.test(entry.path)) throw Error('Missing route ' + name)
+    if (!entry || !/^[a-z][a-z0-9_]*$/.test(entry.uuid) || entry.path !== '/api/lark/' + entry.uuid) throw Error('Missing route ' + name)
     return entry.path
   }
   return {

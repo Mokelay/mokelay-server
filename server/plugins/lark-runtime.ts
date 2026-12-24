@@ -6,9 +6,10 @@ import { randomUUID } from 'node:crypto'
 import postgres from 'postgres'
 import { defineNitroPlugin } from 'nitropack/runtime'
 import { createExecutionContext } from 'mokelay-server-core/utils/execution-context'
-import { larkApplication, larkPublicOrigins, resolveLarkCredential } from '../utils/lark/application'
+import { larkApplication, resolveLarkCredential } from '../utils/lark/application'
 import { DslWorker, openWorkerDatabase, type WorkerDatabase } from '../utils/lark/worker'
 import { MysqlWorkerDatabase } from '../utils/lark/mysql-worker-database'
+import { larkApiOrigin, larkPublicOrigins } from '../utils/lark/origins'
 import { larkReadiness } from '../utils/lark/readiness'
 import { larkServiceConfiguration } from '../utils/lark/service-config'
 import { larkStaffConfiguration } from '../utils/lark/staff-config'
@@ -38,6 +39,7 @@ export default defineNitroPlugin(nitro => {
       return
     }
     if (role === 'web') {
+      larkApiOrigin()
       await ensureLarkMysqlRuntime()
       if (release.manifest.http.some(entry => entry.auth === 'staff')) larkStaffConfiguration()
       if (release.manifest.http.some(entry => entry.auth === 'browser')) larkPublicOrigins()

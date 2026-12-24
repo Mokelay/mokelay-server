@@ -2,7 +2,7 @@ import { larkCandidateRelease } from './lark-candidate-release'
 import { messengerM1ErrorMap } from './messenger-m1-release'
 import type { ApplicationRelease } from 'mokelay-server-core/utils/application-release'
 import { readFile } from 'node:fs/promises'
-export const pushRegister='0e8e5232-93cb-5cce-8713-4678589a43f1',pushDelete='5adae544-edfa-54e3-a32e-3d0d2d016a5c'
+export const pushRegister='messenger_device_push_register',pushDelete='messenger_device_push_delete'
 export async function pushRelease(jobs=false) {
   if(process.env.LARK_MESSENGER_RELEASE){
     const readAsset=(path:string)=>readFile('server/assets/lark/'+path,'utf8')

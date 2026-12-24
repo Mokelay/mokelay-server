@@ -4,10 +4,10 @@ import { mokelayError } from 'mokelay-server-core/utils/mokelay-error'
 import type { ServiceRegistry } from '../service-identity'
 
 export const retentionBinding = 'messenger.retention.run'
-const serviceUuid = '14eb34d8-cc65-5da3-878b-a74524cfb338'
+const serviceUuid = 'messenger_retention_run'
 const commands = new Map([
-  ['a50af899-8a3d-5c2a-bbef-f66ed531509a', 'retentionPreview'],
-  ['9bf29b9b-0199-528c-bb27-ef9e5023abd4', 'retentionApply'],
+  ['messenger_retention_preview', 'retentionPreview'],
+  ['messenger_retention_apply', 'retentionApply'],
 ])
 type Entry = ApplicationRelease['http'][number]
 function jsonPost(e: Entry) {

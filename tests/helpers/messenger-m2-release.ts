@@ -2,10 +2,10 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { assetDigest, type ApplicationRelease } from 'mokelay-server-core/utils/application-release'
 export const messengerM2Ids = {
- messageEdit:'25aa0114-8c18-57db-b5cd-bb64ebca8fa9',messageRecall:'b32137f7-3443-5477-aff5-1a3b11dcfbd7',messageList:'28d9d0d8-7a6a-50ed-98e9-c37e6b7f46c6',messageSend:'b418631b-aefe-529a-845d-ad3e41431137',
- contextGet:'25e9ae27-2f3c-50e8-b4fe-b97b9cc4146f',conversationGet:'77c98922-736d-5fd0-9e61-d0cf0c78fc1c',
- conversationList:'1e42df4b-2e7c-51c9-ab7b-a051970324c2',memberCandidates:'c8fc9257-e590-5d88-a9cd-e25928a30203',
- externalCandidates:'b709ff91-0f36-59ee-bad7-358c6b8d8a97',directCreate:'a0079d85-6579-599a-94c2-c5621207d59d',groupCreate:'b57a5d4d-2962-59b8-a8d2-ed2fe94784c3',
+ messageEdit:'messenger_message_edit',messageRecall:'messenger_message_recall',messageList:'messenger_message_list',messageSend:'messenger_message_send',
+ contextGet:'messenger_context_get',conversationGet:'messenger_conversation_get',
+ conversationList:'messenger_conversation_list',memberCandidates:'messenger_member_candidates',
+ externalCandidates:'messenger_external_candidates',directCreate:'messenger_direct_create',groupCreate:'messenger_group_create',
 } as const
 export const messengerM2ErrorMap = {"FILE_UNAVAILABLE":"NOT_FOUND","UNAUTHENTICATED": "SESSION_REVOKED", "SESSION_EXPIRED": "SESSION_REVOKED", "RESOURCE_NOT_FOUND": "NOT_FOUND", "PROCESSOR_VALIDATION_FAILED": "VALIDATION_FAILED", "INVALID_ARGUMENT": "VALIDATION_FAILED", "FRAGMENT_PARAMETER_MISSING": "VALIDATION_FAILED", "REQUEST_PARAMETER_MISSING": "VALIDATION_FAILED", "REQUEST_INVALID_BODY": "VALIDATION_FAILED", "BLOCK_DUPLICATE_RECORD": "VERSION_CONFLICT", "OPERATION_IN_PROGRESS": "IN_PROGRESS", "TENANT_FROZEN": "FORBIDDEN", "CURSOR_STALE": "CURSOR_INVALID"} as const
 export type MessengerM2Operation = keyof typeof messengerM2Ids

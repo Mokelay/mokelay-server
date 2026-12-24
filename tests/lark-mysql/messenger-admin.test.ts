@@ -9,10 +9,10 @@ import { realtimeFixture, type RealtimeTestActor as Actor } from '../helpers/mes
 import { auditedFetch, assertLarkApiData } from '../helpers/lark-evidence'
 
 const routes = {
-  adminGroupList: ['f14249e2-f60d-5ea3-b4c4-3da6b8150577','GET','groups','group_list'],
-  adminGroupUpdate: ['783585d5-92ab-5fdf-84f2-8c296424838c','PATCH','groups/{conversation_id}','group_update'],
-  adminPolicyGet: ['b77be924-2d1c-5ae9-a949-7053bd3fcb35','GET','policy','policy_get'],
-  adminPolicyUpdate: ['2dc64f83-5f57-55ae-a336-f813f5ab51db','PUT','policy','policy_update'],
+  adminGroupList: ['messenger_admin_group_list','GET','groups','group_list'],
+  adminGroupUpdate: ['messenger_admin_group_update','PATCH','groups/{conversation_id}','group_update'],
+  adminPolicyGet: ['messenger_admin_policy_get','GET','policy','policy_get'],
+  adminPolicyUpdate: ['messenger_admin_policy_update','PUT','policy','policy_update'],
 } as const
 type Name = keyof typeof routes
 const path = (name:Name) => '/api/lark/'+routes[name][0]

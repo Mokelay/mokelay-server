@@ -9,7 +9,7 @@ import { createLarkApplication } from '../../server/utils/lark/application'
 import { createLarkTestDatabase } from '../helpers/lark-postgres'
 import { mysqlRole } from '../helpers/lark-mysql-role'
 
-const uuid = '5fb67883-9e52-5682-8e2f-3aa275ec8cb1'
+const uuid = 'auth_bootstrap'
 const readAsset = (path: string) => readFile(resolve('server/assets/lark', path))
 
 describe('Lark Auth bootstrap: real HTTP and complete canonical database model', () => {

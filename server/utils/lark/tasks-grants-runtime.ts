@@ -2,12 +2,12 @@ import type { ApplicationRelease } from 'mokelay-server-core/utils/application-r
 import type { CapabilityPolicy,ExecutionContext } from 'mokelay-server-core/utils/execution-context'
 
 const entries=new Map([
-  ['fe07e89e-f3b9-5865-b35b-45ef55dc7723','grantRevoke'],
-  ['50110a08-a975-50bf-a534-420e9d4db20f','candidateList'],
-  ['590d3695-b3d3-53dd-bc5c-34db7c45cb6f','grantList'],
-  ['afc9005e-e023-5ff9-ba29-e12f1360ea5b','accessRequestDecide'],
-  ['ac211db9-c71b-559a-82a2-e083b81286c5','grantUpsert'],
-  ['f2606c83-9653-57ee-b2f2-7eea286e715a','accessRequestCreate'],
+  ['tasks_grant_revoke','grantRevoke'],
+  ['tasks_candidate_list','candidateList'],
+  ['tasks_grant_list','grantList'],
+  ['tasks_access_request_decide','accessRequestDecide'],
+  ['tasks_grant_upsert','grantUpsert'],
+  ['tasks_access_request_create','accessRequestCreate'],
 ])
 export function isTasksGrantEntry(entry:ApplicationRelease['http'][number]) {
   const op=entries.get(entry.uuid)

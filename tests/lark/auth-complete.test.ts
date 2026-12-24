@@ -22,8 +22,8 @@ afterAll(async()=>{if(sql)await sql.end();if(service)await service.close();provi
 type Browser=Awaited<ReturnType<typeof service.browser>>
 async function post(b:Browser,path:string,body:unknown,key=randomUUID(),cookie=b.cookie){const r=await fetch(service.base+path,{method:'POST',headers:{'content-type':'application/json',origin:service.base,cookie,'x-csrf-token':b.csrf,'idempotency-key':key},body:JSON.stringify(body)});return{r,body:await r.json(),cookie:r.headers.get('set-cookie')?.split(';')[0]}}
 async function loginFlow(b:Browser,email:string,path='/docs',remember_me=false){
- const r=await post(b,'/api/lark/77cd1801-6a37-5b5f-b061-3694d022632f',{intent:'login',return_path:path,remember_me});expect(r.body,JSON.stringify(r.body)).toMatchObject({ok:true});const flow=r.body.data.flow_id
- return{flow,prove:()=>post(b,'/api/lark/f8a2a825-97e4-56e3-a5d7-418f7cfaf5d5',{flow_id:flow,identifier:{kind:'email',value:email},password})}
+ const r=await post(b,'/api/lark/auth_flow_create',{intent:'login',return_path:path,remember_me});expect(r.body,JSON.stringify(r.body)).toMatchObject({ok:true});const flow=r.body.data.flow_id
+ return{flow,prove:()=>post(b,'/api/lark/auth_password_verify',{flow_id:flow,identifier:{kind:'email',value:email},password})}
 }
 async function fixture(existing=false){
  const b=await service.browser(),a=await service.account(b),email=`${randomUUID()}@example.test`,db=service.db.admin

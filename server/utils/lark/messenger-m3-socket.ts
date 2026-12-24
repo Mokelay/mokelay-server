@@ -3,7 +3,7 @@ import type { Hooks, Peer } from 'crossws'
 import { randomUUID } from 'node:crypto'
 import { toMokelayErrorResponse } from 'mokelay-server-core/utils/mokelay-error'
 import { onMessengerCommit, wakeMessenger } from './messenger-wakeup'
-import { larkPublicOrigins } from './application'
+import { larkPublicOrigins } from './origins'
 import { enforceFrame, frameBytes, MessengerConnection, messengerProtocol, messengerSocketPath,
   queueBytes, realtimeDefinition, type Frame, type MessengerHost } from './messenger-ws-commands'
 

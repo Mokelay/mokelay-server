@@ -3,13 +3,14 @@ import type { OrchestrationHandlerOptions } from 'mokelay-server-core/utils/orch
 import type { ExecutionContext } from 'mokelay-server-core/utils/execution-context'
 import { requestApprovedJson } from 'mokelay-server-core/utils/blocks/httpRequest'
 import { mokelayError } from 'mokelay-server-core/utils/mokelay-error'
+import { larkApiOrigin, larkPublicOrigins } from './origins'
 import { approvedAuthProvider } from './credentials'
 import { createFederationTransport } from '../federation-transport'
 
 const uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 export const larkSsoMaterialReference=new RegExp('^vault://lark/auth/sso/'+uuid+'$')
 const providerCredentialReference=new RegExp('^vault://lark/auth/idp/'+uuid+'$')
-const callbackPaths={oidc:'/api/lark/d4374de8-8b60-56f4-973a-24ecd1acaac7',saml:'/api/lark/e26d890f-32db-58db-bd60-0637a07578ae'} as const
+const callbackPaths={oidc:'/api/lark/auth_sso_oidc_callback',saml:'/api/lark/auth_sso_saml_callback'} as const
 function tenant(context:ExecutionContext){
  const value=context.principal?.tenantId??context.databaseScope?.routingTenantId
  if(!value||context.staff||context.service||context.entrypoint!=='http')throw mokelayError('RUNTIME_CAPABILITY_DENIED','联邦认证需要宿主确定的租户分区。',403)
@@ -37,7 +38,8 @@ export const resolveLarkFederationProfile:NonNullable<OrchestrationHandlerOption
   if(registry?.version!==1||!policy||!Array.isArray(policy.endpoints)||!Array.isArray(policy.issuers)||!policy.credentials||typeof policy.credentials!=='object'||Array.isArray(policy.credentials)||!policy.issuers.includes(profile.issuer))throw Error('unapproved')
   const endpoints=profile.protocol==='oidc'?[profile.authorizationEndpoint,profile.tokenEndpoint,profile.jwksUri]:[profile.ssoUrl]
   if(endpoints.some(url=>typeof url!=='string'||!policy.endpoints.includes(url)))throw Error('unapproved')
-  const origin=new URL(process.env.LARK_AUTH_SSO_CALLBACK_ORIGIN??''),origins=(process.env.LARK_PUBLIC_ORIGINS??'').split(',').map(s=>s.trim())
+  const apiOrigin=larkApiOrigin(),origins=apiOrigin?[apiOrigin]:larkPublicOrigins()
+  const origin=new URL(process.env.LARK_AUTH_SSO_CALLBACK_ORIGIN??apiOrigin??'')
   if(origin.href!==origin.origin+'/'||!origins.includes(origin.origin)||(origin.protocol!=='https:'&&!(loopbackTest&&origin.protocol==='http:'&&['127.0.0.1','[::1]'].includes(origin.hostname))))throw Error('callback')
   const redirectUri=origin.origin+callbackPaths[profile.protocol]
   const transport=await createFederationTransport(endpoints as string[],{deadline:context.deadline??Date.now()+15000,signal:context.signal,allowLoopbackTest:loopbackTest})

@@ -64,7 +64,7 @@ it('LARK-NODE-002: packaged Worker claims a registered fixture, commits its rece
   expect(state).toBe('succeeded')
   expect(await db.admin`SELECT * FROM feishu_admin.platform_consumer_receipt WHERE consumer='test.artifact'`).toHaveLength(1)
   recordLarkEvidence('worker', { jobId, state, receipts: await db.admin`SELECT consumer,result_hash,resource_version FROM feishu_admin.platform_consumer_receipt WHERE consumer='test.artifact'` })
-  expect((await fetch(base + '/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1')).status).toBe(503)
+  expect((await fetch(base + '/api/lark/auth_bootstrap')).status).toBe(503)
 })
 
 it('LARK-NODE-003: process death during receipt insertion rolls back, then another process recovers the expired claim', async () => {
@@ -121,7 +121,7 @@ it('LARK-NODE-005: invalid packaged releases keep Web and Worker unhealthy and r
         await new Promise(done=>setTimeout(done,100))
       }
       expect(response?.status).toBe(503); expect(body).toEqual({ ok: false, service: 'mokelay-server', state: 'failed' })
-      expect((await fetch(`http://127.0.0.1:${port}/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1`)).status).toBe(503)
+      expect((await fetch(`http://127.0.0.1:${port}/api/lark/auth_bootstrap`)).status).toBe(503)
       recordLarkEvidence('worker', { role, fault: 'missing release', readiness: body.state, httpStatus: response?.status })
     } finally { await stopLarkProcess(invalid) }
   }

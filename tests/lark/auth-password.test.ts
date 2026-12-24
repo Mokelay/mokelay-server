@@ -5,7 +5,7 @@ import { authService } from '../helpers/lark-auth'
 import { auditedFetch as fetch, recordLarkEvidence } from '../helpers/lark-evidence'
 let service:Awaited<ReturnType<typeof authService>>, verifier:string
 const lookup=randomBytes(32),hintKey=randomBytes(32),env=['LARK_AUTH_LOOKUP_KEY_B64','LARK_AUTH_HINT_KEY_B64'] as const,saved=Object.fromEntries(env.map(k=>[k,process.env[k]]))
-const route='/api/lark/f8a2a825-97e4-56e3-a5d7-418f7cfaf5d5',secret='  密码😀 exact bytes  '
+const route='/api/lark/auth_password_verify',secret='  密码😀 exact bytes  '
 beforeAll(async()=>{process.env.LARK_AUTH_LOOKUP_KEY_B64=lookup.toString('base64');process.env.LARK_AUTH_HINT_KEY_B64=hintKey.toString('base64');service=await authService();await service.application.snapshot();verifier=await hashPassword(secret,{algorithm:'argon2id',memoryKiB:19456,iterations:2})},120_000)
 beforeEach(async()=>{await service.db.admin`TRUNCATE feishu_admin.tenant,feishu_admin.browser_session,feishu_admin.login_identifier,feishu_admin.auth_event,feishu_admin.auth_idempotency,feishu_admin.auth_rate_limit_bucket CASCADE`})
 afterEach(async()=>recordLarkEvidence('database',{flows:await service.db.admin`SELECT public_id,state,next_action,first_factor_method,proof_version FROM feishu_admin.auth_flow ORDER BY id`,candidates:await service.db.admin`SELECT flow_id,target_account_id,auth_version,proof_method FROM feishu_admin.auth_flow_account ORDER BY id`,guards:await service.db.admin`SELECT attempt_count,blocked_until FROM feishu_admin.auth_rate_limit_bucket WHERE dimension='account_source' ORDER BY id`,events:await service.db.admin`SELECT event_type,outcome FROM feishu_admin.auth_event ORDER BY id`}))
@@ -33,7 +33,7 @@ it('LARK-AUTH-PASSWORD-001: exact Unicode password proves only matching independ
  expect(await service.db.admin`SELECT id FROM feishu_admin.login_session`).toEqual(before)
  expect(await service.db.admin`SELECT target_account_id,proof_method FROM feishu_admin.auth_flow_account`).toEqual([{target_account_id:a.account.id,proof_method:'password'}])
  expect(JSON.stringify(r.body)).not.toContain(secret);expect(JSON.stringify(r.body)).not.toContain(verifier)
- const list=await(await fetch(service.base+'/api/lark/d48bdd3e-6dc0-5ac0-aec3-b81e38333f84?flow_id='+f.flow.public_id,{headers:{cookie:f.b.cookie}})).json();expect(list.data.accounts.map((r:any)=>r.account_id)).toEqual([a.account.public_id])
+ const list=await(await fetch(service.base+'/api/lark/auth_accounts?flow_id='+f.flow.public_id,{headers:{cookie:f.b.cookie}})).json();expect(list.data.accounts.map((r:any)=>r.account_id)).toEqual([a.account.public_id])
 })
 it('LARK-AUTH-PASSWORD-002: unknown accounts, missing credentials and altered password bytes share the same public rejection',async()=>{
  const f=await fixture();await bind(f)

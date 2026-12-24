@@ -9,7 +9,7 @@ beforeEach(async () => { await service.db.admin`TRUNCATE feishu_admin.browser_se
 afterEach(async () => recordLarkEvidence('database', { flows: await service.db.admin`SELECT public_id,intent,state,next_action,return_path,remember_me,source_context_id FROM feishu_admin.auth_flow ORDER BY id`, receipts: await service.db.admin`SELECT status,result_type,result_public_id FROM feishu_admin.auth_idempotency ORDER BY id` }))
 afterAll(async () => { if (service) await service.close(); if (previous === undefined) delete process.env.LARK_AUTH_HINT_KEY_B64; else process.env.LARK_AUTH_HINT_KEY_B64 = previous })
 async function create(browser: Awaited<ReturnType<typeof service.browser>>, body: unknown, key = randomUUID(), headers = {}) {
-  const response = await fetch(service.base + '/api/lark/77cd1801-6a37-5b5f-b061-3694d022632f', { method: 'POST', headers: { 'content-type': 'application/json', cookie: browser.cookie, 'x-csrf-token': browser.csrf, origin: service.base, 'idempotency-key': key, ...headers }, body: JSON.stringify(body) })
+  const response = await fetch(service.base + '/api/lark/auth_flow_create', { method: 'POST', headers: { 'content-type': 'application/json', cookie: browser.cookie, 'x-csrf-token': browser.csrf, origin: service.base, 'idempotency-key': key, ...headers }, body: JSON.stringify(body) })
   return { response, body: await response.json() }
 }
 function hint(browser: { publicId: string }, claims: object) {

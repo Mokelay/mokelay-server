@@ -31,7 +31,7 @@ it('never grants ordinary business authority to Worker, mTLS, operator, staff, p
  for(const context of contexts)expect(augmentMessengerM1Capabilities('messenger',base,context)).toBe(base)
  expect(augmentMessengerM1Capabilities('messenger',base,undefined)).toBe(base)
 })
-const entry:ApplicationRelease['http'][number]={uuid:'25e9ae27-2f3c-50e8-b4fe-b97b9cc4146f',module:'messenger',path:'/api/lark/25e9ae27-2f3c-50e8-b4fe-b97b9cc4146f',method:'GET',auth:'session',transport:'json',credentialKinds:['cookie','bearer'],origin:{operationId:'contextGet',method:'GET',path:'/api/messenger/v1/context'}}
+const entry:ApplicationRelease['http'][number]={uuid:'messenger_context_get',module:'messenger',path:'/api/lark/messenger_context_get',method:'GET',auth:'session',transport:'json',credentialKinds:['cookie','bearer'],origin:{operationId:'contextGet',method:'GET',path:'/api/messenger/v1/context'}}
 it('ordinary public host admission pins UUID, operation, method and transport independently of service policy',()=>{
  expect(isMessengerM1SessionEntry(entry)).toBe(true)
  for(const patch of [{uuid:'other'}, {module:'files'}, {method:'POST'}, {path:entry.path+'/extra'}, {auth:'service'}, {transport:'protocol'}, {origin:{...entry.origin,operationId:'mediaResult'}}, {servicePolicy:'messenger.media.result'}, {protocolPolicy:'files.download'}, {staffPolicy:'staff'}, {routing:{fragmentUuid:'proof',params:{}}}, {accountContext:{}}, {credentialKinds:[]}, {credentialKinds:['staff']}])expect(isMessengerM1SessionEntry({...entry,...patch} as ApplicationRelease['http'][number])).toBe(false)

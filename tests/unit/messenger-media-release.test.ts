@@ -4,7 +4,7 @@ import { createExecutionContext } from 'mokelay-server-core/utils/execution-cont
 import { resolveMessengerMediaCapabilities } from '../../server/utils/lark/messenger-media-capabilities'
 import { larkCandidateRelease } from '../helpers/lark-candidate-release'
 import { larkCapabilities } from '../../server/utils/lark/application'
-const uuid='a592492e-8091-53c0-b01a-8b7becd693ae'
+const uuid='messenger_media_result'
 export const entry={uuid,module:'messenger',method:'POST',path:'/api/lark/'+uuid,transport:'json',auth:'service',servicePolicy:'messenger.media.result',origin:{method:'POST',path:'/api/messenger/v1/internal/uploads/{upload_id}/media-result',operationId:'mediaResult'}} as ApplicationRelease['http'][number]
 it('compiles the real Git media Worker and mTLS endpoint with complete owning-module dependencies and fixed contract',async()=>{
  const candidate=await larkCandidateRelease([entry],{[uuid]:'apis/messenger_media_result.json'},'media-private',['jobs/messenger.media.json'],['contracts/messenger/db-media-owner.json'])

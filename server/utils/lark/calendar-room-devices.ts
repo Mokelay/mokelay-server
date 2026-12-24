@@ -4,7 +4,7 @@ import { mokelayError } from 'mokelay-server-core/utils/mokelay-error'
 import { parseServiceRegistry, type ServiceRegistry } from '../service-identity'
 
 export const calendarDeviceBinding='calendar.room.heartbeat'
-export const calendarDeviceUuid='a1a3aeef-c1c7-5f50-bf30-b447d24ab6bf'
+export const calendarDeviceUuid='calendar_room_device_heartbeat'
 export function isCalendarDeviceEntry(e:ApplicationRelease['http'][number]) {
   return e.module==='calendar' && e.transport==='json' && e.path==='/api/lark/'+calendarDeviceUuid
     && e.uuid===calendarDeviceUuid && e.auth==='service' && e.method==='POST' && e.servicePolicy===calendarDeviceBinding

@@ -82,8 +82,8 @@ export const auditedFetch: typeof globalThis.fetch = async (input, init) => {
     try { requestBody = JSON.parse(init.body) } catch { requestBody = '[NON-JSON BODY OMITTED]' }
   }
   if (response.headers.get('content-type')?.includes('application/json')) body = await response.clone().json()
-  const protocol = url.pathname === '/api/lark/356552b5-678d-5d67-8c23-1ecc1e311bd1' ? 'docs.image'
-    : url.pathname === '/api/lark/a37ede5b-3600-5168-9279-ec90a4305cbf' ? 'files.download' : undefined
+  const protocol = url.pathname === '/api/lark/docs_doc_public_image' ? 'docs.image'
+    : url.pathname === '/api/lark/docs_doc_export_download' ? 'files.download' : undefined
   if (body === undefined) {
     const metadata = { omitted: 'Non-JSON response', contentType: response.headers.get('content-type') }
     if (protocol && response.ok) {

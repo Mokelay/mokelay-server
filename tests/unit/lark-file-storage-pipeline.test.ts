@@ -39,8 +39,8 @@ const endpoint=await listen(s3),authority=createFileAccessAuthority(randomBytes(
 const operations=createFileObjectOperations(authority,()=>({endpoint,region:'test-region',bucket:'private-files',accessKeyId:'controlled-access',secretAccessKey:'controlled-secret'}))
 const bytes=Buffer.from('\u0000Files真实传输\r\n😀'),id=randomUUID(),objectKey='lark/2/objects/'+randomUUID()
 const entry=(kind:'upload'|'download')=>({module:'files',auth:'session',credentialKinds:['cookie','bearer'],transport:'protocol',protocolPolicy:'files.'+kind,
- uuid:kind==='upload'?'2a348009-3c1e-5526-b1ec-28e4133000b8':'1889a3c5-83e8-52a6-abea-48022886a100',
- path:'/api/lark/'+(kind==='upload'?'2a348009-3c1e-5526-b1ec-28e4133000b8':'1889a3c5-83e8-52a6-abea-48022886a100'),method:kind==='upload'?'PUT':'GET',
+ uuid:kind==='upload'?'files_upload_content':'files_object_content',
+ path:'/api/lark/'+(kind==='upload'?'files_upload_content':'files_object_content'),method:kind==='upload'?'PUT':'GET',
  origin:{operationId:kind==='upload'?'fileUploadContent':'fileObjectContent'}})as ApplicationRelease['http'][number]
 const context=(binding?:string)=>createExecutionContext({entrypoint:'http',traceId:randomUUID(),releaseId:'staged-storage',principal:{tenantId:'1',memberId:'7',accountId:'8',authVersion:'9'},...(binding?{protocol:{binding}}:{})})
 function proof(intent:'read'|'head'|'write',execution:ExecutionContext){

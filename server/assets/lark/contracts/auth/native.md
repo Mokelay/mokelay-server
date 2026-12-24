@@ -1,6 +1,6 @@
 # Native authorization
 
-Six fixed UUID HTTP bindings execute JSON Fragments. `NATIVE_AUTH_START` and `NATIVE_TOKEN` are public and independently rate limited; `NATIVE_AUTH_AUTHORIZE` binds one browser; `NATIVE_AUTH_APPROVE` requires the verified Web account selector, Cookie, Origin, CSRF and explicit confirmation. Session GET/revoke require only a Native Bearer. Cookie/Bearer mixtures are rejected.
+Six HTTP bindings use DSL filenames to invoke JSON Fragments. `NATIVE_AUTH_START` and `NATIVE_TOKEN` are public and independently rate limited; `NATIVE_AUTH_AUTHORIZE` binds one browser; `NATIVE_AUTH_APPROVE` requires the verified Web account selector, Cookie, Origin, CSRF and explicit confirmation. Session GET/revoke require only a Native Bearer. Cookie/Bearer mixtures are rejected.
 
 The host must explicitly configure `LARK_AUTH_NATIVE_CLIENTS` as a JSON list of `{client_id, platform, redirect_uris}` and `LARK_AUTH_NATIVE_AUTHORIZE_URL` as the trusted HTTPS authorization endpoint from the manifest. No dynamic registration, implicit redirect, or request Host inference is allowed. Redirects match exactly. The client uses an external system browser and checks returned state; backend tests do not validate operating-system browser UI.
 

@@ -8,7 +8,7 @@ import {blobs,digest,scannerCalls} from '../helpers/messenger-m2-storage'
 import {DslWorker} from '../../server/utils/lark/worker'
 import {MysqlWorkerDatabase} from '../../server/utils/lark/mysql-worker-database'
 
-const uuid='a37ede5b-3600-5168-9279-ec90a4305cbf'
+const uuid='docs_doc_export_download'
 const entry:ApplicationRelease['http'][number]={uuid,method:'GET',module:'docs',transport:'protocol',auth:'session',credentialKinds:['cookie'],
  path:'/api/lark/'+uuid,protocolPolicy:'files.download',origin:{operationId:'docExportDownload',method:'GET',path:'/api/docs/v1/jobs/{job_id}/content'},errorMap:docsErrorMap}
 const f=docsFixture(['docExportCreate','docExportDownload','docJobGet','docJobRetry','docImportCreate'],{entries:[entry],

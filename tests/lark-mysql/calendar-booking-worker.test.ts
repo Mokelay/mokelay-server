@@ -8,7 +8,7 @@ import {DslWorker} from '../../server/utils/lark/worker'
 import {MysqlWorkerDatabase} from '../../server/utils/lark/mysql-worker-database'
 import type {ApplicationRelease} from 'mokelay-server-core/utils/application-release'
 
-const uuid='4bc0e94a-f209-5c67-aa37-f44fa6ba4782'
+const uuid='calendar_booking_roll_forward'
 const entries:ApplicationRelease['http']=[{uuid,module:'calendar',method:'POST',path:'/api/lark/'+uuid,
   auth:'service',transport:'json',servicePolicy:'calendar.booking.roll_forward',errorMap:calendarErrorMap,
   origin:{operationId:'bookingRollForward',method:'POST',path:'/api/calendar/v1/internal/booking-roll-forward'}}]

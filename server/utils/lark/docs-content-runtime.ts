@@ -3,16 +3,16 @@ import type { CapabilityPolicy,ExecutionContext } from 'mokelay-server-core/util
 
 type Entry=ApplicationRelease['http'][number]
 const entries=[
-  ['a7b8596a-7797-543e-a61a-76ba0d723ff1', 'docEventsGet', 'GET', 'GET', '/api/docs/v1/events'],
-  ['5d5e48c6-88e8-53a1-8ea4-0dc3a50767b1', 'docContentGet', 'GET', 'GET', '/api/docs/v1/resources/{resource_id}/content'],
-  ['dddaf256-bc48-5a96-a3f4-944449557f34', 'docUpdatesGet', 'GET', 'GET', '/api/docs/v1/resources/{resource_id}/updates'],
-  ['7b382629-909f-5638-ad3e-abfdd371f1cb', 'docVersionList', 'GET', 'GET', '/api/docs/v1/resources/{resource_id}/versions'],
-  ['42401c1f-4af9-5ba3-bf28-152568b93cef', 'docVersionGet', 'GET', 'GET', '/api/docs/v1/resources/{resource_id}/versions/{version_id}'],
-  ['19c53eae-8b98-5450-97c9-7404439469f5', 'docTicketCreate', 'POST', 'POST', '/api/docs/v1/resources/{resource_id}/realtime-ticket'],
-  ['7805da71-3740-5755-b29d-6ac9446b8fde', 'docSync', 'POST', 'POST', '/api/docs/v1/resources/{resource_id}/sync'],
-  ['fb30ceeb-8ad1-54aa-a08f-fc8455373970', 'docUpdateAppend', 'POST', 'POST', '/api/docs/v1/resources/{resource_id}/updates'],
-  ['56d385be-5e65-5b36-baab-d649a76b6e39', 'docVersionCreate', 'POST', 'POST', '/api/docs/v1/resources/{resource_id}/versions'],
-  ['9aa30f58-03e0-5071-9ef3-ffdf23f9b390', 'docVersionRestore', 'POST', 'POST', '/api/docs/v1/resources/{resource_id}/versions/{version_id}/restore'],
+  ['docs_doc_events_get', 'docEventsGet', 'GET', 'GET', '/api/docs/v1/events'],
+  ['docs_doc_content_get', 'docContentGet', 'GET', 'GET', '/api/docs/v1/resources/{resource_id}/content'],
+  ['docs_doc_updates_get', 'docUpdatesGet', 'GET', 'GET', '/api/docs/v1/resources/{resource_id}/updates'],
+  ['docs_doc_version_list', 'docVersionList', 'GET', 'GET', '/api/docs/v1/resources/{resource_id}/versions'],
+  ['docs_doc_version_get', 'docVersionGet', 'GET', 'GET', '/api/docs/v1/resources/{resource_id}/versions/{version_id}'],
+  ['docs_doc_ticket_create', 'docTicketCreate', 'POST', 'POST', '/api/docs/v1/resources/{resource_id}/realtime-ticket'],
+  ['docs_doc_sync', 'docSync', 'POST', 'POST', '/api/docs/v1/resources/{resource_id}/sync'],
+  ['docs_doc_update_append', 'docUpdateAppend', 'POST', 'POST', '/api/docs/v1/resources/{resource_id}/updates'],
+  ['docs_doc_version_create', 'docVersionCreate', 'POST', 'POST', '/api/docs/v1/resources/{resource_id}/versions'],
+  ['docs_doc_version_restore', 'docVersionRestore', 'POST', 'POST', '/api/docs/v1/resources/{resource_id}/versions/{version_id}/restore'],
 ] as const
 export function isDocsContentEntry(e:Entry) {
   return e.module==='docs'&&e.path==='/api/lark/'+e.uuid&&e.auth==='session'&&e.transport==='json'

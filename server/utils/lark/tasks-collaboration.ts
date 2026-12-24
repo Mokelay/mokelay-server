@@ -2,19 +2,19 @@ import type { ApplicationRelease } from 'mokelay-server-core/utils/application-r
 import type { CapabilityPolicy, ExecutionContext } from 'mokelay-server-core/utils/execution-context'
 
 const operations = [
-  ['0505c00a-acb3-53c7-91db-bf7196c96e40','attachmentRemove','POST'],
-  ['683e4691-cd4e-5532-8d1c-4861bd4ad6a1','commentDelete','POST'],
-  ['8066593e-a1ab-54a1-a917-425a3fbe45d2','attachmentDownload','GET'],
-  ['16e9aa10-0753-574d-8e0b-76dd019f144f','cardResolve','GET'],
-  ['ebcaa925-bc9a-5900-9e7c-851bcf6f6941','attachmentList','GET'],
-  ['55abd9bc-603e-5cc5-aa2a-dcdc416bf13a','commentList','GET'],
-  ['82376852-7a8d-5512-8710-cb450aa47d82','sourceResolve','GET'],
-  ['af5a880d-90ad-5054-9b3c-91b10917c2cc','commentUpdate','POST'],
-  ['dc398d9e-5912-549b-9d3d-a681023f84d1','deliveryRetry','POST'],
-  ['c54a4590-e636-5a47-959a-9f15c834c291','taskFromMessages','POST'],
-  ['9c75d2dd-90fd-5e72-b609-14e7de6f81b1','attachmentBind','POST'],
-  ['0a66e178-4f96-54fb-92a1-ca5fe245b196','cardDispatch','POST'],
-  ['aa21c0b2-ec08-5065-a0ca-45b92026914b','commentCreate','POST'],
+  ['tasks_attachment_remove','attachmentRemove','POST'],
+  ['tasks_comment_delete','commentDelete','POST'],
+  ['tasks_attachment_download','attachmentDownload','GET'],
+  ['tasks_card_resolve','cardResolve','GET'],
+  ['tasks_attachment_list','attachmentList','GET'],
+  ['tasks_comment_list','commentList','GET'],
+  ['tasks_source_resolve','sourceResolve','GET'],
+  ['tasks_comment_update','commentUpdate','POST'],
+  ['tasks_delivery_retry','deliveryRetry','POST'],
+  ['tasks_task_from_messages','taskFromMessages','POST'],
+  ['tasks_attachment_bind','attachmentBind','POST'],
+  ['tasks_card_dispatch','cardDispatch','POST'],
+  ['tasks_comment_create','commentCreate','POST'],
 ] as const
 
 export function isTasksCollaborationEntry(entry: ApplicationRelease['http'][number]) {

@@ -27,7 +27,7 @@ it('validates the entire pinned Lark release once and checks Messenger protocols
     expect(asset.path).toBe('apis/messenger_'+slug+'.json')
     if (entry.origin.operationId==='mediaResult') {
       expect(entry.servicePolicy).toBe('messenger.media.result')
-      expect(entry.uuid).toBe('a592492e-8091-53c0-b01a-8b7becd693ae')
+      expect(entry.uuid).toBe('messenger_media_result')
     } else expect(endpoint.alias).toBe(entry.origin.operationId)
     expect(entry.path).toBe('/api/lark/'+entry.uuid)
     expect(endpoint.module).toBe('messenger')

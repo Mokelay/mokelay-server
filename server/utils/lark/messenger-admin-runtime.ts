@@ -2,10 +2,10 @@ import type { ApplicationRelease } from 'mokelay-server-core/utils/application-r
 import type { CapabilityPolicy, ExecutionContext } from 'mokelay-server-core/utils/execution-context'
 
 const adminEntries = new Map([
-  ['f14249e2-f60d-5ea3-b4c4-3da6b8150577', ['adminGroupList', 'GET', 'groups']],
-  ['783585d5-92ab-5fdf-84f2-8c296424838c', ['adminGroupUpdate', 'PATCH', 'groups/{conversation_id}']],
-  ['b77be924-2d1c-5ae9-a949-7053bd3fcb35', ['adminPolicyGet', 'GET', 'policy']],
-  ['2dc64f83-5f57-55ae-a336-f813f5ab51db', ['adminPolicyUpdate', 'PUT', 'policy']],
+  ['messenger_admin_group_list', ['adminGroupList', 'GET', 'groups']],
+  ['messenger_admin_group_update', ['adminGroupUpdate', 'PATCH', 'groups/{conversation_id}']],
+  ['messenger_admin_policy_get', ['adminPolicyGet', 'GET', 'policy']],
+  ['messenger_admin_policy_update', ['adminPolicyUpdate', 'PUT', 'policy']],
 ])
 
 export function isMessengerAdminEntry(e: ApplicationRelease['http'][number]) {

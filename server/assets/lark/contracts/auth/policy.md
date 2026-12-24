@@ -1,6 +1,6 @@
 # Authentication policy authoring
 
-The five fixed migration operations are implemented by the `auth__policy_*` JSON Fragments. Ordinary reads use GET and mutations use POST at `/api/lark/{uuid}`. The generated Auth OpenAPI and `dsl-calls.sh` are the invocation source. A configuration is not counted as verified until the release-matched real-service evidence is archived.
+The five fixed migration operations are implemented by the `auth__policy_*` JSON Fragments. Ordinary reads use GET and mutations use POST at `/api/lark/{api_name}`, where `api_name` is the DSL filename without `.json`. The generated Auth OpenAPI and `dsl-calls.sh` are the invocation source. A configuration is not counted as verified until the release-matched real-service evidence is archived.
 
 Draft and update requests require an authenticated administrator, the current `auth.policy.write` permission and an Idempotency-Key. One current role grant must cover every old and proposed selector; permissions from unrelated role grants are never unioned. Empty effective bindings are supported. Their previous administrative scope is retained in `authoring_bindings`; this metadata grants no login permission. A draft allocates a new version under the policy lock. Updates use `expected_version` against `row_version`. Public non-secret response snapshots provide exact replay after later draft edits. Published versions, bindings and selector snapshots are immutable in PostgreSQL.
 

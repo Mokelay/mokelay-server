@@ -16,7 +16,7 @@ import { assetDigest,type ApplicationRelease } from 'mokelay-server-core/utils/a
 // These private test-release commands exercise host wiring using actual Auth
 // DSL, restricted MySQL and S3 SDK bytes. They are not the eight Files APIs and
 // intentionally do not claim scanning, quota or domain authorization acceptance.
-const ids={put:'2a348009-3c1e-5526-b1ec-28e4133000b8',get:'1889a3c5-83e8-52a6-abea-48022886a100',json:'files_host_metadata',receipt:'ea85e747-2318-53b5-a7f1-f4e710238bb8'}
+const ids={put:'files_upload_content',get:'files_object_content',json:'files_host_metadata',receipt:'files_scan_result'}
 const root=resolve('server/assets/lark'),env:Record<string,string|undefined>={},servers:Server[]=[],lookup=randomBytes(32),csrfKey=randomBytes(32)
 const objects=new Map<string,{bytes:Buffer,version:string}>(),calls:string[]=[]
 let db:Awaited<ReturnType<typeof createLarkMysqlTestDatabase>>,application:ReturnType<typeof createLarkApplication>,base:string,serviceBase:string,serviceServer:Awaited<ReturnType<typeof startServiceListener>>

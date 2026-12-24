@@ -13,9 +13,9 @@ function endpoint(uuid:string,operationId:string,path:string,method:'GET'|'POST'
     origin:{operationId,path:'/api/docs/v1'+path,method},errorMap:docsErrorMap,
     ...(image?{transport:'protocol',protocolPolicy:'docs.image'}:{transport:'json'})}
 }
-const exchange=endpoint('5278cf33-3d45-5a74-b282-3d38bcee12ac','docLinkExchange','/link-sessions','POST')
-const read=endpoint('f4d4f271-bf11-52a7-a48f-ba7c2c25b67b','docPublicRead','/public/resources/{resource_id}')
-const image=endpoint('356552b5-678d-5d67-8c23-1ecc1e311bd1','docPublicImage','/public/resources/{resource_id}/files/{binding_id}/image','GET',true)
+const exchange=endpoint('docs_doc_link_exchange','docLinkExchange','/link-sessions','POST')
+const read=endpoint('docs_doc_public_read','docPublicRead','/public/resources/{resource_id}')
+const image=endpoint('docs_doc_public_image','docPublicImage','/public/resources/{resource_id}/files/{binding_id}/image','GET',true)
 const f=docsFixture(['docLinkCreate','docLinkRevoke','docLinkExchange','docPublicRead','docPublicImage'],{links:true,entries:[exchange,read,image]})
 const redeem=async(token:string,password?:string,headers:Record<string,string>={})=>{
  const response=await auditedFetch(f.base+exchange.path,{method:'POST',body:JSON.stringify({token,password}),

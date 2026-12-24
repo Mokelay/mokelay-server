@@ -4,7 +4,7 @@ import { mokelayError } from 'mokelay-server-core/utils/mokelay-error'
 import { parseServiceRegistry,type ServiceRegistry } from '../service-identity'
 
 export const tasksSyncBinding='tasks.sync.consume'
-const syncId='e138dcf0-07a1-50f9-b7c3-40b620b77e34'
+const syncId='tasks_sync_event_consume'
 type Entry=ApplicationRelease['http'][number]
 function common(entry:Entry) {
  return entry.module==='tasks'&&entry.transport==='json'&&entry.path==='/api/lark/'+entry.uuid
@@ -16,11 +16,11 @@ export function isTasksSyncEntry(entry:Entry) {
    &&entry.auth==='service'&&!entry.credentialKinds&&entry.servicePolicy===tasksSyncBinding
 }
 const entries=[
- ['9109e17a-72a7-5f12-9f4f-17d48df55a1e','subscriptionDelete','POST'],
- ['57f49a69-6d0c-5f47-8aff-3442d3faa41b','subscriptionList','GET'],
- ['6716ae6b-4331-5e5b-966a-ec82fe60eaaa','notificationList','GET'],
- ['72f327da-500a-5819-bb65-4b6f0cab7540','subscriptionSave','POST'],
- ['d1754203-b311-5652-8971-818eacbdcfb1','notificationRead','POST'],
+ ['tasks_subscription_delete','subscriptionDelete','POST'],
+ ['tasks_subscription_list','subscriptionList','GET'],
+ ['tasks_notification_list','notificationList','GET'],
+ ['tasks_subscription_save','subscriptionSave','POST'],
+ ['tasks_notification_read','notificationRead','POST'],
 ] as const
 export function isTasksSubscriptionEntry(entry:Entry){
  return common(entry)&&entry.auth==='session'&&!entry.servicePolicy&&entry.credentialKinds?.length===1&&entry.credentialKinds[0]==='cookie'

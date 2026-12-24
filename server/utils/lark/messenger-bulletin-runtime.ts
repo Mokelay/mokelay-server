@@ -3,11 +3,11 @@ import type { ApplicationRelease } from 'mokelay-server-core/utils/application-r
 import type { CapabilityPolicy, ExecutionContext } from 'mokelay-server-core/utils/execution-context'
 import { mokelayError, toMokelayErrorResponse } from 'mokelay-server-core/utils/mokelay-error'
 
-const csvId = '65ad27fb-0033-5dab-8976-c67d64994055'
+const csvId = 'messenger_member_export'
 const csvBinding = 'messenger.members_csv'
 const entries = new Map([
-  ['24908d6c-d30c-5219-b9d6-66fe93ad545a', 'announcementGet'],
-  ['f426c92d-baae-5522-8409-e2b38cc2abf9', 'announcementUpdate'],
+  ['messenger_announcement_get', 'announcementGet'],
+  ['messenger_announcement_update', 'announcementUpdate'],
   [csvId, 'memberExport'],
 ])
 type Entry = ApplicationRelease['http'][number]

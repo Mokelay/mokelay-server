@@ -1,12 +1,12 @@
 import type {ApplicationRelease} from 'mokelay-server-core/utils/application-release'
 import type {CapabilityPolicy,ExecutionContext} from 'mokelay-server-core/utils/execution-context'
 const entries=new Map([
- ['9725f056-ea3e-5b2a-bef6-f9f2e22c49b0','fieldList'],
- ['01a7f02e-4ef0-50a3-afbd-f39549186906','fieldUpdate'],
- ['b64edca1-9e4b-5f9e-887d-fab67f5d6315','fieldOptionRemove'],
- ['dc0d5332-d457-5ce1-a470-7b3b1ed0ad4d','fieldCreate'],
- ['3fd8ca4f-b0a4-5330-bc45-08cf4a364a86','fieldMount'],
- ['17be8e3b-6a04-5f03-ae4d-f471cf7e3e4f','fieldValueSet'],
+ ['tasks_field_list','fieldList'],
+ ['tasks_field_update','fieldUpdate'],
+ ['tasks_field_option_remove','fieldOptionRemove'],
+ ['tasks_field_create','fieldCreate'],
+ ['tasks_field_mount','fieldMount'],
+ ['tasks_field_value_set','fieldValueSet'],
 ])
 export function isTasksFieldEntry(entry:ApplicationRelease['http'][number]) {
  const op=entries.get(entry.uuid)

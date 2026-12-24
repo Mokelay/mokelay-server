@@ -42,8 +42,8 @@ export function augmentMessengerPushEnqueueCapabilities(module:string,base:Capab
 
 
 const commands=new Map([
-  ['0e8e5232-93cb-5cce-8713-4678589a43f1','devicePushRegister'],
-  ['5adae544-edfa-54e3-a32e-3d0d2d016a5c','devicePushDelete'],
+  ['messenger_device_push_register','devicePushRegister'],
+  ['messenger_device_push_delete','devicePushDelete'],
 ])
 export function isMessengerPushEntry(e:ApplicationRelease['http'][number]) {
   return e.module==='messenger'&&e.method==='POST'&&e.path==='/api/lark/'+e.uuid&&e.auth==='session'&&e.transport==='json'

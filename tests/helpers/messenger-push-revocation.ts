@@ -4,7 +4,7 @@ import { larkCandidateRelease } from './lark-candidate-release'
 import { pushRegister,pushRelease } from './messenger-push-release'
 
 const read=(asset:string)=>readFile('server/assets/lark/'+asset,'utf8')
-export const revoke='14137738-dab6-5d02-8a6f-3ef0fcbada05'
+export const revoke='auth_native_session_revoke'
 export async function pushRevokeCandidate(){
   if(process.env.LARK_MESSENGER_RELEASE)return pushRelease()
   const live=JSON.parse(await read('manifest.json')) as ApplicationRelease

@@ -42,7 +42,7 @@ it('production normal members have no media callback/Worker proof or global phys
   expect(larkCapabilities('files',context).datasources.Lark!.write).not.toContain('feishu_admin.msg_media_variant')
 })
 it('production service registration binds media proof to the immutable operation, UUID and JSON transport',()=>{
-  const entry={uuid:'a592492e-8091-53c0-b01a-8b7becd693ae',module:'messenger',method:'POST',path:'/api/lark/a592492e-8091-53c0-b01a-8b7becd693ae',auth:'service',transport:'json',servicePolicy:'messenger.media.result',origin:{method:'POST',path:'/internal/media/result',operationId:'mediaResult'}} as const
+  const entry={uuid:'messenger_media_result',module:'messenger',method:'POST',path:'/api/lark/messenger_media_result',auth:'service',transport:'json',servicePolicy:'messenger.media.result',origin:{method:'POST',path:'/internal/media/result',operationId:'mediaResult'}} as const
   expect(larkServicePolicy(entry).binding).toBe('messenger.media.result')
   for(const patch of [{uuid:'other'},{module:'files'},{path:'/api/lark/other'},{auth:'session'},{transport:'protocol'},{origin:{...entry.origin,operationId:'other'}}])expect(()=>larkServicePolicy({...entry,...patch}as any)).toThrow()
 })

@@ -11,7 +11,7 @@ import { larkServiceConfiguration } from '../../server/utils/lark/service-config
 import { readFile } from 'node:fs/promises'
 it('verifies actual mTLS peers and raw provider proofs without trusting browser or proxy identity', async () => {
 const certs = serviceTestCertificates(), signingKey = randomBytes(32)
-const path = '/api/lark/00000000-0000-4000-8000-000000000001', timestamp = String(Math.floor(Date.now() / 1000))
+const path = '/api/lark/auth_delivery_receipt', timestamp = String(Math.floor(Date.now() / 1000))
 const registry = parseServiceRegistry(JSON.stringify({ services: [{ id: 'delivery-test', certificateSha256: certs.fingerprint,
   bindings: ['auth.delivery.receipt'], providers: ['controlled-test'] }], providers: { 'controlled-test': signingKey.toString('base64') } }))
 const policy = { binding: 'auth.delivery.receipt', method: 'POST' as const, path, providerSignature: true, maxBodyBytes: 16384 }

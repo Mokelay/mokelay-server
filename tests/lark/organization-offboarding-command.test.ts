@@ -187,7 +187,7 @@ it('LARK-ORG-OFFBOARD-COMMAND-007: departure rejects live cookie and native cred
  // Use the published module binding, since other modules also own contextGet.
  const publication=JSON.parse(await readFile(resolve(assetDirectory,'manifest.json'),'utf8'));
  const contextEntry=publication.http.find((e:any)=>e.module==='messenger'&&e.origin.operationId==='contextGet');
- expect(contextEntry).toMatchObject({uuid:'25e9ae27-2f3c-50e8-b4fe-b97b9cc4146f',method:'GET',auth:'session',transport:'json'});
+ expect(contextEntry).toMatchObject({uuid:'messenger_context_get',method:'GET',auth:'session',transport:'json'});
  const readContext=async(headers:Record<string,string>)=>{const response=await fetch(service.base+contextEntry.path,{headers});expect(response.status).toBe(200);return await response.json()};
  const expectContext=async(headers:Record<string,string>,identity:any)=>{
   const body=await readContext(headers);expect(body,JSON.stringify(body)).toMatchObject({ok:true});

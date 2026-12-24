@@ -84,7 +84,7 @@ it('TASK-SRC-01 · viewable Messenger messages create one independent task, sour
  const ref={resource_id:task_id,kind:'task'}
  expect(await f.request(bot,'cardResolve',ref)).toEqual({ok:true,data:{available:false,...ref}})
  const view=await f.request(actor,'cardResolve',ref)
- expect(view).toMatchObject({ok:true,data:{available:true,title:body.title,...ref,route:'/api/lark/60f05de2-6396-5ad0-a366-9e7f0daa5f9c?task_id='+task_id}})
+ expect(view).toMatchObject({ok:true,data:{available:true,title:body.title,...ref,route:'/api/lark/tasks_task_get?task_id='+task_id}})
  const [row]=await db.admin`SELECT id,public_id,title FROM feishu_admin.task_item WHERE public_id=${task_id}`
  assertLarkApiData('cardResolve','Current resource title for authorized member only, conversation bot receives no data',[view.data.resource_id,view.data.title],[row!.public_id,row!.title])
  await db.admin`INSERT INTO feishu_admin.task_grant(public_id,tenant_id,task_id,subject_kind,subject_tenant_id,subject_member_id,role,grantor_tenant_id,grantor_member_id)
@@ -205,7 +205,7 @@ it('TASK-CARD-05 · live list card metadata is removed immediately on membership
  expect(await f.request(viewer,'cardResolve',input)).toEqual(hidden)
  const [grant]=await db.admin`INSERT INTO feishu_admin.task_grant(public_id,tenant_id,list_id,subject_kind,subject_tenant_id,subject_member_id,role,grantor_tenant_id,grantor_member_id)
  VALUES(${randomUUID()},${owner.t},${list!.id},'member',${viewer.t},${viewer.m},'viewer',${owner.t},${owner.m}) RETURNING id`
- expect(await f.request(viewer,'cardResolve',input)).toEqual({ok:true,data:{...input,available:true,title:'Live list',route:'/api/lark/0baa5e9a-d6d9-5cc3-a4ee-3d770f648d0a?list_id='+resource_id}})
+ expect(await f.request(viewer,'cardResolve',input)).toEqual({ok:true,data:{...input,available:true,title:'Live list',route:'/api/lark/tasks_list_get?list_id='+resource_id}})
  await db.admin`UPDATE feishu_admin.task_grant SET revoked_at=now() WHERE id=${grant!.id}`
  expect(await f.request(viewer,'cardResolve',input)).toEqual(hidden)
  await db.admin`UPDATE feishu_admin.task_list SET deleted_at=now() WHERE id=${list!.id}`

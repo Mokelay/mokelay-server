@@ -65,7 +65,7 @@ function scheduler(tenantId:string|undefined,binding:string){
 function deny():never {
   throw mokelayError('RUNTIME_CAPABILITY_DENIED','卡片投递身份未授权。',403)
 }
-const ingestPath='/api/lark/fa1eeec5-c5e5-5642-96a4-2696b5c0e702'
+const ingestPath='/api/lark/messenger_service_message_ingest'
 /** No endpoint, certificate, key, trust root or HTTP method comes from job JSON. */
 export const resolveTasksCardTarget:NonNullable<OrchestrationHandlerOptions['resolveHttpTarget']>=async (reference,module,context)=>{
   assertExecutionActive(context)
@@ -91,7 +91,7 @@ export const resolveTasksCardTarget:NonNullable<OrchestrationHandlerOptions['res
   const {key,cert}=matches[0]
   try {if(createHash('sha256').update(new X509Certificate(cert).raw).digest('hex')!==registered.certificateSha256)return deny()}
   catch {return deny()}
-  const path=reminder?'/api/lark/5480c687-332a-53bc-89f8-3ffc9ec903a3':booking?'/api/lark/4bc0e94a-f209-5c67-aa37-f44fa6ba4782':ingestPath
+  const path=reminder?'/api/lark/calendar_reminder_dispatch':booking?'/api/lark/calendar_booking_roll_forward':ingestPath
   const url=new URL(path,endpoint).href
   return {url,method:'POST',timeoutMs:10000,maxResponseBytes:32768,
     transport:async(address,init)=>{

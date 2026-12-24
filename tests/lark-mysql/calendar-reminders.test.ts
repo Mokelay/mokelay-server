@@ -5,8 +5,8 @@ import { assertLarkApiData } from '../helpers/lark-evidence'
 import { startServiceListener,closeServiceListener } from '../../server/utils/service-listener'
 import type { ApplicationRelease } from 'mokelay-server-core/utils/application-release'
 const entries=[
- ['88fe3014-129a-5517-8b28-93a3d7208055','serviceEventIngest','events','calendar.events.ingest'],
- ['5480c687-332a-53bc-89f8-3ffc9ec903a3','reminderDispatch','reminders/dispatch','calendar.reminder.dispatch']
+ ['calendar_service_event_ingest','serviceEventIngest','events','calendar.events.ingest'],
+ ['calendar_reminder_dispatch','reminderDispatch','reminders/dispatch','calendar.reminder.dispatch']
 ].map(([uuid,operationId,path,servicePolicy])=>({uuid,module:'calendar',method:'POST',path:'/api/lark/'+uuid,
   auth:'service',transport:'json',servicePolicy,errorMap:calendarErrorMap,
   origin:{operationId,path:'/api/calendar/v1/internal/'+path,method:'POST'}})) as ApplicationRelease['http']

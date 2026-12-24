@@ -10,7 +10,7 @@ import { authWorker } from '../helpers/lark-auth-worker'
 import { PersistentJobStore } from '../../server/utils/lark/job-store'
 
 let service:Awaited<ReturnType<typeof authService>>,sql: WorkerDatabase
-const routes={start:'2325a201-b014-52e2-8f63-375a425ecca6',confirm:'06c2a9da-61bc-565e-b729-12759c0b55bc',cancel:'2709b5b3-e1e6-5eb6-9afa-fccff8bf7a42',ack:'3196b223-4155-5c98-8f98-fbdd33afb972',regenerate:'0a603c76-5af7-5185-be31-36062f6c1cd3',select:'0a2335cc-a256-5a4a-a492-511d6cd5ebe9'}
+const routes={start:'auth_mfa_enroll_start',confirm:'auth_mfa_enroll_confirm',cancel:'auth_mfa_enroll_cancel',ack:'auth_mfa_codes_ack',regenerate:'auth_mfa_flow_codes_regenerate',select:'auth_account_select'}
 const vault=new Map<string,{tenant:string,secret:Buffer}>(),tombstones=new Set<string>(),calls:{path:string,key:string,body:any}[]=[],saved:Record<string,string|undefined>={},recoveryKey=randomBytes(32)
 let mode='ok',hook:((path:string,body:any)=>Promise<void>)|undefined
 function base32(bytes:Buffer){let bits=0,value=0,out='';for(const byte of bytes){value=(value<<8)|byte;bits+=8;while(bits>=5){bits-=5;out+='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[(value>>>bits)&31]}}return out}
@@ -191,7 +191,7 @@ it('LARK-AUTH-ENROLL-011: rebind requires the old factor and preserves it until 
  const f=await fixture(),ref='vault://lark/auth/totp/'+randomUUID(),secret=randomBytes(20);vault.set(ref,{tenant:f.a.tenant.id,secret})
  await service.db.admin`INSERT INTO feishu_admin.tenant_account_credential(tenant_id,tenant_account_id,kind,credential_key,status,secret_ref,enabled_at) VALUES (${f.a.tenant.id},${f.a.account.id},'totp',${randomUUID()},'enabled',${ref},now())`
  expect((await post(f,'start',{flow_id:f.flow.public_id})).body).toMatchObject({ok:false,error:{code:'MFA_REQUIRED'}})
- const proof=await fetch(service.base+'/api/lark/37fbcb7c-d585-5d9a-9f56-2504f92495af',{method:'POST',headers:{'content-type':'application/json',cookie:f.b.cookie,origin:service.base,'x-csrf-token':f.b.csrf,'idempotency-key':randomUUID()},body:JSON.stringify({flow_id:f.flow.public_id,method:'totp',value:totp(secret)})});expect(await proof.json()).toMatchObject({ok:true})
+ const proof=await fetch(service.base+'/api/lark/auth_mfa_verify',{method:'POST',headers:{'content-type':'application/json',cookie:f.b.cookie,origin:service.base,'x-csrf-token':f.b.csrf,'idempotency-key':randomUUID()},body:JSON.stringify({flow_id:f.flow.public_id,method:'totp',value:totp(secret)})});expect(await proof.json()).toMatchObject({ok:true})
  const e=await start(f);expect((await service.db.admin`SELECT status FROM feishu_admin.tenant_account_credential WHERE secret_ref=${ref}`)[0]?.status).toBe('enabled')
  const db=service.db.admin,originalDeadlineJob=await reservedCleanup(f,e.enrollment_id)
  const [previous]=await db`SELECT public_id FROM feishu_admin.tenant_account_credential WHERE secret_ref=${ref} AND tenant_account_id=${f.a.account.id}`

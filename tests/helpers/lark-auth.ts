@@ -51,7 +51,7 @@ export async function authService(runtime?: NonNullable<Parameters<typeof create
   const serviceBase = `https://127.0.0.1:${(serviceServer.address() as { port: number }).port}`
   process.env.LARK_PUBLIC_ORIGINS = base
   async function browser() {
-    const r = await fetch(base + '/api/lark/5fb67883-9e52-5682-8e2f-3aa275ec8cb1'), body = await r.json()
+    const r = await fetch(base + '/api/lark/auth_bootstrap'), body = await r.json()
     if (!body.ok) throw new Error(JSON.stringify(body))
     const cookie = r.headers.get('set-cookie')!.split(';')[0]!
     const [row] = await db.admin`SELECT id,public_id FROM feishu_admin.browser_session WHERE binding_hash=${createHash('sha256').update(cookie.split('=')[1]!).digest('hex')}`

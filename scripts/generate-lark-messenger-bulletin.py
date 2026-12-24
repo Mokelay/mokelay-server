@@ -244,9 +244,9 @@ def lock(write=True):
             check('group',b('facts.result.conversation.kind',cmp('group')))]
 
 
-ids = {'announcementGet':'24908d6c-d30c-5219-b9d6-66fe93ad545a',
-       'announcementUpdate':'f426c92d-baae-5522-8409-e2b38cc2abf9',
-       'memberExport':'65ad27fb-0033-5dab-8976-c67d64994055'}
+endpoint_operations = (
+    'announcementGet', 'announcementUpdate', 'memberExport',
+)
 inspection = load('message_inspect')
 definitions = inspection['inputSchema']['$defs']
 ast = {'$ref':'#/$defs/Content'}
@@ -262,8 +262,9 @@ seat=obj(dict(member_id=ident,role=role,joined_at=timestamp))
 csv = obj(dict(seats=dict(type='array',items=seat,minItems=1,maxItems=5000),
                labels=dict(type='array',items=label,minItems=1,maxItems=5000)))
 commands = {}
-for operation,uid in ids.items():
+for operation in endpoint_operations:
     name = ''.join('_' + c.lower() if c.isupper() else c for c in operation)
+    uid = 'messenger_' + name
     listing = operation != 'announcementUpdate'
     body = dict(conversation_id=uuid)
     if not listing:
@@ -280,7 +281,7 @@ for operation,uid in ids.items():
     commands[operation]=(name,command_schema,result)
     endpoint = dict(schemaVersion=2,module='messenger',uuid=uid,alias=operation,method='GET' if listing else 'POST',
         inputSchema=inputs,resultSchema=result,request=request,blocks=graph([call('command',name,params)]),response=b('command.result'))
-    save(assets/'apis'/('messenger_'+name+'.json'),endpoint)
+    save(assets/'apis'/(uid+'.json'),endpoint)
     contract(name.replace('_','-')+'.request',inputs)
     contract(name.replace('_','-')+'.response',result)
 

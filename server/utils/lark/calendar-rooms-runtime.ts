@@ -3,97 +3,97 @@ import type { CapabilityPolicy,ExecutionContext } from 'mokelay-server-core/util
 
 const entries=[
  [
-  'e17e24d9-4649-58b3-accf-7a191a2cff71',
+  'calendar_room_hierarchy_delete',
   'roomHierarchyDelete',
   'POST'
  ],
  [
-  'c2668f72-e4d4-506a-8a32-c7d4fa673bab',
+  'calendar_room_device_delete',
   'roomDeviceDelete',
   'POST'
  ],
  [
-  '2a15f579-0e93-50d3-8d42-8cd31f81ce64',
+  'calendar_room_hierarchy_list',
   'roomHierarchyList',
   'GET'
  ],
  [
-  '3bfbbe2a-a987-5cea-82ae-ad186a280f74',
+  'calendar_room_device_list',
   'roomDeviceList',
   'GET'
  ],
  [
-  'f8e8543a-ca48-5989-994f-8ef405e397eb',
+  'calendar_room_list',
   'roomList',
   'GET'
  ],
  [
-  '058f6b91-58f1-58d9-b440-790560264955',
+  'calendar_room_get',
   'roomGet',
   'GET'
  ],
  [
-  '72a11846-0087-57a1-9319-bff19505b5f6',
+  'calendar_room_availability',
   'roomAvailability',
   'GET'
  ],
  [
-  'ad3aa4e8-f2dd-5caf-a853-a961864d168b',
+  'calendar_room_hierarchy_update',
   'roomHierarchyUpdate',
   'POST'
  ],
  [
-  '8b389ec7-e31e-5a30-bb2e-6732c3ad179e',
+  'calendar_room_update',
   'roomUpdate',
   'POST'
  ],
  [
-  '2d10489e-6a0f-57a8-af89-2765986d4848',
+  'calendar_room_device_update',
   'roomDeviceUpdate',
   'POST'
  ],
  [
-  '7f53e753-2aeb-5039-a10c-5bc75fc5c85a',
+  'calendar_room_hierarchy_create',
   'roomHierarchyCreate',
   'POST'
  ],
  [
-  '9dc7dff0-d7a1-5cb4-97b3-50af0c650e29',
+  'calendar_room_create',
   'roomCreate',
   'POST'
  ],
  [
-  'a1868ced-e374-5fc5-a23a-571ebced81e4',
+  'calendar_room_device_create',
   'roomDeviceCreate',
   'POST'
  ],
  [
-  'f601ea7b-2487-552e-9935-23f021cc0373',
+  'calendar_room_disable_apply',
   'roomDisableApply',
   'POST'
  ],
  [
-  'ced85917-c032-5d9c-9b07-aed11162022f',
+  'calendar_room_disable_preview',
   'roomDisablePreview',
   'POST'
  ],
  [
-  '3d7c8be8-bafa-5dd3-85cd-890130b0dfcc',
+  'calendar_free_busy_get',
   'freeBusyGet',
   'POST'
  ],
  [
-  '6067f3a6-3540-530a-8180-79ec2ac77252',
+  'calendar_slot_suggest',
   'slotSuggest',
   'POST'
  ],
  [
-  '9b735c5c-ca32-5de9-b0b6-ba94c5e65f45',
+  'calendar_booking_approval_decide',
   'bookingApprovalDecide',
   'POST'
  ],
  [
-  'b7100e9b-4642-5055-909c-357198ef2009',
+  'calendar_room_admins_set',
   'roomAdminsSet',
   'POST'
  ]

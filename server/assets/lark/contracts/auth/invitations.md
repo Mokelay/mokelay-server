@@ -13,13 +13,13 @@
 
 | operationId | 实际入口 | Fragment |
 |---|---|---|
-| ADMIN_INVITATION_CREATE | `POST /api/lark/a8b22321-31c8-5582-815e-af4e032a75a9` | `auth__admin_invitation_create` |
-| INVITATION_PREVIEW | `POST /api/lark/2979b23d-50dd-550f-abdd-b9ff52c641de` | `auth__invitation_preview` |
-| ADMIN_INVITATION_REVOKE | `POST /api/lark/ca96151e-eb5f-5437-9568-705e2c3773e3` | `auth__admin_invitation_revoke` |
-| ADMIN_INVITATION_LIST | `GET /api/lark/d7cd8e3a-1e2f-52d1-beda-5bd596aa3747` | `auth__admin_invitations_list` |
-| ADMIN_JOIN_LIST | `GET /api/lark/e8b516ad-d11f-5db1-8ceb-4ca8ff10b797` | `auth__admin_requests_list` |
-| ADMIN_JOIN_DECIDE | `POST /api/lark/0f6c6b72-9901-51ec-9e8c-d316284990b0` | `auth__admin_join_decide` |
-| INVITATION_JOIN | `POST /api/lark/9a730d77-3684-50b7-ad29-b7e6dffc6b68` | `auth__invitation_join` |
-| JOIN_STATUS | `GET /api/lark/c797eeec-815d-553a-8e73-589384dac2f6` | `auth__join_status` |
+| ADMIN_INVITATION_CREATE | `POST /api/lark/auth_admin_invitation_create` | `auth__admin_invitation_create` |
+| INVITATION_PREVIEW | `POST /api/lark/auth_invitation_preview` | `auth__invitation_preview` |
+| ADMIN_INVITATION_REVOKE | `POST /api/lark/auth_admin_invitation_revoke` | `auth__admin_invitation_revoke` |
+| ADMIN_INVITATION_LIST | `GET /api/lark/auth_admin_invitation_list` | `auth__admin_invitations_list` |
+| ADMIN_JOIN_LIST | `GET /api/lark/auth_admin_join_list` | `auth__admin_requests_list` |
+| ADMIN_JOIN_DECIDE | `POST /api/lark/auth_admin_join_decide` | `auth__admin_join_decide` |
+| INVITATION_JOIN | `POST /api/lark/auth_invitation_join` | `auth__invitation_join` |
+| JOIN_STATUS | `GET /api/lark/auth_join_status` | `auth__join_status` |
 
 验收用例：`tests/lark/auth-invitations.test.ts` 和 `LARK-DOC-016`（打包 Web/Worker + 文档 curl）。通过状态以同版本、同摘要的完整运行报告为准；仅配置落盘不计通过。

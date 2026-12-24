@@ -13,7 +13,7 @@ export function larkStaffConfiguration(){
   const value=JSON.parse(process.env.LARK_STAFF_IDENTITY_JSON??'null') as StaffJwtConfiguration&{allowedOrigins:string[]}
   if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!['issuer','audience','jwks','algorithms','acr','secondFactors','allowedOrigins'].includes(key))
    ||!Array.isArray(value.allowedOrigins)||value.allowedOrigins.length>32||value.allowedOrigins.some(origin=>{
-    if(typeof origin!=='string')return true
+    if(typeof origin!=='string'||origin.includes('*'))return true
     const url=new URL(origin);return url.origin!==origin||url.username||url.password||(url.protocol!=='https:'&&!(url.protocol==='http:'&&['127.0.0.1','[::1]'].includes(url.hostname)))
    }))throw new Error('configuration')
   const verify=staffJwtVerifier(value)

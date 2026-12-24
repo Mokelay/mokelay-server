@@ -6,7 +6,7 @@ import { moduleError, mokelayError } from 'mokelay-server-core/utils/mokelay-err
 import { parseServiceRegistry, type ServiceRegistry } from '../service-identity'
 
 export const organizationSyncBinding = 'messenger.organization.sync'
-const uuid = '42dbcfa4-379f-5119-9cf1-5c3f3aa6d5e2'
+const uuid = 'messenger_organization_sync'
 const path = '/api/lark/' + uuid
 const forbidden = {statusCode:403,message:'组织事件签名、来源或租户无效。'}
 const deny = ():never => { throw moduleError('SERVICE_FORBIDDEN',forbidden) }

@@ -16,19 +16,19 @@ export function tasksCapabilities(shared: CapabilityPolicy['errors']): Capabilit
 }
 
 const listEntries = new Map([
-  ['14d61af6-aacd-53b3-8354-9a9a7570a7ac','listDelete'],
-  ['992aa3eb-8eeb-5429-bf4b-81e217c6d396','groupDelete'],
-  ['198280c6-74d0-50ac-a6fa-13bebb4b1351','listTaskRemove'],
-  ['beee3a67-03fc-57d8-9471-a6c1a79536f4','listList'],
-  ['0baa5e9a-d6d9-5cc3-a4ee-3d770f648d0a','listGet'],
-  ['c00ee6cc-2745-5f98-8545-1fcfd3d9fe6e','listUpdate'],
-  ['ccc9cdc9-3b88-5a6a-afa3-166911dc52b0','listCreate'],
-  ['f80a344c-156b-5acf-8ced-38ff3eeb94f5','listArchive'],
-  ['24c2a2ea-8acf-58ad-adea-73723c9697bd','groupSave'],
-  ['dbcf1728-4ae9-5b72-9b5f-6e543ed1bc13','ownerTransfer'],
-  ['6342107a-b3fd-59b9-8d39-bcd714b7ac16','listRestore'],
-  ['1c705c21-f58c-5fd8-8fc2-f2a989d2defa','listTaskAdd'],
-  ['bc090de7-613e-510c-b89b-fad36923cb84','listTaskReorder'],
+  ['tasks_list_delete','listDelete'],
+  ['tasks_group_delete','groupDelete'],
+  ['tasks_list_task_remove','listTaskRemove'],
+  ['tasks_list_list','listList'],
+  ['tasks_list_get','listGet'],
+  ['tasks_list_update','listUpdate'],
+  ['tasks_list_create','listCreate'],
+  ['tasks_list_archive','listArchive'],
+  ['tasks_group_save','groupSave'],
+  ['tasks_owner_transfer','ownerTransfer'],
+  ['tasks_list_restore','listRestore'],
+  ['tasks_list_task_add','listTaskAdd'],
+  ['tasks_list_task_reorder','listTaskReorder'],
 ])
 export function isTasksListEntry(entry:ApplicationRelease['http'][number]) {
   const operation=listEntries.get(entry.uuid)

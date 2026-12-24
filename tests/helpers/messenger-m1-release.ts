@@ -3,9 +3,9 @@ import { resolve } from 'node:path'
 import { recordTestRelease } from './lark-evidence'
 import { assetDigest, type ApplicationRelease } from 'mokelay-server-core/utils/application-release'
 export const messengerM1Ids = {
- contextGet:'25e9ae27-2f3c-50e8-b4fe-b97b9cc4146f',conversationGet:'77c98922-736d-5fd0-9e61-d0cf0c78fc1c',
- conversationList:'1e42df4b-2e7c-51c9-ab7b-a051970324c2',memberCandidates:'c8fc9257-e590-5d88-a9cd-e25928a30203',
- externalCandidates:'b709ff91-0f36-59ee-bad7-358c6b8d8a97',directCreate:'a0079d85-6579-599a-94c2-c5621207d59d',groupCreate:'b57a5d4d-2962-59b8-a8d2-ed2fe94784c3',
+ contextGet:'messenger_context_get',conversationGet:'messenger_conversation_get',
+ conversationList:'messenger_conversation_list',memberCandidates:'messenger_member_candidates',
+ externalCandidates:'messenger_external_candidates',directCreate:'messenger_direct_create',groupCreate:'messenger_group_create',
 } as const
 export const messengerM1ErrorMap = {"UNAUTHENTICATED": "SESSION_REVOKED", "SESSION_EXPIRED": "SESSION_REVOKED", "RESOURCE_NOT_FOUND": "NOT_FOUND", "PROCESSOR_VALIDATION_FAILED": "VALIDATION_FAILED", "INVALID_ARGUMENT": "VALIDATION_FAILED", "FRAGMENT_PARAMETER_MISSING": "VALIDATION_FAILED", "REQUEST_PARAMETER_MISSING": "VALIDATION_FAILED", "REQUEST_INVALID_BODY": "VALIDATION_FAILED", "BLOCK_DUPLICATE_RECORD": "VERSION_CONFLICT", "OPERATION_IN_PROGRESS": "IN_PROGRESS", "TENANT_FROZEN": "FORBIDDEN", "CURSOR_STALE": "CURSOR_INVALID"} as const
 export type MessengerM1Operation = keyof typeof messengerM1Ids

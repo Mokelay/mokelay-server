@@ -8,7 +8,7 @@ import type {MessengerHost} from '../../server/utils/lark/messenger-ws-commands'
 
 const execute=vi.hoisted(()=>vi.fn())
 vi.mock('mokelay-server-core/utils/orchestration',()=>({executeFragmentCommand:execute}))
-vi.mock('../../server/utils/lark/application',()=>({larkPublicOrigins:()=>['https://test.local']}))
+vi.mock('../../server/utils/lark/origins',()=>({larkPublicOrigins:()=>['https://test.local']}))
 
 const asset=(path:string)=>JSON.parse(readFileSync('server/assets/lark/'+path,'utf8'))
 const release={releaseId:'docs-wake-test',digest:'test',

@@ -17,7 +17,7 @@ async function flow(intent = 'register') {
   return { b, id: row!.id as string, public_id: row!.public_id as string }
 }
 async function consent(f: Awaited<ReturnType<typeof flow>>, ids: string[], options: { key?: string, body?: object, headers?: object } = {}) {
-  return await (await fetch(service.base + '/api/lark/901ffddd-3ef1-5d55-8ebb-422a3029d393', { method: 'POST', headers: { 'content-type': 'application/json', cookie: f.b.cookie, 'x-csrf-token': f.b.csrf, origin: service.base, 'idempotency-key': options.key ?? randomUUID(), ...options.headers }, body: JSON.stringify({ flow_id: f.public_id, agreement_ids: ids, purpose: 'register', accepted: true, ...options.body }) })).json()
+  return await (await fetch(service.base + '/api/lark/auth_agreement_consent', { method: 'POST', headers: { 'content-type': 'application/json', cookie: f.b.cookie, 'x-csrf-token': f.b.csrf, origin: service.base, 'idempotency-key': options.key ?? randomUUID(), ...options.headers }, body: JSON.stringify({ flow_id: f.public_id, agreement_ids: ids, purpose: 'register', accepted: true, ...options.body }) })).json()
 }
 describe('Auth explicit agreement confirmation DSL', () => {
   it('TC-AUTH-22-001/consent-backend: records only current actively selected necessary versions and leaves marketing unset', async () => {

@@ -6,7 +6,7 @@ import { authService } from '../helpers/lark-auth'
 import { auditedFetch as fetch, recordLarkEvidence } from '../helpers/lark-evidence'
 
 let service:Awaited<ReturnType<typeof authService>>
-const route='/api/lark/7d9511a8-54ee-55c0-a2fd-4fab8fee3c3a',password='  First 密码 👋 complete value  '
+const route='/api/lark/auth_password_initial',password='  First 密码 👋 complete value  '
 const requests:unknown[]=[],saved:Record<string,string|undefined>={}
 let mode='safe',beforeResponse:(()=>Promise<void>)|undefined
 const provider=createServer(async(req,res)=>{
@@ -38,7 +38,7 @@ async function fixture(mfa=false){
  await db`UPDATE feishu_admin.auth_challenge SET consumed_at=(SELECT first_factor_at FROM feishu_admin.auth_flow WHERE id=${f!.id}) WHERE id=${c!.id}`
  if(mfa)await db`UPDATE feishu_admin.tenant_account SET mfa_enabled=true WHERE id=${a.account.id}`
  const result={b,a,flow:f!,identifier:i!,challenge:c!}
- expect((await post(result,'/api/lark/0a2335cc-a256-5a4a-a492-511d6cd5ebe9',{flow_id:f!.public_id,account_id:a.account.public_id})).body).toMatchObject({ok:true,data:{next_action:'SET_PASSWORD'}})
+ expect((await post(result,'/api/lark/auth_account_select',{flow_id:f!.public_id,account_id:a.account.public_id})).body).toMatchObject({ok:true,data:{next_action:'SET_PASSWORD'}})
  return result
 }
 type Fixture=Awaited<ReturnType<typeof fixture>>
